@@ -21,6 +21,8 @@ void ProjectDocument::createNew()
 {
     settings = ProjectSettings {};
     folder.reset();
+    if (content != nullptr)
+        content->clearContent();
     resetHistoryAsSaved();
     notify();
 }
@@ -31,10 +33,15 @@ Result ProjectDocument::open (const std::filesystem::path& path)
     if (! loaded)
         return Result::fail (loaded.error);
 
-    settings = std::move (*loaded.settings);
-
     std::error_code ec;
-    folder = std::filesystem::is_directory (path, ec) ? path : path.parent_path();
+    const auto projectFolder = std::filesystem::is_directory (path, ec) ? path : path.parent_path();
+
+    if (content != nullptr)
+        if (auto r = content->loadContent (projectFolder); r.failed())
+            return r;
+
+    settings = std::move (*loaded.settings);
+    folder = projectFolder;
 
     resetHistoryAsSaved();
     notify();
@@ -45,6 +52,10 @@ Result ProjectDocument::save()
 {
     if (! folder)
         return Result::fail ("This project has not been saved yet; use Save As");
+
+    if (content != nullptr)
+        if (auto r = content->saveContent (*folder); r.failed())
+            return r;
 
     if (auto r = ProjectFile::save (settings, *folder); r.failed())
         return r;
@@ -68,6 +79,10 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
     auto toSave = settings;
     if (rename)
         toSave.name = folderName;
+
+    if (content != nullptr)
+        if (auto r = content->saveContent (newFolder); r.failed())
+            return r;
 
     if (auto r = ProjectFile::save (toSave, newFolder); r.failed())
         return r;

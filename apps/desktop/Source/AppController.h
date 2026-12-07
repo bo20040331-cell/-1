@@ -60,6 +60,9 @@ public:
 
     bool isPlaying() const;
 
+    /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
+    bool suppressDialogs = false;
+
     /** Imports an audio file as a clip on a new track through ImportAudioClipCommand
         (undoable). Used by File > Import Audio and by the smoke test. */
     core::Result importAudioFile (const juce::File&);
@@ -94,7 +97,7 @@ private:
 
     void refreshViews();
     void refreshPosition();
-    void resetEditForProject();
+    void afterProjectReplaced();
     void importAudioWithChooser();
     void openAudioSettings();
     void setTempoFromText (const juce::String&);

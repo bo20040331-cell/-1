@@ -207,9 +207,10 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
     view.setBuildStatus (describeStatus (session.getEngineHost()));
 }
 
-void AppController::resetEditForProject()
+void AppController::afterProjectReplaced()
 {
-    session.reset();
+    // ProjectDocument has already replaced the Edit's content (cleared or loaded).
+    session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
     refreshViews();
 }
@@ -272,19 +273,38 @@ void AppController::startNewProject()
 {
     session.stop();
     document.createNew();
-    resetEditForProject();
+    afterProjectReplaced();
     view.showStatusMessage ("New project");
 }
 
 core::Result AppController::openProjectFolder (const juce::File& folder)
 {
-    const auto result = document.open (toPath (folder));
-    if (result.wasOk())
+    session.stop();
+    const auto result = document.open (toPath (folder));   // loads project.json and the Edit
+    if (result.failed())
     {
-        session.stop();
-        resetEditForProject();   // a newly opened project starts stopped and empty (clips are saved from M1b)
+        reportResult (result, {});
+        return result;
     }
-    reportResult (result, "Opened " + folder.getFileName());
+
+    afterProjectReplaced();
+
+    const auto missing = session.getMissingAudioFiles();
+    if (missing.empty())
+    {
+        view.showStatusMessage ("Opened " + folder.getFileName());
+    }
+    else
+    {
+        juce::String list;
+        for (const auto& m : missing)
+            list << "\n" << juce::String::fromUTF8 (m.c_str());
+
+        const auto message = juce::String ((int) missing.size()) + " audio file(s) could not be found and will play as silence:" + list;
+        view.showStatusMessage (juce::String ((int) missing.size()) + " audio file(s) missing", true);
+        if (! suppressDialogs)
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
+    }
     return result;
 }
 
@@ -321,7 +341,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
     }
 
     const auto result = document.save();
-    reportResult (result, session.getNumAudioTracks() > 0 ? "Saved (settings only: audio clips are saved in a later update)" : "Saved");
+    reportResult (result, "Saved");
 
     if (result.wasOk() && afterSave)
         afterSave();
@@ -380,7 +400,8 @@ void AppController::reportResult (const core::Result& result, const juce::String
 
     const auto message = juce::String::fromUTF8 (result.getError().c_str());
     view.showStatusMessage (message, true);
-    juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
+    if (! suppressDialogs)
+        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
 }
 
 //==============================================================================

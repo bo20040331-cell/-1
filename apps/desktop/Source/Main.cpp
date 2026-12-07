@@ -33,6 +33,7 @@ public:
         engineHost = std::make_unique<engine::EngineHost>();
         editSession = std::make_unique<engine::EditSession> (*engineHost);
         document = std::make_unique<project::ProjectDocument>();
+        document->setContent (editSession.get());   // project.json + the Edit are saved and opened together
 
         const auto status = juce::String (core::describeBuild (core::getBuildInfo()))
                           + "  |  Audio: " + engineHost->describeAudioDevice();
@@ -173,14 +174,26 @@ private:
                      && view.getWorkspaces().getArrangeClipLines().isEmpty(), "New empties Edit and stops");
             check (! document->getCommandBus().canUndo(), "New clears history");
 
-            // Opening a project empties the Edit and applies its tempo.
+            // Save with a clip, open it again: the clip comes back from the project's own audio folder.
+            controller->suppressDialogs = true;
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 90.0)).wasOk(), "tempo before save");
+            check (controller->importAudioFile (wav).wasOk(), "import before save");
             const auto projectFolder = smokeTestFolder.getChildFile ("Smoke.aurora");
             check (document->saveAs (toPath (projectFolder)).wasOk(), "save project");
+            check (projectFolder.getChildFile ("audio/smoke-sine.wav").existsAsFile(), "audio copied into project");
+            check (projectFolder.getChildFile (engine::EditSession::editFileName).existsAsFile(), "edit file written");
             controller->startNewProject();
-            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before Open");
+            check (editSession->getNumAudioTracks() == 0, "New before Open");
             check (controller->openProjectFolder (projectFolder).wasOk(), "open project");
-            check (editSession->getNumAudioTracks() == 0 && juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open empties Edit, applies tempo");
+            check (editSession->getNumAudioTracks() == 1 && editSession->getMissingAudioFiles().empty()
+                     && view.getWorkspaces().getArrangeClipLines().size() == 1, "Open restores the clip");
+            check (juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open applies tempo");
+            check (! controller->openProjectFolder (smokeTestFolder.getChildFile ("missing.aurora")).wasOk()
+                     && editSession->getNumAudioTracks() == 1, "failed Open keeps the project");
+            controller->startNewProject();
+            check (controller->importAudioFile (wav).wasOk() && controller->importAudioFile (wav).wasOk()
+                     && editSession->getNumAudioTracks() == 2, "two unsaved imports");
+            check (controller->openProjectFolder (projectFolder).wasOk() && editSession->getNumAudioTracks() == 1, "Open replaces the unsaved Edit");
             controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");

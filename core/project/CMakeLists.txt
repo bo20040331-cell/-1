@@ -6,6 +6,7 @@ add_library(aurora_project STATIC
     include/aurora/project/ProjectSettings.h
     include/aurora/project/ProjectCommands.h
     include/aurora/project/ProjectFile.h
+    include/aurora/project/ProjectContent.h
     include/aurora/project/ProjectDocument.h
     src/ProjectSettings.cpp
     src/ProjectCommands.cpp

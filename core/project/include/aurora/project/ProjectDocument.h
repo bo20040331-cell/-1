@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aurora/commands/CommandBus.h"
+#include "aurora/project/ProjectContent.h"
 #include "aurora/project/ProjectSettings.h"
 
 #include <filesystem>
@@ -36,10 +37,16 @@ public:
     core::Result execute (std::unique_ptr<commands::Command> c) { return bus.execute (std::move (c)); }
 
     //==============================================================================
+    /** Connects the content stored next to project.json (the Edit). Optional:
+        without it only project.json is read and written. Not owned; it must
+        outlive this document or be disconnected with nullptr. */
+    void setContent (ProjectContent* newContent) noexcept { content = newContent; }
+
     /** Replaces the project with a fresh, unsaved one. */
     void createNew();
 
-    /** Loads a project; on failure the current project is left untouched. */
+    /** Loads a project (project.json, then the content); on failure the
+        current project is left untouched. */
     core::Result open (const std::filesystem::path& projectFolderOrMetadataFile);
 
     /** Saves to the current folder. Fails if the project was never saved. */
@@ -67,6 +74,7 @@ private:
     ProjectSettings settings;
     commands::CommandBus bus;
     std::optional<std::filesystem::path> folder;
+    ProjectContent* content = nullptr;
     commands::CommandBus::HistoryPosition savedPosition = 0;
     std::vector<Listener> listeners;
 };

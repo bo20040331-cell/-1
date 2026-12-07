@@ -53,7 +53,7 @@ TEST_CASE ("project.json has the documented shape", "[project][format]")
 
     const auto text = ProjectFile::toJson (ProjectSettings {});
     CHECK (text.find ("\"format\": \"aurora-project\"") != std::string::npos);
-    CHECK (text.find ("\"version\": 1") != std::string::npos);
+    CHECK (text.find ("\"version\": 2") != std::string::npos);
     CHECK (text.find ("\"time_signature\"") != std::string::npos);
 }
 
@@ -79,7 +79,7 @@ TEST_CASE ("Invalid project.json is rejected with a reason", "[project][format]"
     CHECK (errorFor ("[]").find ("JSON object") != std::string::npos);
     CHECK (errorFor (R"({"format":"other","version":1})").find ("Not an AURORA project") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project"})").find ("version") != std::string::npos);
-    CHECK (errorFor (R"({"format":"aurora-project","version":2,"project":{}})").find ("newer AURORA") != std::string::npos);
+    CHECK (errorFor (R"({"format":"aurora-project","version":3,"project":{}})").find ("newer AURORA") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1})").find ("\"project\"") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"time_signature":[4,4]}})").find ("tempo") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4]}})").find ("time_signature") != std::string::npos);

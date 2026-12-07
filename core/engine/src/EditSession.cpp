@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/engine/EditSession.h"
 
+#include "aurora/project/ProjectFile.h"
+
 #include <tracktion_engine/tracktion_engine.h>
+
+#include <map>
 
 #include <cmath>
 
@@ -27,20 +31,38 @@ EditSession::~EditSession()
         edit->getTransport().stop (false, true);
 }
 
-void EditSession::createEmptyEdit()
+std::unique_ptr<te::Edit> EditSession::makeEdit (const juce::ValueTree& state)
 {
     te::Edit::Options options {
         engine,
-        {},
+        state,
         te::ProjectItemID::createNewID (0)
     };
-    options.editState = te::loadEditFromFile (engine, {}, options.editProjectItemID);   // fresh, unsaved state
     options.role = te::Edit::forEditing;
     options.numAudioTracks = 0;          // tracks are created by commands
     options.numUndoLevelsToStore = 1;    // undo is AURORA's CommandBus, not Tracktion's
 
-    edit = te::Edit::createEdit (std::move (options));
-    clearEngineUndoHistory();
+    // Clip paths inside a saved project are relative to the project folder
+    // ("audio/x.wav"), so the project can be moved or copied to another computer.
+    options.filePathResolver = [folder = projectFolder] (const juce::String& path) -> juce::File
+    {
+        if (path.isEmpty())
+            return {};
+        if (juce::File::isAbsolutePath (path))
+            return juce::File (path);
+        if (*folder == juce::File())
+            return {};
+        return folder->getChildFile (path);
+    };
+
+    auto newEdit = te::Edit::createEdit (std::move (options));
+    newEdit->getUndoManager().clearUndoHistory();
+    return newEdit;
+}
+
+void EditSession::createEmptyEdit()
+{
+    edit = makeEdit (te::loadEditFromFile (engine, {}, te::ProjectItemID::createNewID (0)));   // fresh, unsaved state
 }
 
 void EditSession::reset()
@@ -49,7 +71,152 @@ void EditSession::reset()
         edit->getTransport().stop (false, true);
 
     edit.reset();
+    *projectFolder = juce::File();
     createEmptyEdit();
+}
+
+//==============================================================================
+namespace
+{
+    /** A name in `folder` for a copy of `source`: the same name if free,
+        otherwise "name 2.wav", "name 3.wav", ... */
+    juce::File uniqueTargetFor (const juce::File& folder, const juce::File& source)
+    {
+        auto target = folder.getChildFile (source.getFileName());
+        for (int n = 2; target.exists(); ++n)
+            target = folder.getChildFile (source.getFileNameWithoutExtension() + " " + juce::String (n) + source.getFileExtension());
+        return target;
+    }
+
+    juce::String relativePath (const juce::File& file, const juce::File& folder)
+    {
+        return file.getRelativePathFrom (folder).replaceCharacter ('\\', '/');   // portable between Windows and macOS
+    }
+}
+
+Result EditSession::saveContent (const std::filesystem::path& folderPath)
+{
+    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    const auto audioFolder = folder.getChildFile (audioFolderName);
+
+    if (! folder.createDirectory())
+        return Result::fail ("Could not create the project folder " + toUtf8 (folder));
+
+    // 1. Copy audio that is not yet inside this project. Copies made for one
+    //    source file are reused by every clip that uses it.
+    struct Change { te::SourceFileReference* ref; juce::String oldSource, newSource; };
+    std::vector<Change> changes;
+    std::map<juce::String, juce::File> copied;
+
+    for (auto* track : te::getAudioTracks (*edit))
+    {
+        for (auto* clip : track->getClips())
+        {
+            auto* wave = dynamic_cast<te::WaveAudioClip*> (clip);
+            if (wave == nullptr)
+                continue;
+
+            auto& ref = wave->getSourceFileReference();
+            const auto source = ref.getFile();
+            if (! source.existsAsFile())
+                continue;   // missing media stays as it is; reported on load
+
+            juce::File inProject;
+            if (source.isAChildOf (audioFolder))
+                inProject = source;
+            else if (auto it = copied.find (source.getFullPathName()); it != copied.end())
+                inProject = it->second;
+            else
+            {
+                if (! audioFolder.createDirectory())
+                    return Result::fail ("Could not create " + toUtf8 (audioFolder));
+
+                inProject = uniqueTargetFor (audioFolder, source);
+                if (! source.copyFileTo (inProject))
+                    return Result::fail ("Could not copy " + toUtf8 (source) + " into the project");
+
+                copied[source.getFullPathName()] = inProject;
+            }
+
+            changes.push_back ({ &ref, ref.source.get(), relativePath (inProject, folder) });
+        }
+    }
+
+    // 2. Point the clips at the copies, relative to the new folder.
+    const auto oldFolder = *projectFolder;
+    *projectFolder = folder;
+    for (auto& c : changes)
+        if (c.ref->source.get() != c.newSource)
+            c.ref->source = c.newSource;
+
+    // 3. Write the Edit through a temporary file, then replace the old one.
+    edit->flushState();
+    const auto target = folder.getChildFile (editFileName);
+    const auto temp = folder.getChildFile (juce::String (editFileName) + ".tmp");
+    auto xml = edit->state.createXml();
+    const bool written = xml != nullptr && xml->writeTo (temp) && temp.moveFileTo (target);
+
+    if (! written)
+    {
+        temp.deleteFile();
+        *projectFolder = oldFolder;
+        for (auto& c : changes)
+            if (c.ref->source.get() != c.oldSource)
+                c.ref->source = c.oldSource;
+        clearEngineUndoHistory();
+        return Result::fail ("Could not write " + toUtf8 (target));
+    }
+
+    clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::loadContent (const std::filesystem::path& folderPath)
+{
+    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    const auto editFile = folder.getChildFile (editFileName);
+
+    juce::ValueTree state;
+    if (editFile.existsAsFile())
+    {
+        auto xml = juce::parseXML (editFile);
+        state = xml != nullptr ? juce::ValueTree::fromXml (*xml) : juce::ValueTree();
+
+        if (! state.hasType (te::IDs::EDIT))
+            return Result::fail ("The project's track data (" + std::string (editFileName) + ") is damaged and could not be read");
+    }
+    else
+    {
+        state = te::loadEditFromFile (engine, {}, te::ProjectItemID::createNewID (0));   // version 1 project: no tracks yet
+    }
+
+    if (edit != nullptr)
+        edit->getTransport().stop (false, true);
+
+    // The resolver of the new Edit must already see the new folder while it loads.
+    const auto oldFolder = *projectFolder;
+    *projectFolder = folder;
+
+    auto loaded = makeEdit (state);
+    if (loaded == nullptr)
+    {
+        *projectFolder = oldFolder;
+        return Result::fail ("Could not load the project's tracks");
+    }
+
+    edit = std::move (loaded);
+    return Result::ok();
+}
+
+std::vector<std::string> EditSession::getMissingAudioFiles() const
+{
+    std::vector<std::string> missing;
+    for (auto* track : te::getAudioTracks (*edit))
+        for (auto* clip : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+                if (const auto f = wave->getSourceFileReference().getFile(); ! f.existsAsFile())
+                    missing.push_back (f == juce::File() ? wave->getSourceFileReference().source.get().toStdString() : toUtf8 (f));
+    return missing;
 }
 
 void EditSession::clearEngineUndoHistory()
