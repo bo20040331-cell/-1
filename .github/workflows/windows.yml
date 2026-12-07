@@ -1,0 +1,60 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows x64 (MSVC, Release)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Tool versions
+        shell: pwsh
+        run: |
+          cmake --version
+          git --version
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName
+
+      - name: Configure
+        run: cmake --preset windows-msvc
+
+      - name: Build
+        run: cmake --build --preset windows-release --parallel
+
+      - name: Unit tests
+        run: ctest --preset windows-release
+
+      - name: App smoke test (starts, opens window + Tracktion engine, exits)
+        shell: pwsh
+        run: |
+          $exe = "build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe"
+          if (-not (Test-Path $exe)) { throw "AURORA.exe not found at $exe" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
+          $null = $p.Handle  # keep the handle so ExitCode is available after exit
+          if (-not $p.WaitForExit(60000)) {
+            Stop-Process -Id $p.Id -Force
+            throw "Smoke test timed out after 60 s"
+          }
+          Write-Host "AURORA exited with code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
+
+      - name: Upload AURORA.exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: AURORA-windows-x64-${{ github.sha }}
+          path: build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
+          retention-days: 14

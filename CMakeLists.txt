@@ -1,0 +1,38 @@
+# AURORA AI DAW
+# SPDX-License-Identifier: AGPL-3.0-only
+
+cmake_minimum_required(VERSION 3.24)
+
+project(AuroraDAW
+    VERSION 0.0.1
+    DESCRIPTION "AURORA AI DAW"
+    LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(AURORA_BUILD_APP   "Build the desktop application (pulls JUCE + Tracktion Engine)" ON)
+option(AURORA_BUILD_TESTS "Build the unit tests" ON)
+
+if(MSVC)
+    # Static runtime, matching Tracktion Engine's own examples.
+    # Must be set before any dependency target is created.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+include(cmake/AuroraDependencies.cmake)
+include(cmake/AuroraWarnings.cmake)
+
+add_subdirectory(core/foundation)
+
+if(AURORA_BUILD_APP)
+    add_subdirectory(apps/desktop)
+endif()
+
+if(AURORA_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
