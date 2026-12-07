@@ -4,7 +4,7 @@
 
 | 階段 | 內容 | 狀態 |
 |---|---|---|
-| **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 程式完成、CI 驗證中；待開發者在 Windows 實機驗收 |
+| **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 程式完成；Windows CI 通過（建置、測試、啟動冒煙測試）；待開發者在 Windows 實機驗收 |
 | M0b | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 未開始 |
 | M1 | 引擎整合：專案模型包裝 Edit、CommandBus 對應 Edit 與 Undo、.aurora 存讀檔、自動存檔 | 未開始 |
 | M2 | Multitrack UI | 未開始 |
@@ -19,5 +19,5 @@
 ## M0a 交付紀錄
 
 - 已完成：CMake 工程與預設（presets）、JUCE／Tracktion Engine／Catch2 版本鎖定、可啟動的 AURORA 視窗（建立 Tracktion Engine 並在狀態列顯示音訊裝置）、`--smoke-test`、`aurora_foundation` 模組與單元測試、Windows CI、AGENTS.md、本文件群。
-- 驗證方式：雲端 Linux 編譯並執行測試與冒煙測試（僅開發檢查用）；Windows 由 CI 建置、測試與冒煙測試。
+- 驗證方式：雲端 Linux 編譯並執行測試與冒煙測試（僅開發檢查用）；Windows CI（GitHub Actions windows-latest）建置、3/3 測試與冒煙測試通過。尚未在開發者的 Windows 電腦上實機驗收。
 - 尚未完成（屬於 M0b）：主選單、Transport Bar、Play／Stop、BPM 顯示、Arrange／Mixer／AI Studio 工作區、CommandBus、專案格式測試、macOS CI、docs/BUILD_MACOS.md、docs/BUILD_IPADOS.md。
