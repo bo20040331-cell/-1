@@ -42,7 +42,7 @@
 
 | 項目 | 版本 | 授權 | 編進 AURORA.exe | 與 AGPL-3.0 相容 |
 |---|---|---|---|---|
-| moodycamel ConcurrentQueue（`concurrentqueue.h`） | 隨附版本（2013–2020） | BSD-2-Clause（或 BSL-1.0） | 是（`tracktion_Semaphore.cpp`） | 是 |
+| moodycamel ConcurrentQueue（`concurrentqueue.h`） | 隨附版本（2013–2020） | BSD-2-Clause（或 BSL-1.0） | 部分：`tracktion_Semaphore.cpp` include 此檔頭，但只用到其中的 `moodycamel::details::Semaphore`（作業系統號誌包裝）；佇列（`ConcurrentQueue`／`BlockingConcurrentQueue`）未被實例化，沒有佇列程式碼編入 | 是 |
 | LightweightSemaphore（`lightweightsemaphore.h`） | 隨附版本 | zlib（Jeff Preshing 原作）＋ BSD／BSL（Cameron Desrochers 改寫） | 是（`tracktion_Semaphore.cpp`） | 是 |
 | farbot FIFO | 隨附版本 | MIT | 是（`tracktion_AudioBufferPool.h`） | 是 |
 
