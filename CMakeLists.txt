@@ -3,6 +3,9 @@
 
 cmake_minimum_required(VERSION 3.24)
 
+# macOS: std::filesystem needs macOS 10.15+. Must be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+
 project(AuroraDAW
     VERSION 0.0.1
     DESCRIPTION "AURORA AI DAW"
@@ -27,6 +30,8 @@ include(cmake/AuroraDependencies.cmake)
 include(cmake/AuroraWarnings.cmake)
 
 add_subdirectory(core/foundation)
+add_subdirectory(core/commands)
+add_subdirectory(core/project)
 
 if(AURORA_BUILD_APP)
     add_subdirectory(apps/desktop)

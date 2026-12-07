@@ -6,6 +6,7 @@ configure_file(src/BuildInfoGenerated.h.in
 
 add_library(aurora_foundation STATIC
     include/aurora/core/BuildInfo.h
+    include/aurora/core/Result.h
     src/BuildInfo.cpp)
 add_library(aurora::foundation ALIAS aurora_foundation)
 

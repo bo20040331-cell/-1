@@ -1,0 +1,41 @@
+name: macOS build check
+
+# Compile check only (M0b). Nobody on the project has a Mac, so this proves
+# the code builds and unit tests pass on a macOS runner, nothing more.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS (Apple Clang, Release)
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Tool versions
+        run: |
+          cmake --version
+          xcodebuild -version
+          sw_vers
+
+      - name: Configure
+        run: cmake --preset macos
+
+      - name: Build
+        run: cmake --build --preset macos --parallel
+
+      - name: Unit tests
+        run: ctest --preset macos

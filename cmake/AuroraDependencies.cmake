@@ -13,8 +13,20 @@ set(AURORA_TRACKTION_TAG "v3.2.0")
 set(AURORA_JUCE_COMMIT "19edd538429c93d277bf95b55aaa7e3eb545f951")
 set(AURORA_JUCE_VERSION_LABEL "8.0.6 (commit 19edd53)")
 
+# nlohmann/json v3.12.0 (MIT), used by core/project for project.json.
+set(AURORA_JSON_TAG "v3.12.0")
+
 # Catch2 v3.16.1 (BSL-1.0), tests only.
 set(AURORA_CATCH2_TAG "v3.16.1")
+
+FetchContent_Declare(nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG        ${AURORA_JSON_TAG}
+    GIT_SHALLOW    ON
+    GIT_PROGRESS   ON)
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+set(JSON_Install    OFF CACHE INTERNAL "")
+FetchContent_MakeAvailable(nlohmann_json)
 
 if(AURORA_BUILD_APP)
     FetchContent_Declare(JUCE

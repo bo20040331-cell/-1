@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "MainComponent.h"
+
+#include "aurora/project/ProjectDocument.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+
+namespace aurora::desktop
+{
+
+/** Application behaviour: menus, keyboard shortcuts, file handling,
+    transport state and workspace switching.
+
+    Every project change goes through ProjectDocument / CommandBus; this
+    class only turns user intent into commands and refreshes the views. */
+class AppController final : public juce::ApplicationCommandTarget,
+                            public juce::MenuBarModel
+{
+public:
+    enum CommandIDs : juce::CommandID
+    {
+        newProject = 0x2001,
+        openProject,
+        saveProject,
+        saveProjectAs,
+        undo,
+        redo,
+        playStop,
+        showArrange,
+        showCompose,
+        showMix,
+        showAIStudio
+    };
+
+    AppController (project::ProjectDocument&, MainComponent&);
+    ~AppController() override;
+
+    juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
+
+    /** Called with the new window title whenever it changes. */
+    std::function<void (const juce::String&)> onTitleChanged;
+
+    /** If there are unsaved changes, asks whether to save them first.
+        Calls `proceed` only if the user did not cancel (and saving worked). */
+    void confirmDiscardChanges (std::function<void()> proceed);
+
+    bool isPlaying() const noexcept { return playing; }
+
+    juce::String getWindowTitle() const;
+
+    //==============================================================================
+    /** Unhandled commands (e.g. Quit) go to the JUCEApplication. */
+    juce::ApplicationCommandTarget* getNextCommandTarget() override { return juce::JUCEApplication::getInstance(); }
+    void getAllCommands (juce::Array<juce::CommandID>&) override;
+    void getCommandInfo (juce::CommandID, juce::ApplicationCommandInfo&) override;
+    bool perform (const InvocationInfo&) override;
+
+    juce::StringArray getMenuBarNames() override;
+    juce::PopupMenu getMenuForIndex (int, const juce::String&) override;
+    void menuItemSelected (int, int) override {}
+
+private:
+    void refreshViews();
+    void setTempoFromText (const juce::String&);
+    void togglePlayStop();
+
+    void createNewProject();
+    void openProjectWithChooser();
+    void saveProjectThen (std::function<void()> afterSave);
+    void saveProjectAsThen (std::function<void()> afterSave);
+    void reportResult (const core::Result&, const juce::String& successMessage);
+
+    project::ProjectDocument& document;
+    MainComponent& view;
+    juce::ApplicationCommandManager commandManager;
+    std::unique_ptr<juce::FileChooser> fileChooser;
+    bool playing = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
+};
+
+/** juce::File <-> std::filesystem::path, keeping non-ASCII names intact. */
+std::filesystem::path toPath (const juce::File&);
+juce::File toFile (const std::filesystem::path&);
+
+} // namespace aurora::desktop

@@ -8,6 +8,14 @@ juce_add_gui_app(AuroraDesktop
 
 target_sources(AuroraDesktop PRIVATE
     Source/Main.cpp
+    Source/AppController.h
+    Source/AppController.cpp
+    Source/Theme.h
+    Source/Theme.cpp
+    Source/TransportBar.h
+    Source/TransportBar.cpp
+    Source/Workspaces.h
+    Source/Workspaces.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h
@@ -29,6 +37,7 @@ target_compile_definitions(AuroraDesktop PRIVATE
 target_link_libraries(AuroraDesktop
     PRIVATE
         aurora::foundation
+        aurora::project
         tracktion::tracktion_core
         tracktion::tracktion_graph
         tracktion::tracktion_engine
