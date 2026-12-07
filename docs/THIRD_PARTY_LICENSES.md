@@ -10,7 +10,10 @@
 |---|---|---|---|---|---|
 | [JUCE](https://github.com/juce-framework/JUCE) | commit `19edd538429c93d277bf95b55aaa7e3eb545f951`（8.0.6 之後的 develop，2025-02-03） | AGPLv3（或商業授權） | 音訊、GUI、平台抽象 | 是（靜態連結） | 是 |
 | [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) | `v3.2.0` | GPLv3 或更新版本（或商業授權） | DAW 引擎 | 是（靜態連結） | 是（GPLv3 與 AGPLv3 可依第 13 條結合） |
+| [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | 讀寫 project.json（core/project） | 是（只有標頭檔，編譯進程式） | 是 |
 | [Catch2](https://github.com/catchorg/Catch2) | `v3.16.1` | BSL-1.0 | 單元測試 | 否（只用於測試） | 是 |
+
+nlohmann/json 單一標頭內含 Hedley 巨集（CC0-1.0）與 Grisu2 浮點數輸出演算法（MIT，Florian Loitsch），授權皆與 AGPL-3.0 相容。
 
 ## Tracktion Engine v3.2.0 內附程式碼
 

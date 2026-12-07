@@ -33,7 +33,7 @@ Debug 版本：把 `windows-release` 換成 `windows-debug`。
 echo $LASTEXITCODE   # 0 表示成功
 ```
 
-程式會正常啟動、開啟視窗並建立 Tracktion Engine，約 2 秒後自動關閉。CI 每次都會跑這一步。它只證明程式能啟動與正常結束，**不能證明畫面正確**，畫面需要人眼確認。
+程式會正常啟動、開啟視窗並建立 Tracktion Engine，約 2 秒後自動切換到 Mix 工作區、按 Play/Stop、把 Tempo 改成 128 再 Undo，然後關閉。任何一步失敗結束碼就是 1。CI 每次都會跑這一步。它只證明程式能啟動與正常結束，**不能證明畫面正確**，畫面需要人眼確認。
 
 ## M0a 驗收步驟（開發者在自己的 Windows 上做）
 
@@ -44,6 +44,17 @@ echo $LASTEXITCODE   # 0 表示成功
    - 深色背景，中央有「AURORA」字樣；
    - 底部狀態列顯示版本、JUCE 與 Tracktion Engine 版本，以及目前的音訊裝置（例如 `Audio: 喇叭 (Realtek) @ 48000 Hz / 480`）。
 4. 視窗可以縮放、最小化、關閉，關閉後程式結束。
+
+## M0b 驗收步驟
+
+1. 視窗上方有選單列 File／Edit／View／Transport，下面是 Transport Bar（AURORA、Play、BPM 120、TIME 4/4），再下面是四個分頁 Arrange／Compose／Mix／AI Studio。
+2. 點分頁或按 `Ctrl+1` 到 `Ctrl+4` 會切換工作區，每頁顯示用途與預計完成的里程碑。
+3. 按 Play（或空白鍵）變成 Stop，再按回到 Play。**目前不會有聲音**，這是預期行為。
+4. 雙擊 BPM 數字，輸入 `128` 按 Enter：BPM 變 128，視窗標題名稱後面出現 `*`。輸入 `5` 或 `abc` 應被拒絕，狀態列顯示紅色錯誤。
+5. `Ctrl+Z` 回到 120、`*` 消失；`Ctrl+Y` 再回到 128。Edit 選單顯示「Undo Set Tempo to 128 BPM」。
+6. `Ctrl+S` 存檔：選位置、輸入名稱（可用中文），會建立 `名稱.aurora` 資料夾，裡面有 `project.json`。標題的 `*` 消失。
+7. `Ctrl+N` 開新專案；`Ctrl+O` 選剛才的 `.aurora` 資料夾開啟，BPM 應是 128。
+8. 有未存檔變更時關閉視窗，會詢問是否存檔；選 Cancel 視窗不會關。
 
 ## 常見問題
 

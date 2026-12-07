@@ -1,50 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MainComponent.h"
 
+#include "Theme.h"
+
 namespace aurora::desktop
 {
 
-namespace colours
+MainComponent::MainComponent (juce::String status)
+    : buildStatus (std::move (status))
 {
-    const juce::Colour background { 0xff15171c };
-    const juce::Colour statusBar  { 0xff0e0f13 };
-    const juce::Colour title      { 0xffe8ecf4 };
-    const juce::Colour accent     { 0xff6fd3c7 };
-    const juce::Colour dimText    { 0xff8a93a6 };
+    addAndMakeVisible (transportBar);
+    addAndMakeVisible (workspaces);
+    setWantsKeyboardFocus (true);
+    setSize (1280, 800);
 }
 
-MainComponent::MainComponent (juce::String status)
-    : statusText (std::move (status))
+void MainComponent::showStatusMessage (const juce::String& message, bool isError)
 {
-    setSize (1280, 800);
+    statusMessage = message;
+    statusIsError = isError;
+    repaint (statusBarArea);
 }
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (colours::background);
+    g.fillAll (theme::background);
 
-    auto content = getLocalBounds().withTrimmedBottom (statusBarArea.getHeight());
-
-    g.setColour (colours::title);
-    g.setFont (juce::FontOptions (48.0f, juce::Font::bold));
-    g.drawText ("AURORA", content.withTrimmedBottom (40), juce::Justification::centred);
-
-    g.setColour (colours::accent);
-    g.setFont (juce::FontOptions (16.0f));
-    g.drawText ("AI-native Digital Audio Workstation", content.withTrimmedTop (60),
-                juce::Justification::centred);
-
-    g.setColour (colours::statusBar);
+    g.setColour (theme::statusBar);
     g.fillRect (statusBarArea);
 
-    g.setColour (colours::dimText);
+    auto text = statusBarArea.reduced (10, 0);
     g.setFont (juce::FontOptions (13.0f));
-    g.drawText (statusText, statusBarArea.reduced (10, 0), juce::Justification::centredLeft);
+
+    g.setColour (statusIsError ? theme::error : theme::text);
+    g.drawText (statusMessage, text.removeFromRight (text.getWidth() / 2), juce::Justification::centredRight, true);
+
+    g.setColour (theme::dimText);
+    g.drawText (buildStatus, text, juce::Justification::centredLeft, true);
 }
 
 void MainComponent::resized()
 {
-    statusBarArea = getLocalBounds().removeFromBottom (26);
+    auto area = getLocalBounds();
+    statusBarArea = area.removeFromBottom (26);
+    transportBar.setBounds (area.removeFromTop (56));
+    workspaces.setBounds (area);
 }
 
 } // namespace aurora::desktop

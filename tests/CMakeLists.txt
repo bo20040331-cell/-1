@@ -1,10 +1,15 @@
 include(Catch)
 
 add_executable(aurora_tests
-    core/BuildInfoTests.cpp)
+    core/BuildInfoTests.cpp
+    commands/CommandBusTests.cpp
+    project/ProjectSettingsTests.cpp
+    project/ProjectFileTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
+    aurora::commands
+    aurora::project
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.

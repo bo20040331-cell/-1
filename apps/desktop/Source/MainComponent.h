@@ -1,25 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "TransportBar.h"
+#include "Workspaces.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace aurora::desktop
 {
 
-/** M0a main view: an empty dark workspace with the AURORA title and a
-    status bar. Transport bar, workspaces and menus arrive in M0b. */
+/** Window content: transport bar on top, workspace tabs, status bar at the
+    bottom. Layout and drawing only; behaviour lives in AppController. */
 class MainComponent final : public juce::Component
 {
 public:
-    explicit MainComponent (juce::String statusText);
+    explicit MainComponent (juce::String buildAndAudioStatus);
+
+    TransportBar& getTransportBar() noexcept     { return transportBar; }
+    WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
+
+    /** Right-hand side of the status bar: the latest message for the user. */
+    void showStatusMessage (const juce::String&, bool isError = false);
+    const juce::String& getStatusMessage() const noexcept { return statusMessage; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    const juce::String& getStatusText() const noexcept { return statusText; }
-
 private:
-    juce::String statusText;
+    TransportBar transportBar;
+    WorkspaceTabs workspaces;
+
+    juce::String buildStatus, statusMessage;
+    bool statusIsError = false;
     juce::Rectangle<int> statusBarArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
