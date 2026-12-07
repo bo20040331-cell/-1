@@ -45,7 +45,9 @@ public:
     /** Saves to the current folder. Fails if the project was never saved. */
     core::Result save();
 
-    /** Saves to a new folder (".aurora" is appended if missing) and makes it current. */
+    /** Saves to a new folder (".aurora" is appended if missing) and makes it current.
+        The project is renamed after the folder ("My Song.aurora" -> "My Song")
+        through a RenameProjectCommand, so the rename can be undone. */
     core::Result saveAs (const std::filesystem::path& projectFolder);
 
     //==============================================================================

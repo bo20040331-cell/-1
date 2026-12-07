@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/project/ProjectDocument.h"
 
+#include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectFile.h"
 
 namespace aurora::project
@@ -57,8 +58,24 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
 {
     const auto newFolder = ProjectFile::withFolderExtension (target);
 
-    if (auto r = ProjectFile::save (settings, newFolder); r.failed())
+    // The project takes the name of its folder ("My Song.aurora" -> "My Song"),
+    // so the title bar shows what the user typed in the save dialog.
+    const auto folderName = ProjectFile::pathToUtf8 (newFolder.stem());
+    const bool rename = folderName != settings.name
+                     && validateName (folderName).wasOk()
+                     && ! bus.isInTransaction();
+
+    auto toSave = settings;
+    if (rename)
+        toSave.name = folderName;
+
+    if (auto r = ProjectFile::save (toSave, newFolder); r.failed())
         return r;
+
+    // Through the command bus, so the rename is one undo step like any other change.
+    if (rename)
+        if (auto r = bus.execute (std::make_unique<RenameProjectCommand> (settings, folderName)); r.failed())
+            return r;   // cannot happen: the name was validated above
 
     folder = newFolder;
     savedPosition = bus.getHistoryPosition();

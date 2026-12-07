@@ -131,6 +131,46 @@ TEST_CASE ("Folder extension is added once", "[project][format]")
 {
     CHECK (ProjectFile::withFolderExtension ("Song") == fs::path ("Song.aurora"));
     CHECK (ProjectFile::withFolderExtension ("Song.aurora") == fs::path ("Song.aurora"));
+    CHECK (ProjectFile::withFolderExtension ("Song.AURORA") == fs::path ("Song.AURORA"));
+    CHECK (ProjectFile::withFolderExtension ("v1.2") == fs::path ("v1.2.aurora"));
+}
+
+TEST_CASE ("Numbers that do not fit an int are rejected, not wrapped", "[project][format]")
+{
+    auto errorFor = [] (const std::string& json) { return ProjectFile::fromJson (json).error; };
+    const std::string head = R"({"format":"aurora-project","version":1,"project":{"name":"a","tempo":120,)";
+
+    // 4294967296 + 48000 would wrap to 48000 if read straight into an int.
+    CHECK (errorFor (head + R"("sample_rate":4295015296,"time_signature":[4,4]}})").find ("sample_rate") != std::string::npos);
+    CHECK (errorFor (head + R"("sample_rate":-4294919296,"time_signature":[4,4]}})").find ("sample_rate") != std::string::npos);
+    CHECK (errorFor (head + R"("sample_rate":48000,"time_signature":[4294967300,4]}})").find ("time_signature") != std::string::npos);
+    CHECK (errorFor (head + R"("sample_rate":48000.5,"time_signature":[4,4]}})").find ("sample_rate") != std::string::npos);
+    CHECK (errorFor (R"({"format":"aurora-project","version":4294967297,"project":{}})").find ("version") != std::string::npos);
+    CHECK (ProjectFile::fromJson (head + R"("sample_rate":48000,"time_signature":[7,8]}})"));
+}
+
+TEST_CASE ("A name with invalid UTF-8 does not make saving throw", "[project][format]")
+{
+    auto s = sample();
+    s.name = "bad\xff name";
+    std::string text;
+    CHECK_NOTHROW (text = ProjectFile::toJson (s));
+    CHECK (ProjectFile::fromJson (text));
+}
+
+TEST_CASE ("Save As keeps the name when it already matches or the folder name is unusable", "[project][document]")
+{
+    TempDir dir;
+    ProjectDocument doc;
+
+    REQUIRE (doc.saveAs (dir.path / "Untitled"));
+    CHECK_FALSE (doc.getCommandBus().canUndo());   // same name: no rename step
+    CHECK_FALSE (doc.hasUnsavedChanges());
+
+    REQUIRE (doc.saveAs (dir.path / "Copy.aurora"));
+    CHECK (doc.getSettings().name == "Copy");
+    CHECK (doc.getFolder()->filename() == "Copy.aurora");
+    CHECK_FALSE (doc.hasUnsavedChanges());
 }
 
 TEST_CASE ("ProjectDocument tracks unsaved changes through undo and save", "[project][document]")
@@ -157,15 +197,22 @@ TEST_CASE ("ProjectDocument tracks unsaved changes through undo and save", "[pro
     CHECK_FALSE (doc.hasUnsavedChanges());
     REQUIRE (doc.getFolder().has_value());
     CHECK (doc.getFolder()->filename() == "Song.aurora");
+    CHECK (doc.getSettings().name == "Song");                       // named after its folder
+    CHECK (ProjectFile::load (dir.path / "Song.aurora").settings->name == "Song");
+    CHECK (doc.getCommandBus().getUndoDescription() == "Rename Project to \"Song\"");
 
     REQUIRE (doc.getCommandBus().undo());
     CHECK (doc.hasUnsavedChanges());   // undoing past the save point is a change
+    CHECK (doc.getSettings().name == "Untitled");
+    REQUIRE (doc.getCommandBus().undo());
+    CHECK (doc.getSettings().tempoBpm == 120.0);
     REQUIRE (doc.save());
     CHECK_FALSE (doc.hasUnsavedChanges());
 
     ProjectDocument other;
     REQUIRE (other.open (dir.path / "Song.aurora"));
     CHECK (other.getSettings().tempoBpm == 120.0);
+    CHECK (other.getSettings().name == "Untitled");
     CHECK_FALSE (other.hasUnsavedChanges());
     CHECK_FALSE (other.getCommandBus().canUndo());
 

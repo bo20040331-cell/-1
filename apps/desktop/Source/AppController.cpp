@@ -92,6 +92,14 @@ void AppController::setTempoFromText (const juce::String& text)
                       && trimmed.containsOnly ("0123456789.")
                       && trimmed.indexOfChar ('.') == trimmed.lastIndexOfChar ('.');
 
+    // Entering the tempo that is already set (e.g. "120.0" for 120) changes
+    // nothing, so it must not create an undo step or mark the project as changed.
+    if (numeric && juce::exactlyEqual (trimmed.getDoubleValue(), document.getSettings().tempoBpm))
+    {
+        refreshViews();
+        return;
+    }
+
     core::Result result = numeric
         ? document.execute (std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(),
                                                                         trimmed.getDoubleValue()))
@@ -159,8 +167,13 @@ void AppController::openProjectWithChooser()
             if (folder == juce::File())
                 return;   // cancelled
 
-            playing = false;
-            reportResult (document.open (toPath (folder)), "Opened " + folder.getFileName());
+            const auto result = document.open (toPath (folder));
+            if (result.wasOk())
+            {
+                playing = false;   // a newly opened project starts stopped
+                refreshViews();
+            }
+            reportResult (result, "Opened " + folder.getFileName());
         });
     });
 }
@@ -195,11 +208,31 @@ void AppController::saveProjectAsThen (std::function<void()> afterSave)
         if (target == juce::File())
             return;   // cancelled
 
-        const auto result = document.saveAs (toPath (target));
-        reportResult (result, "Saved as " + toFile (*document.getFolder()).getFileName());
+        auto doSave = [this, target, afterSave]
+        {
+            const auto result = document.saveAs (toPath (target));
+            reportResult (result, "Saved as " + (document.hasFile() ? toFile (*document.getFolder()).getFileName() : juce::String()));
 
-        if (result.wasOk() && afterSave)
-            afterSave();
+            if (result.wasOk() && afterSave)
+                afterSave();
+        };
+
+        // The dialog only warns about overwriting files, but a project is a
+        // folder: ask before replacing another existing project.
+        const auto projectFolder = toFile (project::ProjectFile::withFolderExtension (toPath (target)));
+        const bool isCurrentProject = document.hasFile() && toFile (*document.getFolder()) == projectFolder;
+
+        if (! isCurrentProject && projectFolder.getChildFile ("project.json").existsAsFile())
+        {
+            juce::NativeMessageBox::showOkCancelBox (juce::MessageBoxIconType::WarningIcon,
+                                                     "Replace project?",
+                                                     "\"" + projectFolder.getFileName() + "\" already exists. Replace it?",
+                                                     &view,
+                                                     juce::ModalCallbackFunction::create ([doSave] (int ok) { if (ok != 0) doSave(); }));
+            return;
+        }
+
+        doSave();
     });
 }
 

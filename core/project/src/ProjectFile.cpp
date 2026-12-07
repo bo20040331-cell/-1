@@ -3,7 +3,11 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <system_error>
 
@@ -35,7 +39,23 @@ namespace
         else if constexpr (std::is_same_v<T, double>)
             return it->is_number() ? std::optional<T> (it->template get<double>()) : std::nullopt;
         else
-            return it->is_number_integer() ? std::optional<T> (it->template get<T>()) : std::nullopt;
+        {
+            // Reject values that do not fit, so a huge number cannot wrap
+            // around into the valid range.
+            if (it->is_number_unsigned())
+            {
+                const auto v = it->template get<std::uint64_t>();
+                return v <= static_cast<std::uint64_t> (std::numeric_limits<T>::max())
+                           ? std::optional<T> (static_cast<T> (v)) : std::nullopt;
+            }
+            if (it->is_number_integer())
+            {
+                const auto v = it->template get<std::int64_t>();
+                return v >= std::numeric_limits<T>::min() && v <= std::numeric_limits<T>::max()
+                           ? std::optional<T> (static_cast<T> (v)) : std::nullopt;
+            }
+            return std::nullopt;
+        }
     }
 
     /** Hook for future format versions: upgrade older documents in place. */
@@ -62,7 +82,8 @@ std::string toJson (const ProjectSettings& s)
         } }
     };
 
-    return document.dump (2) + "\n";
+    // Invalid UTF-8 in the name is replaced instead of throwing, so saving never crashes.
+    return document.dump (2, ' ', false, json::error_handler_t::replace) + "\n";
 }
 
 LoadResult fromJson (std::string_view text)
@@ -105,14 +126,20 @@ LoadResult fromJson (std::string_view text)
     if (! tempo)      return failure ("Missing or invalid \"project.tempo\"");
 
     const auto tsIt = p.find ("time_signature");
-    if (tsIt == p.end() || ! tsIt->is_array() || tsIt->size() != 2
-        || ! (*tsIt)[0].is_number_integer() || ! (*tsIt)[1].is_number_integer())
+    std::optional<int> numerator, denominator;
+    if (tsIt != p.end() && tsIt->is_array() && tsIt->size() == 2)
+    {
+        const json pair { { "n", (*tsIt)[0] }, { "d", (*tsIt)[1] } };
+        numerator = getField<int> (pair, "n");
+        denominator = getField<int> (pair, "d");
+    }
+    if (! numerator || ! denominator)
         return failure ("Missing or invalid \"project.time_signature\" (expected [numerator, denominator])");
 
     s.name = *name;
     s.sampleRate = *sampleRate;
     s.tempoBpm = *tempo;
-    s.timeSignature = { (*tsIt)[0].get<int>(), (*tsIt)[1].get<int>() };
+    s.timeSignature = { *numerator, *denominator };
 
     if (auto r = validate (s); r.failed())
         return failure (r.getError());
@@ -180,7 +207,11 @@ LoadResult load (const fs::path& input)
 
 fs::path withFolderExtension (fs::path p)
 {
-    if (p.extension() != pathFromUtf8 (folderExtension))
+    // Case-insensitive, so "Song.AURORA" on Windows is not turned into "Song.AURORA.aurora".
+    auto ext = pathToUtf8 (p.extension());
+    std::transform (ext.begin(), ext.end(), ext.begin(), [] (unsigned char c) { return (char) std::tolower (c); });
+
+    if (ext != folderExtension)
         p += pathFromUtf8 (folderExtension);
     return p;
 }

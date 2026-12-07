@@ -50,9 +50,9 @@ echo $LASTEXITCODE   # 0 表示成功
 1. 視窗上方有選單列 File／Edit／View／Transport，下面是 Transport Bar（AURORA、Play、BPM 120、TIME 4/4），再下面是四個分頁 Arrange／Compose／Mix／AI Studio。
 2. 點分頁或按 `Ctrl+1` 到 `Ctrl+4` 會切換工作區，每頁顯示用途與預計完成的里程碑。
 3. 按 Play（或空白鍵）變成 Stop，再按回到 Play。**目前不會有聲音**，這是預期行為。
-4. 雙擊 BPM 數字，輸入 `128` 按 Enter：BPM 變 128，視窗標題名稱後面出現 `*`。輸入 `5` 或 `abc` 應被拒絕，狀態列顯示紅色錯誤。
+4. 雙擊 BPM 數字，輸入 `128` 按 Enter：BPM 變 128，視窗標題名稱後面出現 `*`。輸入 `5` 或 `abc` 應被拒絕，狀態列顯示紅色錯誤。輸入跟目前相同的數字（例如 `128.0`）不會出現 `*`。
 5. `Ctrl+Z` 回到 120、`*` 消失；`Ctrl+Y` 再回到 128。Edit 選單顯示「Undo Set Tempo to 128 BPM」。
-6. `Ctrl+S` 存檔：選位置、輸入名稱（可用中文），會建立 `名稱.aurora` 資料夾，裡面有 `project.json`。標題的 `*` 消失。
+6. `Ctrl+S` 存檔：選位置、輸入名稱（可用中文），會建立 `名稱.aurora` 資料夾，裡面有 `project.json`。標題的 `*` 消失，標題開頭變成你輸入的名稱。
 7. `Ctrl+N` 開新專案；`Ctrl+O` 選剛才的 `.aurora` 資料夾開啟，BPM 應是 128。
 8. 有未存檔變更時關閉視窗，會詢問是否存檔；選 Cancel 視窗不會關。
 
