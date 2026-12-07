@@ -12,9 +12,11 @@
 | [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) | `v3.2.0` | GPLv3 或更新版本（或商業授權） | DAW 引擎 | 是（靜態連結） | 是（GPLv3 與 AGPLv3 可依第 13 條結合） |
 | [Catch2](https://github.com/catchorg/Catch2) | `v3.16.1` | BSL-1.0 | 單元測試 | 否（只用於測試） | 是 |
 
-## Tracktion Engine v3.2.0 內附程式碼（`modules/3rd_party`）
+## Tracktion Engine v3.2.0 內附程式碼
 
-版本即 Tracktion Engine v3.2.0 所附的版本。
+版本即 Tracktion Engine v3.2.0 所附的版本。Tracktion 在三個位置放了第三方程式碼，以下分開列出。
+
+### `modules/3rd_party`
 
 | 項目 | 版本 | 授權 | 編進 AURORA.exe | 與 AGPL-3.0 相容 |
 |---|---|---|---|---|
@@ -28,7 +30,23 @@
 | rpmalloc | 隨附版本 | Public Domain | 是 | 是 |
 | doctest | 隨附版本 | MIT | 否（只用於 Tracktion 自己的測試） | 是 |
 
-ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）。Tracktion 的選用功能在 M0a 皆為預設關閉，未編入：SoundTouch／Rubber Band 時間伸縮、ARA、REX、Ableton Link、FFmpeg、Airwindows 效果器（`TRACKTION_AIR_WINDOWS=0`）。開啟任一項前必須先在此登記其授權（例如 Rubber Band 為 GPL、SoundTouch 為 LGPL）。
+### `modules/tracktion_engine/3rd_party`
+
+| 項目 | 版本 | 授權 | 編進 AURORA.exe | 與 AGPL-3.0 相容 |
+|---|---|---|---|---|
+| SoundTouch：`BPMDetect.cpp`、`PeakFinder.cpp`、`FIFOSampleBuffer.cpp` | 2.1pre（`SOUNDTOUCH_VERSION`） | LGPL-2.1-or-later | 是。`tracktion_engine_timestretch.cpp` 不論旗標都會編譯這三個檔案，供 Tracktion 的 tempo 偵測（`TempoDetect`）使用 | 是（LGPL-2.1-or-later 可依其第 3 條改以 GPLv3 適用，再與 AGPLv3 結合；AURORA 整體以 AGPL 提供完整原始碼，也滿足 LGPL 的重新連結要求） |
+| SoundTouch：其餘時間伸縮檔案（`SoundTouch.cpp`、`TDStretch.cpp` 等） | 2.1pre | LGPL-2.1-or-later | 否（`TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0`） | 是 |
+| Airwindows 效果器 | 隨附版本 | MIT | 否（`TRACKTION_AIR_WINDOWS=0`，相關 .cpp 編譯後為空） | 是 |
+
+### `modules/tracktion_graph/3rd_party`
+
+| 項目 | 版本 | 授權 | 編進 AURORA.exe | 與 AGPL-3.0 相容 |
+|---|---|---|---|---|
+| moodycamel ConcurrentQueue（`concurrentqueue.h`） | 隨附版本（2013–2020） | BSD-2-Clause（或 BSL-1.0） | 是（`tracktion_Semaphore.cpp`） | 是 |
+| LightweightSemaphore（`lightweightsemaphore.h`） | 隨附版本 | zlib（Jeff Preshing 原作）＋ BSD／BSL（Cameron Desrochers 改寫） | 是（`tracktion_Semaphore.cpp`） | 是 |
+| farbot FIFO | 隨附版本 | MIT | 是（`tracktion_AudioBufferPool.h`） | 是 |
+
+ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）。Tracktion 的其他選用功能在 M0a 皆為預設關閉，未編入：SoundTouch 時間伸縮、Rubber Band、ARA、REX、Ableton Link、FFmpeg、Airwindows。開啟任一項前必須先在此登記或更新其授權（例如 Rubber Band 為 GPL）。
 
 ## JUCE 內附程式碼
 
