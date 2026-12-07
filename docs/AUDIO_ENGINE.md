@@ -4,12 +4,12 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 ## 模組：`core/engine`（`aurora_engine` 靜態函式庫）
 
-唯一可以 include Tracktion 的 AURORA 模組。JUCE 與 Tracktion 的模組也只在這裡編譯一次，桌面程式與引擎測試只連結 `aurora::engine`。
+唯一可以 include Tracktion 的 AURORA 模組（只在 `.cpp` 中）。公開標頭只前置宣告 `tracktion::Engine`／`tracktion::Edit`，對外只用 AURORA、JUCE 與標準型別，所以桌面程式與測試不會直接依賴 Tracktion。JUCE 與 Tracktion 的模組只在這裡編譯一次，桌面程式與引擎測試只連結 `aurora::engine`。
 
 | 類別 | 責任 |
 |---|---|
-| `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
-| `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的 `insertAudioClip`／`removeAudioClip`。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
+| `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列、`getAudioDeviceManager()`（JUCE 型別）給音訊設定視窗與裝置變更通知；`getEngine()` 只給 `core/engine` 內部使用。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
+| `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的 `insertAudioClip`／`removeAudioClip`。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
 | `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除該片段與變空的音軌。 |
 
 ## 規則
@@ -22,8 +22,8 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 ## 播放（AppController）
 
-- Play/Stop（空白鍵）呼叫 `EditSession::play()`／`stop()`；從結尾或結尾之後按 Play 會從頭開始。
-- 每秒 30 次的 UI 計時器讀取位置、更新 Transport Bar，並在播到最後一個片段結尾時自動停止。
+- Play/Stop（空白鍵）呼叫 `EditSession::playFromStartIfAtEnd()`／`stop()`；從結尾或結尾之後按 Play 會從頭開始。
+- 每秒 30 次的 UI 計時器呼叫 `AppController::updateTransport()`：`EditSession::stopIfPastEnd()` 在播到最後一個片段結尾時自動停止，然後更新 Transport Bar 的位置。
 - Go to Start（Home）把位置移回 0。
 - File > Audio Settings 開啟 JUCE 的裝置選擇視窗（目前只有輸出；錄音輸入在 M1c）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
@@ -31,10 +31,10 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
 
-- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置。
-- **離線渲染**：用 `tracktion::Renderer::measureStatistics` 渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
+- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
+- **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
-桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、Undo。
+桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。
 
 ## 限制
 

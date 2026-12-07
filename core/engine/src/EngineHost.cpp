@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/engine/EngineHost.h"
 
+#include <tracktion_engine/tracktion_engine.h>
+
 namespace aurora::engine
 {
 
@@ -31,14 +33,14 @@ EngineHost::EngineHost()
 
 EngineHost::~EngineHost() = default;
 
-juce::String EngineHost::describeAudioDevice() const
+juce::AudioDeviceManager& EngineHost::getAudioDeviceManager() noexcept
 {
-    return engine::describeAudioDevice (*engine);
+    return engine->getDeviceManager().deviceManager;
 }
 
-juce::String describeAudioDevice (tracktion::Engine& e)
+juce::String EngineHost::describeAudioDevice() const
 {
-    auto* device = e.getDeviceManager().deviceManager.getCurrentAudioDevice();
+    auto* device = engine->getDeviceManager().deviceManager.getCurrentAudioDevice();
 
     if (device == nullptr)
         return "No audio device";

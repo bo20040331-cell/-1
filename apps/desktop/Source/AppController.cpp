@@ -5,7 +5,6 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
-#include "aurora/engine/EngineHost.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectFile.h"
 
@@ -49,10 +48,10 @@ namespace
         return juce::String::fromUTF8 (doc.getSettings().name.c_str());
     }
 
-    juce::String describeStatus (tracktion::Engine& engine)
+    juce::String describeStatus (const engine::EngineHost& host)
     {
         return juce::String (core::describeBuild (core::getBuildInfo()))
-             + "  |  Audio: " + engine::describeAudioDevice (engine);
+             + "  |  Audio: " + host.describeAudioDevice();
     }
 
     constexpr int positionRefreshHz = 30;
@@ -80,8 +79,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     });
     session.applySettings (document.getSettings());
 
-    session.getEngine().getDeviceManager().deviceManager.addChangeListener (this);
-    view.setBuildStatus (describeStatus (session.getEngine()));
+    session.getEngineHost().getAudioDeviceManager().addChangeListener (this);
+    view.setBuildStatus (describeStatus (session.getEngineHost()));
 
     commandManager.registerAllCommandsForTarget (this);
     commandManager.registerAllCommandsForTarget (juce::JUCEApplication::getInstance());   // Quit
@@ -96,7 +95,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 AppController::~AppController()
 {
     stopTimer();
-    session.getEngine().getDeviceManager().deviceManager.removeChangeListener (this);
+    session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
     view.removeKeyListener (commandManager.getKeyMappings());
     commandManager.setFirstCommandTarget (nullptr);
 }
@@ -173,12 +172,7 @@ void AppController::togglePlayStop()
     }
     else
     {
-        // Starting at or past the end of the content: start again from the top.
-        const auto end = session.getContentEndSeconds();
-        if (end > 0.0 && session.getPositionSeconds() >= end)
-            session.setPositionSeconds (0.0);
-
-        session.play();
+        session.playFromStartIfAtEnd();   // at the end: start again from the top
         view.showStatusMessage (session.getNumAudioTracks() == 0 ? "Playing (the project is empty: File > Import Audio adds a clip)"
                                                                  : "Playing");
     }
@@ -192,13 +186,14 @@ void AppController::refreshPosition()
 
 void AppController::timerCallback()
 {
+    updateTransport();
+}
+
+void AppController::updateTransport()
+{
     // Stop by itself at the end of the last clip, so playback does not run on in silence.
-    const auto end = session.getContentEndSeconds();
-    if (session.isPlaying() && end > 0.0 && session.getPositionSeconds() >= end)
-    {
-        session.stop();
+    if (session.stopIfPastEnd())
         view.showStatusMessage ("Reached the end");
-    }
 
     if (session.isPlaying() != shownAsPlaying)
         refreshViews();   // also refreshes the position
@@ -209,7 +204,7 @@ void AppController::timerCallback()
 void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // Audio device changed (Audio Settings, unplugged headphones, ...).
-    view.setBuildStatus (describeStatus (session.getEngine()));
+    view.setBuildStatus (describeStatus (session.getEngineHost()));
 }
 
 void AppController::resetEditForProject()
@@ -245,7 +240,7 @@ void AppController::importAudioWithChooser()
 
 void AppController::openAudioSettings()
 {
-    showAudioSettings (session.getEngine().getDeviceManager().deviceManager, &view);
+    showAudioSettings (session.getEngineHost().getAudioDeviceManager(), &view);
 }
 
 //==============================================================================
@@ -273,15 +268,29 @@ void AppController::confirmDiscardChanges (std::function<void()> proceed)
                                                 juce::ModalCallbackFunction::create (std::move (callback)));
 }
 
-void AppController::createNewProject()
+void AppController::startNewProject()
 {
-    confirmDiscardChanges ([this]
+    session.stop();
+    document.createNew();
+    resetEditForProject();
+    view.showStatusMessage ("New project");
+}
+
+core::Result AppController::openProjectFolder (const juce::File& folder)
+{
+    const auto result = document.open (toPath (folder));
+    if (result.wasOk())
     {
         session.stop();
-        document.createNew();
-        resetEditForProject();
-        view.showStatusMessage ("New project");
-    });
+        resetEditForProject();   // a newly opened project starts stopped and empty (clips are saved from M1b)
+    }
+    reportResult (result, "Opened " + folder.getFileName());
+    return result;
+}
+
+void AppController::createNewProject()
+{
+    confirmDiscardChanges ([this] { startNewProject(); });
 }
 
 void AppController::openProjectWithChooser()
@@ -298,10 +307,7 @@ void AppController::openProjectWithChooser()
             if (folder == juce::File())
                 return;   // cancelled
 
-            const auto result = document.open (toPath (folder));
-            if (result.wasOk())
-                resetEditForProject();   // a newly opened project starts stopped and empty (clips are saved from M1b)
-            reportResult (result, "Opened " + folder.getFileName());
+            openProjectFolder (folder);
         });
     });
 }

@@ -4,7 +4,11 @@
 #include "aurora/core/Result.h"
 #include "aurora/project/ProjectSettings.h"
 
-#include <tracktion_engine/tracktion_engine.h>
+#include "aurora/engine/EngineHost.h"
+
+#include <juce_core/juce_core.h>
+
+#include <cstdint>
 
 #include <memory>
 #include <string>
@@ -13,10 +17,13 @@
 namespace aurora::engine
 {
 
+/** Identifies a clip in the Edit (Tracktion's EditItemID as a plain number). 0 = none. */
+using ClipId = std::uint64_t;
+
 /** One audio clip in the Edit, as the UI and tests see it. */
 struct AudioClipInfo
 {
-    tracktion::EditItemID clipId;
+    ClipId clipId = 0;
     std::string name;                ///< UTF-8, the file name without extension
     std::string sourceFileUtf8;      ///< absolute path of the source file
     int trackIndex = 0;              ///< 0-based position among the audio tracks
@@ -35,19 +42,20 @@ struct AudioClipInfo
       used and is cleared after each change.
     - Tempo and time signature stay owned by ProjectSettings; applySettings()
       copies them into the Edit whenever the project changes.
+    - Its public interface uses only AURORA, JUCE and standard types; the
+      Tracktion Edit stays inside core/engine.
     - Message thread only. Playback itself runs on Tracktion's audio thread;
       nothing here runs on, or waits for, the audio thread. */
 class EditSession
 {
 public:
-    explicit EditSession (tracktion::Engine&);
+    explicit EditSession (EngineHost&);
     ~EditSession();
 
     EditSession (const EditSession&) = delete;
     EditSession& operator= (const EditSession&) = delete;
 
-    tracktion::Edit& getEdit() noexcept                    { return *edit; }
-    tracktion::Engine& getEngine() noexcept                { return engine; }
+    EngineHost& getEngineHost() noexcept                   { return host; }
 
     /** Throws the Edit away and starts an empty one (New / Open project). */
     void reset();
@@ -59,6 +67,13 @@ public:
     bool isPlaying() const;
     double getPositionSeconds() const;
     void setPositionSeconds (double);
+
+    /** Starts playback; at or past the end of the content it first goes back to 0. */
+    void playFromStartIfAtEnd();
+
+    /** If playing and the position has reached the end of the last clip, stops
+        and returns true. Called by the UI timer so playback does not run on in silence. */
+    bool stopIfPastEnd();
 
     //==============================================================================
     // Project settings -> Edit
@@ -74,11 +89,11 @@ public:
 
     /** Adds a new audio track at the end with one clip of the whole file at startSeconds.
         On success returns the clip's id; on failure nothing is changed. */
-    core::Result insertAudioClip (const juce::File&, double startSeconds, tracktion::EditItemID& newClipId);
+    core::Result insertAudioClip (const juce::File&, double startSeconds, ClipId& newClipId);
 
     /** Removes the clip and, if it is then empty, the track it was on.
         Returns false if no such clip exists. */
-    bool removeAudioClip (tracktion::EditItemID);
+    bool removeAudioClip (ClipId);
 
     std::vector<AudioClipInfo> getAudioClips() const;
     int getNumAudioTracks() const;
@@ -86,10 +101,16 @@ public:
     /** End of the last clip in seconds, 0 for an empty Edit. */
     double getContentEndSeconds() const;
 
+    /** Renders [start, end) of the Edit offline (no audio device needed) and
+        returns the peak sample magnitude, about 0 for silence. Blocks the
+        calling thread; never call it from the audio thread. */
+    float measureOutputPeak (double startSeconds, double endSeconds);
+
 private:
     void createEmptyEdit();
     void clearEngineUndoHistory();
 
+    EngineHost& host;
     tracktion::Engine& engine;
     std::unique_ptr<tracktion::Edit> edit;
 };

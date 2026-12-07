@@ -53,19 +53,13 @@ namespace
 
     float renderPeak (engine::EditSession& session, double endSeconds)
     {
-        auto& edit = session.getEdit();
-        juce::BigInteger allTracks;
-        allTracks.setRange (0, tracktion::getAllTracks (edit).size(), true);
-        const auto stats = tracktion::Renderer::measureStatistics ("test", edit,
-                                                                  { tracktion::TimePosition(), tracktion::TimePosition::fromSeconds (endSeconds) },
-                                                                  allTracks, 512, 44100.0);
-        return stats.peak;
+        return session.measureOutputPeak (0.0, endSeconds);
     }
 }
 
 TEST_CASE ("EditSession starts empty", "[engine]")
 {
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
 
     CHECK (session.getNumAudioTracks() == 0);
     CHECK (session.getAudioClips().empty());
@@ -78,7 +72,7 @@ TEST_CASE ("Import audio adds one track and clip; undo and redo", "[engine][comm
     TempFolder temp;
     const auto wav = writeSineWav (temp.folder.getChildFile ("sine.wav"), 1.0);
 
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
     commands::CommandBus bus;
 
     REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav, 2.0)).wasOk());
@@ -109,7 +103,7 @@ TEST_CASE ("Each import goes on its own new track", "[engine][commands]")
     const auto a = writeSineWav (temp.folder.getChildFile ("a.wav"), 0.5);
     const auto b = writeSineWav (temp.folder.getChildFile ("b.wav"), 1.5);
 
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
     commands::CommandBus bus;
 
     REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, a)).wasOk());
@@ -133,7 +127,7 @@ TEST_CASE ("Import rejects missing and non-audio files without changing anything
     const auto text = temp.folder.getChildFile ("notes.wav");
     REQUIRE (text.replaceWithText ("this is not audio"));
 
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
     commands::CommandBus bus;
 
     CHECK (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, temp.folder.getChildFile ("missing.wav"))).failed());
@@ -148,7 +142,7 @@ TEST_CASE ("Import rejects missing and non-audio files without changing anything
 
 TEST_CASE ("applySettings copies tempo and time signature into the Edit", "[engine]")
 {
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
 
     project::ProjectSettings settings;
     settings.tempoBpm = 96.5;
@@ -164,7 +158,7 @@ TEST_CASE ("Rendering the Edit plays the imported audio", "[engine][render]")
     TempFolder temp;
     const auto wav = writeSineWav (temp.folder.getChildFile ("sine.wav"), 1.0, 0.5f);
 
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
     CHECK (renderPeak (session, 1.0) == 0.0f);   // empty project renders silence
 
     commands::CommandBus bus;
@@ -180,10 +174,12 @@ TEST_CASE ("reset() throws the content away", "[engine]")
     TempFolder temp;
     const auto wav = writeSineWav (temp.folder.getChildFile ("sine.wav"), 0.5);
 
-    engine::EditSession session (getHost().getEngine());
-    tracktion::EditItemID id;
+    engine::EditSession session (getHost());
+    engine::ClipId id = 0;
     REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
     REQUIRE (session.getNumAudioTracks() == 1);
+
+    REQUIRE (id != 0);
 
     session.reset();
     CHECK (session.getNumAudioTracks() == 0);
@@ -192,9 +188,64 @@ TEST_CASE ("reset() throws the content away", "[engine]")
 
 TEST_CASE ("Transport position can be moved while stopped", "[engine]")
 {
-    engine::EditSession session (getHost().getEngine());
+    engine::EditSession session (getHost());
     session.setPositionSeconds (4.25);
     CHECK (session.getPositionSeconds() == Approx (4.25));
     session.setPositionSeconds (-3.0);
     CHECK (session.getPositionSeconds() == Approx (0.0));
+}
+
+TEST_CASE ("Playback stops by itself at the end of the content", "[engine][transport]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("sine.wav"), 1.0);
+
+    engine::EditSession session (getHost());
+    CHECK_FALSE (session.stopIfPastEnd());          // not playing: nothing to do
+
+    session.play();                                 // empty project: plays, never auto-stops
+    CHECK (session.isPlaying());
+    CHECK_FALSE (session.stopIfPastEnd());
+    session.stop();
+
+    engine::ClipId id = 0;
+    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+
+    session.setPositionSeconds (0.5);
+    session.play();
+    CHECK_FALSE (session.stopIfPastEnd());          // still inside the clip
+    CHECK (session.isPlaying());
+
+    session.setPositionSeconds (1.01);              // past the end of the 1 s clip
+    CHECK (session.stopIfPastEnd());
+    CHECK_FALSE (session.isPlaying());
+    CHECK_FALSE (session.stopIfPastEnd());          // already stopped
+}
+
+TEST_CASE ("Play at or past the end starts again from 0; elsewhere it continues", "[engine][transport]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("sine.wav"), 1.0);
+
+    engine::EditSession session (getHost());
+    engine::ClipId id = 0;
+    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+
+    session.setPositionSeconds (2.0);
+    session.playFromStartIfAtEnd();
+    CHECK (session.isPlaying());
+    CHECK (session.getPositionSeconds() < 0.5);
+    session.stop();
+
+    session.setPositionSeconds (0.4);
+    session.playFromStartIfAtEnd();
+    CHECK (session.getPositionSeconds() >= 0.4 - 1e-6);
+    session.stop();
+}
+
+TEST_CASE ("measureOutputPeak of an empty range is silence", "[engine][render]")
+{
+    engine::EditSession session (getHost());
+    CHECK (session.measureOutputPeak (1.0, 1.0) == 0.0f);
+    CHECK (session.measureOutputPeak (2.0, 1.0) == 0.0f);
 }

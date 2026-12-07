@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/engine/EditSession.h"
 
+#include <tracktion_engine/tracktion_engine.h>
+
 #include <cmath>
 
 namespace aurora::engine
@@ -13,8 +15,8 @@ std::string toUtf8 (const juce::File& f)              { return f.getFullPathName
 juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce::String::fromUTF8 (utf8.c_str())); }
 
 //==============================================================================
-EditSession::EditSession (te::Engine& e)
-    : engine (e)
+EditSession::EditSession (EngineHost& h)
+    : host (h), engine (h.getEngine())
 {
     createEmptyEdit();
 }
@@ -76,6 +78,25 @@ void EditSession::setPositionSeconds (double seconds)
     edit->getTransport().setPosition (te::TimePosition::fromSeconds (std::max (0.0, seconds)));
 }
 
+void EditSession::playFromStartIfAtEnd()
+{
+    const auto end = getContentEndSeconds();
+    if (end > 0.0 && getPositionSeconds() >= end)
+        setPositionSeconds (0.0);
+
+    play();
+}
+
+bool EditSession::stopIfPastEnd()
+{
+    const auto end = getContentEndSeconds();
+    if (! isPlaying() || end <= 0.0 || getPositionSeconds() < end)
+        return false;
+
+    stop();
+    return true;
+}
+
 //==============================================================================
 void EditSession::applySettings (const project::ProjectSettings& settings)
 {
@@ -122,7 +143,7 @@ Result EditSession::checkAudioFile (const juce::File& file) const
     return Result::ok();
 }
 
-Result EditSession::insertAudioClip (const juce::File& file, double startSeconds, te::EditItemID& newClipId)
+Result EditSession::insertAudioClip (const juce::File& file, double startSeconds, ClipId& newClipId)
 {
     if (auto r = checkAudioFile (file); r.failed())
         return r;
@@ -147,14 +168,17 @@ Result EditSession::insertAudioClip (const juce::File& file, double startSeconds
         return Result::fail ("Could not add " + file.getFileName().toStdString() + " to the project");
     }
 
-    newClipId = clip->itemID;
+    newClipId = clip->itemID.getRawID();
     clearEngineUndoHistory();
     return Result::ok();
 }
 
-bool EditSession::removeAudioClip (te::EditItemID clipId)
+bool EditSession::removeAudioClip (ClipId clipId)
 {
-    auto* clip = te::findClipForID (*edit, clipId);
+    if (clipId == 0)
+        return false;
+
+    auto* clip = te::findClipForID (*edit, te::EditItemID::fromRawID (clipId));
     if (clip == nullptr)
         return false;
 
@@ -180,7 +204,7 @@ std::vector<AudioClipInfo> EditSession::getAudioClips() const
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
             {
                 const auto pos = wave->getPosition();
-                result.push_back ({ wave->itemID,
+                result.push_back ({ wave->itemID.getRawID(),
                                     wave->getName().toStdString(),
                                     toUtf8 (wave->getSourceFileReference().getFile()),
                                     t,
@@ -203,6 +227,21 @@ double EditSession::getContentEndSeconds() const
     for (const auto& c : getAudioClips())
         end = std::max (end, c.startSeconds + c.lengthSeconds);
     return end;
+}
+
+float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
+{
+    if (! (endSeconds > startSeconds))
+        return 0.0f;
+
+    juce::BigInteger allTracks;
+    allTracks.setRange (0, te::getAllTracks (*edit).size(), true);
+
+    const auto stats = te::Renderer::measureStatistics ("AURORA peak", *edit,
+                                                        { te::TimePosition::fromSeconds (std::max (0.0, startSeconds)),
+                                                          te::TimePosition::fromSeconds (endSeconds) },
+                                                        allTracks, 512, 44100.0);
+    return stats.peak;
 }
 
 } // namespace aurora::engine

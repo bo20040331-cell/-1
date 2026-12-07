@@ -23,13 +23,13 @@ public:
     void revert() override;
 
     /** The clip created by the last successful apply(). */
-    tracktion::EditItemID getClipId() const noexcept { return clipId; }
+    ClipId getClipId() const noexcept { return clipId; }
 
 private:
     EditSession& session;
     juce::File file;
     double start;
-    tracktion::EditItemID clipId;
+    ClipId clipId = 0;
 };
 
 } // namespace aurora::engine

@@ -64,6 +64,17 @@ public:
         (undoable). Used by File > Import Audio and by the smoke test. */
     core::Result importAudioFile (const juce::File&);
 
+    /** New project without asking about unsaved changes (File > New asks first). */
+    void startNewProject();
+
+    /** Opens a project folder without asking about unsaved changes (File > Open asks
+        first). On success playback stops and the Edit is emptied. */
+    core::Result openProjectFolder (const juce::File&);
+
+    /** What the 30 Hz timer does: stop at the end of the content, refresh
+        Play/Stop and the position. Public so the smoke test can run it directly. */
+    void updateTransport();
+
     juce::String getWindowTitle() const;
 
     //==============================================================================

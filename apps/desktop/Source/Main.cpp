@@ -31,7 +31,7 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
         engineHost = std::make_unique<engine::EngineHost>();
-        editSession = std::make_unique<engine::EditSession> (engineHost->getEngine());
+        editSession = std::make_unique<engine::EditSession> (*engineHost);
         document = std::make_unique<project::ProjectDocument>();
 
         const auto status = juce::String (core::describeBuild (core::getBuildInfo()))
@@ -151,8 +151,37 @@ private:
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play");
             check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop");
 
+            // Reaching the end stops playback; Play from there starts again at 0.
+            const auto end = editSession->getContentEndSeconds();
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play again");
+            editSession->setPositionSeconds (end + 0.01);
+            controller->updateTransport();
+            check (! controller->isPlaying(), "auto-stop at end");
+            check (view.getTransportBar().getPositionText() != "0:00.000", "position shown at end");
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying()
+                     && editSession->getPositionSeconds() < 0.5, "play from end restarts at 0");
+            check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop again");
+
             check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo import");
             check (! document->hasUnsavedChanges(), "clean after undoing import");
+
+            // New project empties the Edit.
+            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
+            controller->startNewProject();
+            check (editSession->getNumAudioTracks() == 0 && ! controller->isPlaying()
+                     && view.getWorkspaces().getArrangeClipLines().isEmpty(), "New empties Edit and stops");
+            check (! document->getCommandBus().canUndo(), "New clears history");
+
+            // Opening a project empties the Edit and applies its tempo.
+            check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 90.0)).wasOk(), "tempo before save");
+            const auto projectFolder = smokeTestFolder.getChildFile ("Smoke.aurora");
+            check (document->saveAs (toPath (projectFolder)).wasOk(), "save project");
+            controller->startNewProject();
+            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before Open");
+            check (controller->openProjectFolder (projectFolder).wasOk(), "open project");
+            check (editSession->getNumAudioTracks() == 0 && juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open empties Edit, applies tempo");
+            controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");
             check (document->hasUnsavedChanges(), "dirty after edit");

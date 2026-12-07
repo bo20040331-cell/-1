@@ -37,7 +37,7 @@ Result ImportAudioClipCommand::apply()
 void ImportAudioClipCommand::revert()
 {
     session.removeAudioClip (clipId);
-    clipId = {};
+    clipId = 0;
 }
 
 } // namespace aurora::engine

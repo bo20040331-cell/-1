@@ -16,9 +16,9 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 ├── Theme                               深色 LookAndFeel 與色彩
 └── SmokeTest                           CI 用的啟動測試計時器
 
-aurora_engine (core/engine)             唯一接觸 JUCE／Tracktion 的模組（見 AUDIO_ENGINE.md）
-├── EngineHost                          擁有唯一的 tracktion::Engine
-├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、片段、Tempo
+aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯一 include Tracktion 的模組（見 AUDIO_ENGINE.md）
+├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字
+├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值
 └── AudioClipCommands                   ImportAudioClipCommand（可 Undo）
 
 aurora_project (core/project)           純 C++20
@@ -39,7 +39,11 @@ aurora_tests (tests)                    Catch2，純 C++ 模組的測試（不�
 aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine 測 EditSession 與命令（離線渲染，不需音訊裝置）
 ```
 
-相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`。除了 `core/engine`，`core/` 不依賴 JUCE、Tracktion 或 `apps/`，所以 `aurora_tests` 不必編譯 JUCE。JUCE 與 Tracktion 模組只在 `aurora_engine` 這個靜態函式庫裡編譯一次。
+相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`。
+
+- **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭只前置宣告 Tracktion 型別，對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
+- **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
+- JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。
 
 ## Command API
 
