@@ -1,0 +1,42 @@
+# 音訊引擎（M1a 現況）
+
+AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在 `cmake/AuroraDependencies.cmake`）。本文件說明 AURORA 如何包裝它。
+
+## 模組：`core/engine`（`aurora_engine` 靜態函式庫）
+
+唯一可以 include Tracktion 的 AURORA 模組。JUCE 與 Tracktion 的模組也只在這裡編譯一次，桌面程式與引擎測試只連結 `aurora::engine`。
+
+| 類別 | 責任 |
+|---|---|
+| `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
+| `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的 `insertAudioClip`／`removeAudioClip`。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
+| `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除該片段與變空的音軌。 |
+
+## 規則
+
+- **只有訊息（UI）執行緒呼叫 `EditSession`。** Tracktion 在自己的音訊執行緒播放；AURORA 沒有程式在音訊執行緒中執行，也不等待它（AGENTS.md §4）。
+- **內容變更只經由 Command。** `insertAudioClip`／`removeAudioClip` 只由命令呼叫，因此匯入可 Undo/Redo，之後 AI 也只能送命令。
+- **Undo 只用 AURORA 的 `CommandBus`。** Edit 建立時只保留 1 層 Tracktion Undo，每次變更後清空，避免兩套 Undo 互相干擾。
+- **Tempo、拍號以 `ProjectSettings` 為準。** `AppController` 在專案每次變更（含 Undo/Redo）後呼叫 `applySettings`，把值複製到 Edit。
+- **片段引用原始檔的絕對路徑。** M1b 存檔時會把音訊複製進 `.aurora/audio/` 並改為相對路徑。
+
+## 播放（AppController）
+
+- Play/Stop（空白鍵）呼叫 `EditSession::play()`／`stop()`；從結尾或結尾之後按 Play 會從頭開始。
+- 每秒 30 次的 UI 計時器讀取位置、更新 Transport Bar，並在播到最後一個片段結尾時自動停止。
+- Go to Start（Home）把位置移回 0。
+- File > Audio Settings 開啟 JUCE 的裝置選擇視窗（目前只有輸出；錄音輸入在 M1c）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
+
+## 測試
+
+`tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
+
+- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置。
+- **離線渲染**：用 `tracktion::Renderer::measureStatistics` 渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
+
+桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、Undo。
+
+## 限制
+
+- 雲端與 CI 都沒有音效卡：能否從喇叭聽到聲音，只能由開發者在 Windows 實機確認。
+- 片段存檔（M1b）、錄音、輸出 WAV、總音量（M1c）尚未完成。

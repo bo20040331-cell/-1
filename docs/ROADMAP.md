@@ -4,9 +4,11 @@
 
 | 階段 | 內容 | 狀態 |
 |---|---|---|
-| **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 程式完成；Windows CI 通過（建置、測試、啟動冒煙測試）；待開發者在 Windows 實機驗收 |
-| **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 程式完成、CI 驗證中（見 PR）；待開發者在 Windows 實機驗收 |
-| M1 | 引擎整合：專案模型包裝 Edit、CommandBus 對應 Edit 與 Undo、.aurora 存讀檔、自動存檔 | 未開始 |
+| **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 完成，已合併（PR #1）；開發者已在 Windows 試用 |
+| **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 完成，已合併（PR #2）；開發者已在 Windows 試用 |
+| **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 程式完成、CI 驗證中（見 PR）；待開發者在 Windows 實機試用 |
+| M1b | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔 | 未開始 |
+| M1c | 錄音、輸出 WAV、總音量 | 未開始 |
 | M2 | Multitrack UI | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
@@ -25,5 +27,11 @@
 ## M0b 交付紀錄
 
 - 已完成：Command API（`Command`／`CommandBus`：驗證、Undo/Redo、交易與失敗回復、歷史上限、未存檔判斷）、專案設定與三個命令（Tempo、拍號、名稱）、`.aurora/project.json` 讀寫（驗證、版本檢查、遷移入口、原子寫入、UTF-8 路徑）、主選單（File／Edit／View／Transport）、快捷鍵、Transport Bar（Play/Stop、可編輯 BPM、拍號）、四個工作區分頁、狀態列訊息、未存檔提示、macOS CI 編譯檢查、docs/PROJECT_FORMAT.md、docs/BUILD_MACOS.md、docs/BUILD_IPADOS.md。
-- 驗證方式：雲端 Linux 編譯、23 個單元測試、冒煙測試（會實際切換工作區、Play/Stop、改 Tempo 再 Undo）；Windows 與 macOS 由 CI 建置與測試。尚未在開發者的 Windows 電腦上實機驗收。
+- 驗證方式：雲端 Linux 編譯、26 個單元測試（含合併前自我審查補上的 3 個）、冒煙測試（會實際切換工作區、Play/Stop、改 Tempo 再 Undo）；Windows 與 macOS 由 CI 建置與測試。開發者已在 Windows 電腦上試用後同意合併。
 - 刻意未做：Play/Stop 尚無聲音（M1 接上 Tracktion Transport）；工作區內容（M2 起）。
+
+## M1a 交付紀錄
+
+- 已完成：`core/engine` 模組（`EngineHost` 從 apps 移入、`EditSession` 包裝 Tracktion Edit、`ImportAudioClipCommand`）；File > Import Audio（Ctrl+I，WAV／AIFF／FLAC／Ogg，每個檔案放在新的音軌）；Play/Stop 接上 Tracktion Transport，播到最後一個片段結尾自動停止；Transport Bar 顯示播放位置；Transport > Go to Start（Home）；File > Audio Settings（Ctrl+,，輸出裝置、取樣率、緩衝區）；狀態列在裝置改變時更新；Arrange 暫時以清單顯示片段；Tempo／拍號同步到 Edit；docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、34 個測試（原 26 個＋8 個引擎測試，其中一個以離線渲染確認匯入的聲音真的被播出）、冒煙測試（產生一秒的 WAV、匯入、播放、停止、Undo 匯入）。Windows 與 macOS 由 CI 建置與測試。尚未在開發者的 Windows 電腦上實機試用（雲端沒有音效卡，聽得到聲音只能在實機確認）。
+- 刻意未做：片段存檔（M1b）、錄音／輸出 WAV／總音量（M1c）、時間軸畫面（M2）。

@@ -29,8 +29,15 @@ public:
 
     std::function<void (Workspace)> onWorkspaceChanged;
 
+    /** One line per audio clip, shown in the Arrange workspace until the
+        real timeline arrives in M2 (e.g. "Track 1  drums  0:00.000 - 0:08.000"). */
+    void setArrangeClipLines (const juce::StringArray&);
+    const juce::StringArray& getArrangeClipLines() const noexcept { return arrangeClipLines; }
+
 private:
     void currentTabChanged (int newIndex, const juce::String&) override;
+
+    juce::StringArray arrangeClipLines;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceTabs)
 };

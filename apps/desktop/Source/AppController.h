@@ -3,6 +3,7 @@
 
 #include "MainComponent.h"
 
+#include "aurora/engine/EditSession.h"
 #include "aurora/project/ProjectDocument.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -18,9 +19,13 @@ namespace aurora::desktop
     transport state and workspace switching.
 
     Every project change goes through ProjectDocument / CommandBus; this
-    class only turns user intent into commands and refreshes the views. */
+    class only turns user intent into commands and refreshes the views.
+    Playback goes to the EditSession (Tracktion transport); the position
+    display is refreshed by a message-thread timer, never from the audio thread. */
 class AppController final : public juce::ApplicationCommandTarget,
-                            public juce::MenuBarModel
+                            public juce::MenuBarModel,
+                            private juce::Timer,
+                            private juce::ChangeListener
 {
 public:
     enum CommandIDs : juce::CommandID
@@ -35,10 +40,13 @@ public:
         showArrange,
         showCompose,
         showMix,
-        showAIStudio
+        showAIStudio,
+        importAudio,
+        audioSettings,
+        goToStart
     };
 
-    AppController (project::ProjectDocument&, MainComponent&);
+    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -50,7 +58,11 @@ public:
         Calls `proceed` only if the user did not cancel (and saving worked). */
     void confirmDiscardChanges (std::function<void()> proceed);
 
-    bool isPlaying() const noexcept { return playing; }
+    bool isPlaying() const;
+
+    /** Imports an audio file as a clip on a new track through ImportAudioClipCommand
+        (undoable). Used by File > Import Audio and by the smoke test. */
+    core::Result importAudioFile (const juce::File&);
 
     juce::String getWindowTitle() const;
 
@@ -66,7 +78,14 @@ public:
     void menuItemSelected (int, int) override {}
 
 private:
+    void timerCallback() override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+
     void refreshViews();
+    void refreshPosition();
+    void resetEditForProject();
+    void importAudioWithChooser();
+    void openAudioSettings();
     void setTempoFromText (const juce::String&);
     void togglePlayStop();
 
@@ -77,10 +96,11 @@ private:
     void reportResult (const core::Result&, const juce::String& successMessage);
 
     project::ProjectDocument& document;
+    engine::EditSession& session;
     MainComponent& view;
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::FileChooser> fileChooser;
-    bool playing = false;
+    bool shownAsPlaying = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };
@@ -88,5 +108,8 @@ private:
 /** juce::File <-> std::filesystem::path, keeping non-ASCII names intact. */
 std::filesystem::path toPath (const juce::File&);
 juce::File toFile (const std::filesystem::path&);
+
+/** Seconds as "m:ss.mmm", e.g. 72.5 -> "1:12.500". Negative values show as 0. */
+juce::String formatPosition (double seconds);
 
 } // namespace aurora::desktop

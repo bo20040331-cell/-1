@@ -21,3 +21,21 @@ aurora_set_warnings(aurora_tests)
 set_target_properties(aurora_tests PROPERTIES FOLDER "tests")
 
 catch_discover_tests(aurora_tests)
+
+# Engine tests need JUCE and Tracktion, so they only exist when the app is built.
+if(AURORA_BUILD_APP)
+    add_executable(aurora_engine_tests
+        engine/EngineTestMain.cpp
+        engine/EngineTestHost.h
+        engine/EditSessionTests.cpp)
+
+    # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
+    target_link_libraries(aurora_engine_tests PRIVATE
+        aurora::engine
+        Catch2::Catch2)
+
+    aurora_set_warnings(aurora_engine_tests)
+    set_target_properties(aurora_engine_tests PROPERTIES FOLDER "tests")
+
+    catch_discover_tests(aurora_engine_tests)
+endif()

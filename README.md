@@ -2,7 +2,7 @@
 
 AI-native Digital Audio Workstation，以 C++20、JUCE 與 Tracktion Engine 打造，採 **AGPL-3.0** 開源授權。
 
-> **目前狀態：M0b 基礎模組與 UI。** 有主選單、Transport Bar、四個工作區分頁、可 Undo 的 Command API，以及 `.aurora` 專案存讀檔。**還不能錄音或播放聲音**（Play/Stop 只切換狀態，M1 接上音訊）。
+> **目前狀態：M1a 匯入與播放。** 可以用 File > Import Audio 匯入 WAV／AIFF／FLAC／Ogg 並播放（可 Undo），在 Audio Settings 選擇輸出裝置。**片段還不會存進專案檔（M1b），還不能錄音或輸出 WAV（M1c）。**
 
 ## 平台
 

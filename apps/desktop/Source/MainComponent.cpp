@@ -15,6 +15,14 @@ MainComponent::MainComponent (juce::String status)
     setSize (1280, 800);
 }
 
+void MainComponent::setBuildStatus (const juce::String& status)
+{
+    if (status == buildStatus)
+        return;
+    buildStatus = status;
+    repaint (statusBarArea);
+}
+
 void MainComponent::showStatusMessage (const juce::String& message, bool isError)
 {
     statusMessage = message;
