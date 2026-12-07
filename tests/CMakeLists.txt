@@ -4,7 +4,8 @@ add_executable(aurora_tests
     core/BuildInfoTests.cpp
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
-    project/ProjectFileTests.cpp)
+    project/ProjectFileTests.cpp
+    project/AutosaveTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation

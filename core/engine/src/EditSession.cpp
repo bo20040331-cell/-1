@@ -5,6 +5,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <functional>
 #include <map>
 
 #include <cmath>
@@ -168,6 +169,42 @@ Result EditSession::saveContent (const std::filesystem::path& folderPath)
     }
 
     clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
+{
+    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    if (! folder.createDirectory())
+        return Result::fail ("Could not create " + toUtf8 (folder));
+
+    edit->flushState();
+    auto state = edit->state.createCopy();
+
+    // Absolute paths, so the snapshot finds the audio wherever it is stored.
+    std::function<void (juce::ValueTree)> makeSourcesAbsolute = [&] (juce::ValueTree v)
+    {
+        if (v.hasType (te::IDs::AUDIOCLIP) && v.hasProperty (te::IDs::source))
+        {
+            const auto source = v[te::IDs::source].toString();
+            if (source.isNotEmpty() && ! juce::File::isAbsolutePath (source))
+                if (const auto file = edit->filePathResolver (source); file != juce::File())
+                    v.setProperty (te::IDs::source, file.getFullPathName(), nullptr);
+        }
+        for (auto child : v)
+            makeSourcesAbsolute (child);
+    };
+    makeSourcesAbsolute (state);
+
+    auto xml = state.createXml();
+    const auto target = folder.getChildFile (editFileName);
+    const auto temp = folder.getChildFile (juce::String (editFileName) + ".tmp");
+
+    if (xml == nullptr || ! xml->writeTo (temp) || ! temp.moveFileTo (target))
+    {
+        temp.deleteFile();
+        return Result::fail ("Could not write " + toUtf8 (target));
+    }
     return Result::ok();
 }
 

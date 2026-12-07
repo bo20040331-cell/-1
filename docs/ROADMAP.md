@@ -7,7 +7,7 @@
 | **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 完成，已合併（PR #1）；開發者已在 Windows 試用 |
 | **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 完成，已合併（PR #2）；開發者已在 Windows 試用 |
 | **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 程式完成，PR #3 審查中；CI 結果見 PR；待開發者在 Windows 實機試用 |
-| M1b | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔 | 未開始 |
+| **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 程式完成，等 M1a 合併後送出 PR；待開發者在 Windows 實機試用 |
 | M1c | 錄音、輸出 WAV、總音量 | 未開始 |
 | M2 | Multitrack UI | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
@@ -35,3 +35,9 @@
 - 已完成：`core/engine` 模組（`EngineHost` 從 apps 移入、`EditSession` 包裝 Tracktion Edit、`ImportAudioClipCommand`）；File > Import Audio（Ctrl+I，WAV／AIFF／FLAC／Ogg，每個檔案放在新的音軌）；Play/Stop 接上 Tracktion Transport，播到最後一個片段結尾自動停止；Transport Bar 顯示播放位置；Transport > Go to Start（Home）；File > Audio Settings（Ctrl+,，輸出裝置、取樣率、緩衝區）；狀態列在裝置改變時更新；Arrange 暫時以清單顯示片段；Tempo／拍號同步到 Edit；docs/AUDIO_ENGINE.md。
 - 驗證方式：雲端 Linux 編譯、37 個測試（原 26 個＋11 個引擎測試，其中一個以離線渲染確認匯入的聲音真的被播出）、冒煙測試（產生一秒的 WAV、匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo 匯入、New／Open 專案清空 Edit）。Windows 與 macOS 的 CI 結果以 PR #3 頁面為準，本文件不預先宣稱通過。尚未在開發者的 Windows 電腦上實機試用（雲端沒有音效卡，聽得到聲音只能在實機確認）。
 - 刻意未做：片段存檔（M1b）、錄音／輸出 WAV／總音量（M1c）、時間軸畫面（M2）。
+
+## M1b 交付紀錄
+
+- 已完成：專案格式版本 2（`edit.tracktionedit`＋`audio/`，版本 1 自動遷移）；存檔時把聲音檔複製進專案、相對路徑、同名檔編號；開檔還原片段，專案資料夾搬移後仍可開啟；遺失聲音檔的提示；損壞的軌道資料拒絕開啟且不影響目前專案；`ProjectContent` 介面讓 `core/project` 不依賴引擎；每 60 秒自動存檔、存檔或正常關閉時刪除、啟動時詢問還原；docs/PROJECT_FORMAT.md 更新。
+- 驗證方式：雲端 Linux 編譯、49 個測試（M1a 的 37 個＋4 個自動存檔測試＋8 個存讀檔引擎測試，其中一個以離線渲染確認重開的片段真的有聲音）、冒煙測試（存檔、確認聲音被複製、New 後重開片段還在、自動存檔後還原、存檔後快照刪除）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：定期備份資料夾、重新定位遺失的聲音檔、背景存檔（目前在 UI 執行緒同步進行）。

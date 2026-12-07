@@ -430,3 +430,28 @@ TEST_CASE ("ProjectDocument saves and opens project.json and the Edit together",
 
     document.setContent (nullptr);
 }
+
+TEST_CASE ("Autosave snapshot uses absolute paths and leaves the Edit alone", "[engine][project][autosave]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 0.5);
+    const auto projectFolder = temp.folder.getChildFile ("P.aurora");
+    const auto snapshot = temp.folder.getChildFile ("snap");
+
+    engine::EditSession session (getHost());
+    engine::ClipId id = 0;
+    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());   // clip now "audio/tone.wav"
+
+    REQUIRE (session.writeSnapshot (toPath (snapshot)).wasOk());
+    CHECK_FALSE (snapshot.getChildFile ("audio").exists());           // no audio copied
+    CHECK (snapshot.getChildFile ("edit.tracktionedit").loadFileAsString()
+               .contains (projectFolder.getChildFile ("audio/tone.wav").getFullPathName()));
+    CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == projectFolder.getChildFile ("audio/tone.wav"));
+
+    engine::EditSession recovered (getHost());
+    REQUIRE (recovered.loadContent (toPath (snapshot)).wasOk());
+    REQUIRE (recovered.getAudioClips().size() == 1);
+    CHECK (recovered.getMissingAudioFiles().empty());
+    CHECK (engine::fileFromUtf8 (recovered.getAudioClips()[0].sourceFileUtf8) == projectFolder.getChildFile ("audio/tone.wav"));
+}

@@ -1,4 +1,4 @@
-# 音訊引擎（M1a 現況）
+# 音訊引擎（M1b 現況）
 
 AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在 `cmake/AuroraDependencies.cmake`）。本文件說明 AURORA 如何包裝它。
 
@@ -18,7 +18,8 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **內容變更只經由 Command。** `insertAudioClip`／`removeAudioClip` 只由命令呼叫，因此匯入可 Undo/Redo，之後 AI 也只能送命令。
 - **Undo 只用 AURORA 的 `CommandBus`。** Edit 建立時只保留 1 層 Tracktion Undo，每次變更後清空，避免兩套 Undo 互相干擾。
 - **Tempo、拍號以 `ProjectSettings` 為準。** `AppController` 在專案每次變更（含 Undo/Redo）後呼叫 `applySettings`，把值複製到 Edit。
-- **片段引用原始檔的絕對路徑。** M1b 存檔時會把音訊複製進 `.aurora/audio/` 並改為相對路徑。
+- **存檔前片段引用原始檔的絕對路徑；存檔後引用專案內 `audio/` 的相對路徑。** `EditSession` 自己提供 Edit 的 `filePathResolver`，以專案資料夾解析相對路徑（Tracktion 預設是以 Edit 檔所在位置解析，AURORA 不依賴它）。細節見 PROJECT_FORMAT.md。
+- **存檔與開檔（`ProjectContent`）**：`saveContent` 複製聲音、改相對路徑、原子寫入 `edit.tracktionedit`，失敗時把片段改回原本的檔案；`loadContent` 先讀成新的 Edit，成功才換上；`writeSnapshot` 寫自動存檔用的副本（絕對路徑、不複製、不改目前的 Edit）。
 
 ## 播放（AppController）
 
@@ -39,4 +40,5 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 ## 限制
 
 - 雲端與 CI 都沒有音效卡：能否從喇叭聽到聲音，只能由開發者在 Windows 實機確認。
-- 片段存檔（M1b）、錄音、輸出 WAV、總音量（M1c）尚未完成。
+- 錄音、輸出 WAV、總音量（M1c）尚未完成。
+- 存檔時複製大型聲音檔是在 UI 執行緒同步進行，介面會短暫停頓。

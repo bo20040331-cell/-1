@@ -61,6 +61,7 @@ Result ProjectDocument::save()
         return r;
 
     savedPosition = bus.getHistoryPosition();
+    recoveredUnsaved = false;
     notify();
     return Result::ok();
 }
@@ -94,13 +95,44 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
 
     folder = newFolder;
     savedPosition = bus.getHistoryPosition();
+    recoveredUnsaved = false;
     notify();
     return Result::ok();
 }
 
 bool ProjectDocument::hasUnsavedChanges() const noexcept
 {
-    return bus.getHistoryPosition() != savedPosition;
+    return recoveredUnsaved || bus.getHistoryPosition() != savedPosition;
+}
+
+Result ProjectDocument::writeSnapshot (const std::filesystem::path& snapshotFolder) const
+{
+    if (auto r = ProjectFile::save (settings, snapshotFolder); r.failed())
+        return r;
+
+    if (content != nullptr)
+        return content->writeSnapshot (snapshotFolder);
+
+    return Result::ok();
+}
+
+Result ProjectDocument::openRecovered (const std::filesystem::path& snapshotFolder,
+                                       const std::optional<std::filesystem::path>& originalFolder)
+{
+    auto loaded = ProjectFile::load (snapshotFolder);
+    if (! loaded)
+        return Result::fail (loaded.error);
+
+    if (content != nullptr)
+        if (auto r = content->loadContent (snapshotFolder); r.failed())
+            return r;
+
+    settings = std::move (*loaded.settings);
+    folder = originalFolder;
+    resetHistoryAsSaved();
+    recoveredUnsaved = true;
+    notify();
+    return Result::ok();
 }
 
 void ProjectDocument::addListener (Listener l)
@@ -112,6 +144,7 @@ void ProjectDocument::resetHistoryAsSaved()
 {
     bus.clearHistory();
     savedPosition = bus.getHistoryPosition();
+    recoveredUnsaved = false;
 }
 
 void ProjectDocument::notify()

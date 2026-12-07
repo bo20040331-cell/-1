@@ -38,9 +38,18 @@ public:
         const auto status = juce::String (core::describeBuild (core::getBuildInfo()))
                           + "  |  Audio: " + engineHost->describeAudioDevice();
 
+        // Autosave: one slot per user. Only the first running AURORA uses it, so two
+        // windows never overwrite each other's snapshot. The smoke test uses its own slot.
+        const bool smoke = SmokeTest::isRequested (commandLine);
+        if (smoke)
+            autosave = std::make_unique<project::Autosave> (toPath (getSmokeTestFolder().getChildFile ("Autosave.aurora")));
+        else if (autosaveLock.enter (0))
+            autosave = std::make_unique<project::Autosave> (toPath (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                                                                       .getChildFile ("AURORA/Autosave/Current.aurora")));
+
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent);
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get());
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
@@ -53,8 +62,10 @@ public:
 
         mainComponent.grabKeyboardFocus();   // so shortcuts work right away
 
-        if (SmokeTest::isRequested (commandLine))
+        if (smoke)
             startSmokeTest (status, mainComponent);
+        else
+            controller->offerRecovery();
     }
 
     void shutdown() override
@@ -68,11 +79,16 @@ public:
             mainWindow->setMenuBar (nullptr);
        #endif
 
+        if (controller != nullptr)
+            controller->discardAutosave();   // normal quit: nothing to recover next time
+
         controller.reset();   // refers to the window content, the document and the Edit
         mainWindow.reset();
         document.reset();     // its undo history holds commands that refer to the Edit
         editSession.reset();
         engineHost.reset();
+        autosave.reset();
+        autosaveLock.exit();
 
         if (smokeTestFolder != juce::File())
             smokeTestFolder.deleteRecursively();
@@ -94,12 +110,21 @@ public:
     void anotherInstanceStarted (const juce::String&) override {}
 
 private:
-    /** One second of a 440 Hz sine, 44.1 kHz stereo, in a temporary folder. */
+    /** Temporary folder for everything the smoke test writes; deleted at shutdown. */
+    juce::File getSmokeTestFolder()
+    {
+        if (smokeTestFolder == juce::File())
+        {
+            smokeTestFolder = juce::File::createTempFile ("aurora-smoke");
+            smokeTestFolder.createDirectory();
+        }
+        return smokeTestFolder;
+    }
+
+    /** One second of a 440 Hz sine, 44.1 kHz stereo, in the smoke test folder. */
     juce::File writeSmokeTestWav()
     {
-        smokeTestFolder = juce::File::createTempFile ("aurora-smoke");
-        smokeTestFolder.createDirectory();
-        auto file = smokeTestFolder.getChildFile ("smoke-sine.wav");
+        auto file = getSmokeTestFolder().getChildFile ("smoke-sine.wav");
 
         constexpr double sampleRate = 44100.0;
         juce::AudioBuffer<float> buffer (2, (int) sampleRate);
@@ -194,6 +219,17 @@ private:
             check (controller->importAudioFile (wav).wasOk() && controller->importAudioFile (wav).wasOk()
                      && editSession->getNumAudioTracks() == 2, "two unsaved imports");
             check (controller->openProjectFolder (projectFolder).wasOk() && editSession->getNumAudioTracks() == 1, "Open replaces the unsaved Edit");
+
+            // Autosave: unsaved work is written to the slot and can be recovered.
+            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 2, "unsaved import for autosave");
+            controller->autosaveIfNeeded();
+            check (autosave->hasRecovery(), "autosave written");
+            controller->startNewProject();
+            check (controller->recoverAutosave().wasOk() && editSession->getNumAudioTracks() == 2
+                     && document->hasUnsavedChanges() && document->hasFile(), "autosave recovered as unsaved work");
+            check (document->save().wasOk(), "save recovered work");
+            controller->autosaveIfNeeded();
+            check (! autosave->hasRecovery(), "autosave deleted after save");
             controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");
@@ -218,6 +254,8 @@ private:
     std::unique_ptr<AppController> controller;
     std::unique_ptr<SmokeTest> smokeTest;
     juce::File smokeTestFolder;
+    std::unique_ptr<project::Autosave> autosave;
+    juce::InterProcessLock autosaveLock { "AURORA-autosave" };
 };
 
 } // namespace aurora::desktop

@@ -57,6 +57,16 @@ public:
         through a RenameProjectCommand, so the rename can be undone. */
     core::Result saveAs (const std::filesystem::path& projectFolder);
 
+    /** Writes project.json and a content snapshot into folder (autosave). The
+        document itself (file location, saved state) does not change. */
+    core::Result writeSnapshot (const std::filesystem::path& folder) const;
+
+    /** Opens a snapshot written by writeSnapshot() as unsaved work. Save goes to
+        originalFolder if given (the project the snapshot was made from), otherwise
+        Save asks for a location. On failure the current project is left untouched. */
+    core::Result openRecovered (const std::filesystem::path& snapshotFolder,
+                                const std::optional<std::filesystem::path>& originalFolder);
+
     //==============================================================================
     bool hasUnsavedChanges() const noexcept;
     bool hasFile() const noexcept                         { return folder.has_value(); }
@@ -76,6 +86,7 @@ private:
     std::optional<std::filesystem::path> folder;
     ProjectContent* content = nullptr;
     commands::CommandBus::HistoryPosition savedPosition = 0;
+    bool recoveredUnsaved = false;   ///< opened from an autosave: unsaved until the next save
     std::vector<Listener> listeners;
 };
 

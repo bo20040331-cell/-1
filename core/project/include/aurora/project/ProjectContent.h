@@ -29,6 +29,11 @@ public:
         version 1) loads as empty content. */
     virtual core::Result loadContent (const std::filesystem::path& projectFolder) = 0;
 
+    /** Writes a copy of the content into folder for autosave/recovery, without
+        copying media and without changing what the open content refers to
+        (media paths in the copy are absolute). */
+    virtual core::Result writeSnapshot (const std::filesystem::path& folder) = 0;
+
     /** Empty content for a new, unsaved project. */
     virtual void clearContent() = 0;
 };

@@ -83,6 +83,10 @@ public:
         empty Edit. Clips whose audio file is missing are kept; see getMissingAudioFiles(). */
     core::Result loadContent (const std::filesystem::path& projectFolder) override;
 
+    /** Writes <folder>/edit.tracktionedit with absolute audio paths, for autosave.
+        Copies no audio and changes nothing in the open Edit. */
+    core::Result writeSnapshot (const std::filesystem::path& folder) override;
+
     void clearContent() override                           { reset(); }
 
     /** Source paths (UTF-8) of clips whose audio file does not exist. */

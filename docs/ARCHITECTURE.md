@@ -1,4 +1,4 @@
-# 架構（M1a 現況）
+# 架構（M1b 現況）
 
 本文件描述**目前程式碼實際存在**的結構。目標架構見藍圖 v0.2 第 4 節；模組在真正開始開發時才建立。
 
@@ -18,14 +18,17 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 
 aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯一 include Tracktion 的模組（見 AUDIO_ENGINE.md）
 ├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字
-├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值
+├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值；
+│                                       實作 ProjectContent（edit.tracktionedit＋audio/、自動存檔快照）
 └── AudioClipCommands                   ImportAudioClipCommand（可 Undo）
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
 ├── ProjectCommands                     SetTempo／SetTimeSignature／RenameProject
 ├── ProjectFile                         .aurora/project.json 讀寫（見 PROJECT_FORMAT.md）
-└── ProjectDocument                     目前開啟的專案：設定＋CommandBus＋檔案位置＋未存檔狀態
+├── ProjectContent                      介面：存在 project.json 旁邊的內容（Edit＋audio/），由 core/engine 實作
+├── ProjectDocument                     目前開啟的專案：設定＋CommandBus＋檔案位置＋未存檔狀態；存檔／開檔時一併處理 ProjectContent
+└── Autosave                            自動存檔槽：快照寫入、當機後還原、刪除
 
 aurora_commands (core/commands)         純 C++20
 ├── Command                             validate／apply／revert 介面
@@ -72,11 +75,10 @@ UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command�
 
 ## 執行緒
 
-AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在自己的音訊執行緒處理聲音；AURORA 沒有任何程式在音訊執行緒中執行，也不等待它。播放位置由 UI 執行緒的計時器（每秒 30 次）讀取 Transport 顯示。
+AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在自己的音訊執行緒處理聲音；AURORA 沒有任何程式在音訊執行緒中執行，也不等待它。播放位置由 UI 執行緒的計時器（每秒 30 次）讀取 Transport 顯示；同一個計時器每 60 秒檢查是否需要自動存檔。存檔、開檔、自動存檔都在 UI 執行緒同步完成（大型聲音檔複製時介面會短暫停頓，之後改為背景工作）。
 
 ## 目前的限制（誠實標記）
 
-- **片段還不會存進專案檔。** 存檔只存設定；開啟專案時片段是空的。M1b 會把 Edit 與音訊存進 `.aurora`。
 - Arrange 目前只是片段清單，真正的時間軸在 M2。
 - 還不能錄音、輸出 WAV、調整總音量（M1c）。
 - 離線渲染（只在測試中使用）在呼叫的執行緒上同步完成，沒有進度視窗。
