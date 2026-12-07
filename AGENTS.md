@@ -302,3 +302,17 @@ Confirmed:
 - Reviewers report issues; they do not push code. On CHANGES REQUESTED, the implementer fixes and the relay restarts at that reviewer.
 - Small changes (docs, a single function) need only Codex 1. Milestone-closing PRs and anything touching the audio thread or the Command API need all three.
 - The developer accepts each milestone by building, launching and using it on Windows.
+
+## Code Review Rules
+
+These rules are for Codex code review on GitHub (`@codex review`). Run the relay as three separate comments, one per reviewer, each starting only after the previous review is posted with no blocking issue:
+
+1. `@codex review for correctness (Codex 1, AGENTS.md §15)`
+2. `@codex review for architecture and real-time safety (Codex 2, AGENTS.md §15)`
+3. `@codex review for integration and docs (Codex 3, AGENTS.md §15)`
+
+When reviewing:
+- Check only your relay focus from §15; do not repeat items earlier reviewers already confirmed.
+- Treat as blocking (P0/P1): build breaks, failing or missing tests for new logic, anything that allocates, locks, does I/O or waits on the audio thread, project changes that bypass the Command API, more than one `tracktion::Engine`, unpinned dependency versions, dependencies missing from docs/THIRD_PARTY_LICENSES.md or incompatible with AGPLv3, and any claim of Windows/macOS/iPadOS verification that §14 does not allow.
+- Do not ask for features from later milestones (see docs/ROADMAP.md).
+- Report in the §15 format (Reviewer / Verdict / Issues / Confirmed).
