@@ -56,6 +56,16 @@ echo $LASTEXITCODE   # 0 表示成功
 7. `Ctrl+N` 開新專案；`Ctrl+O` 選剛才的 `.aurora` 資料夾開啟，BPM 應是 128。
 8. 有未存檔變更時關閉視窗，會詢問是否存檔；選 Cancel 視窗不會關。
 
+## M1a 驗收步驟
+
+1. 狀態列左邊顯示音訊裝置（例如 `Speakers (Realtek) @ 48000 Hz / 512`）。`Ctrl+,`（File > Audio Settings）打開設定視窗，可以換輸出裝置、取樣率、緩衝區；改完狀態列跟著變。
+2. `Ctrl+I`（File > Import Audio）選一個 WAV（或 AIFF／FLAC／Ogg）。Arrange 分頁出現一行「Track 1 檔名 0:00.000 - 長度」，標題出現 `*`。
+3. 按空白鍵：**喇叭應該聽到聲音**，Play 左邊的時間開始走。再按空白鍵停止，時間停在原處；`Home` 回到 0:00.000。
+4. 播到最後會自己停下，狀態列顯示「Reached the end」；再按 Play 從頭播。
+5. 再匯入一個檔案，變成 Track 2，兩個一起播。`Ctrl+Z` 移除最後匯入的檔案，`Ctrl+Y` 加回來。
+6. 改 BPM 不影響音訊播放速度（音訊片段以秒為單位放置），這是預期行為。
+7. 存檔只會存設定（狀態列會提示）；**重新開啟後片段不在，是預期行為**，M1b 會補上。
+
 ## 常見問題
 
 - **找不到編譯器 / generator**：確認已安裝 Visual Studio 的 C++ 工作負載。
