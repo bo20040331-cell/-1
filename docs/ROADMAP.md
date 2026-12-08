@@ -6,9 +6,10 @@
 |---|---|---|
 | **M0a** | CMake、JUCE＋Tracktion Engine（鎖定版本）、Windows 空視窗、Catch2、Windows CI | 完成，已合併（PR #1）；開發者已在 Windows 試用 |
 | **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 完成，已合併（PR #2）；開發者已在 Windows 試用 |
-| **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 程式完成，PR #3 審查中；CI 結果見 PR；待開發者在 Windows 實機試用 |
-| **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 程式完成，PR #4 審查中（接在 PR #3 之後）；尚未在開發者的 Windows 電腦上實機試用 |
-| M1c | 錄音、輸出 WAV、總音量 | 未開始 |
+| **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 完成，已合併（PR #3）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 完成，已合併（PR #4）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 程式完成，PR 審查中；尚未在開發者的 Windows 電腦上實機試用 |
+| M1d | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 未開始（原屬 M1c，拆開以便分開試用） |
 | M2 | Multitrack UI | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
@@ -41,3 +42,9 @@
 - 已完成：專案格式版本 2（`edit.tracktionedit`＋`audio/`，版本 1 自動遷移）；存檔時把聲音檔複製進專案、相對路徑、同名檔編號；開檔還原片段，專案資料夾搬移後仍可開啟；遺失聲音檔的提示；損壞的軌道資料拒絕開啟且不影響目前專案；`ProjectContent` 介面讓 `core/project` 不依賴引擎；每 60 秒自動存檔、存檔或正常關閉時刪除、啟動時詢問還原；docs/PROJECT_FORMAT.md 更新。
 - 驗證方式：雲端 Linux 編譯、55 個測試（M1a 的 37 個＋6 個自動存檔測試＋12 個存讀檔引擎測試，其中一個以離線渲染確認重開的片段真的有聲音）、冒煙測試（存檔、確認聲音被複製、New 後重開片段還在、開檔失敗時繼續播放、模擬當機後還原、存檔或 New 後快照立即刪除）。Codex 兩輪審查提出的問題已修正（見 PR #4 留言）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：定期備份資料夾、重新定位遺失的聲音檔、背景存檔（目前在 UI 執行緒同步進行）。
+
+## M1c 交付紀錄
+
+- 已完成：總音量推桿（Transport Bar 右側，-60 到 +6 dB，雙擊回到 0 dB）；`SetMasterVolumeCommand`（`set_master_volume`），一次拖動只算一個 Undo 步驟（CommandBus 交易）；總音量存在 Edit 裡，存檔重開後保留；新專案從 0 dB 開始（Tracktion 預設是 -3 dB）；File > Export WAV（Ctrl+E）把整個專案（0 秒到最後一個片段結尾）連同總音量離線渲染成 WAV，取樣率跟音訊裝置相同（沒有裝置時 48 kHz）、24 bit，先寫暫存檔成功才取代目標檔。
+- 驗證方式：雲端 Linux 編譯、62 個測試（M1b 的 55 個＋6 個總音量與輸出測試：讀回輸出的 WAV，確認長度、格式、峰值，並確認 -6 dB 時峰值減半、輸出會停止播放；＋1 個交易中未存檔與拒絕存檔的測試）、冒煙測試（設定總音量、模擬拖動推桿只產生一個 Undo 步驟、拖動中按 Ctrl+S 會先結束拖動再存檔、輸出 WAV、存檔重開後總音量還在）。Codex 一輪審查的 3 個問題已修正（見 PR #5 留言）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：輸出進度視窗與取消（目前輸出時介面會停住直到完成）、選擇格式／取樣率的對話框、只輸出部分範圍、錄音（M1d）。

@@ -202,3 +202,41 @@ TEST_CASE ("A finished new snapshot in .tmp wins over the older .old", "[project
     REQUIRE (autosave.recover (recovered).wasOk());
     CHECK (recovered.getSettings().tempoBpm == 102.0);
 }
+
+TEST_CASE ("An open transaction counts as unsaved and blocks save until committed", "[project][transaction]")
+{
+    // A fader drag runs inside a transaction. Saving in the middle of it would
+    // record the half-done change as saved; after Undo the project would look
+    // clean although its file has the dragged value (Codex review of PR #5).
+    TempDir dir;
+    ProjectDocument document;
+    REQUIRE (document.saveAs (dir.path / "Song").wasOk());
+    REQUIRE_FALSE (document.hasUnsavedChanges());
+
+    auto& bus = document.getCommandBus();
+    REQUIRE (bus.beginTransaction ("Drag").wasOk());
+    CHECK_FALSE (document.hasUnsavedChanges());   // nothing applied yet
+
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 140.0)).wasOk());
+    CHECK (document.hasUnsavedChanges());          // applied, not yet in the history
+
+    CHECK (document.save().failed());
+    CHECK (document.saveAs (dir.path / "Other").failed());
+    CHECK (document.open (dir.path / "Song").failed());
+    CHECK_FALSE (fs::exists (dir.path / "Other.aurora"));
+
+    REQUIRE (bus.commitTransaction().wasOk());
+    CHECK (document.hasUnsavedChanges());
+    REQUIRE (document.save().wasOk());
+    CHECK_FALSE (document.hasUnsavedChanges());
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (document.hasUnsavedChanges());          // file has 140, project now 120
+
+    // New throws an open transaction away.
+    REQUIRE (bus.beginTransaction ("Drag").wasOk());
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 150.0)).wasOk());
+    document.createNew();
+    CHECK_FALSE (bus.isInTransaction());
+    CHECK_FALSE (document.hasUnsavedChanges());
+}

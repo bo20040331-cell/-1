@@ -28,7 +28,8 @@ if(AURORA_BUILD_APP)
     add_executable(aurora_engine_tests
         engine/EngineTestMain.cpp
         engine/EngineTestHost.h
-        engine/EditSessionTests.cpp)
+        engine/EditSessionTests.cpp
+        engine/ExportAndVolumeTests.cpp)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE

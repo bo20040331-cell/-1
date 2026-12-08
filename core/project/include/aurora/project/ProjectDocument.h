@@ -42,7 +42,11 @@ public:
         outlive this document or be disconnected with nullptr. */
     void setContent (ProjectContent* newContent) noexcept { content = newContent; }
 
-    /** Replaces the project with a fresh, unsaved one. */
+    /** Replaces the project with a fresh, unsaved one. An open CommandBus
+        transaction is rolled back (its changes are thrown away with the project).
+
+        open(), save(), saveAs() and openRecovered() fail while a transaction is
+        open: commit or roll it back first (AppController does this for a fader drag). */
     void createNew();
 
     /** Loads a project (project.json, then the content); on failure the
@@ -68,6 +72,7 @@ public:
                                 const std::optional<std::filesystem::path>& originalFolder);
 
     //==============================================================================
+    /** Also true while an open transaction has applied changes not yet committed. */
     bool hasUnsavedChanges() const noexcept;
     bool hasFile() const noexcept                         { return folder.has_value(); }
     const std::optional<std::filesystem::path>& getFolder() const noexcept { return folder; }

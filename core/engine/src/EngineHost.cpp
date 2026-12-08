@@ -10,7 +10,7 @@ namespace
 {
     /** Tracktion asks the UI to run long jobs (offline render, tempo detection)
         "with a progress bar"; the default does nothing. Until AURORA has a
-        progress window (bounce arrives in M1c), run the job to completion on
+        progress window, run the job (offline render: Export WAV, tests) to completion on
         the calling thread. Never called from the audio thread. */
     class AuroraUIBehaviour final : public tracktion::UIBehaviour
     {

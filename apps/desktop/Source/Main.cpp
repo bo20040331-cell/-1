@@ -203,6 +203,25 @@ private:
             controller->suppressDialogs = true;
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 90.0)).wasOk(), "tempo before save");
             check (controller->importAudioFile (wav).wasOk(), "import before save");
+            check (controller->setMasterVolume (-6.0f).wasOk()
+                     && std::abs (view.getTransportBar().getMasterVolumeDb() + 6.0f) < 0.05f, "master volume -6 dB shown");
+            {
+                // A fader drag is one undo step.
+                auto& transport = view.getTransportBar();
+                const auto stepsBefore = document->getCommandBus().getNumUndoSteps();
+                transport.onMasterVolumeDragStarted();
+                transport.onMasterVolumeChanged (-3.0f);
+                transport.onMasterVolumeChanged (-9.0f);
+                transport.onMasterVolumeChanged (-6.5f);
+                transport.onMasterVolumeDragEnded();
+                check (document->getCommandBus().getNumUndoSteps() == stepsBefore + 1, "fader drag is one undo step");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f
+                         && std::abs (transport.getMasterVolumeDb() + 6.0f) < 0.05f, "undo fader drag");
+            }
+            const auto exported = smokeTestFolder.getChildFile ("Smoke Mix.wav");
+            check (commands.getCommandForID (AppController::exportWav) != nullptr, "Export WAV command registered");
+            check (controller->exportWavFile (exported).wasOk() && exported.getSize() > 1000, "export WAV");
             const auto projectFolder = smokeTestFolder.getChildFile ("Smoke.aurora");
             check (document->saveAs (toPath (projectFolder)).wasOk(), "save project");
             check (projectFolder.getChildFile ("audio/smoke-sine.wav").existsAsFile(), "audio copied into project");
@@ -213,6 +232,23 @@ private:
             check (editSession->getNumAudioTracks() == 1 && editSession->getMissingAudioFiles().empty()
                      && view.getWorkspaces().getArrangeClipLines().size() == 1, "Open restores the clip");
             check (juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open applies tempo");
+            check (std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f
+                     && std::abs (view.getTransportBar().getMasterVolumeDb() + 6.0f) < 0.05f, "Open restores master volume");
+            {
+                // Ctrl+S while the fader is still being dragged: the drag is committed
+                // first, so after Undo the project is (correctly) unsaved again.
+                auto& transport = view.getTransportBar();
+                check (! document->hasUnsavedChanges(), "clean after Open");
+                transport.onMasterVolumeDragStarted();
+                transport.onMasterVolumeChanged (-2.0f);
+                check (document->hasUnsavedChanges(), "unsaved during fader drag");
+                check (commands.invokeDirectly (AppController::saveProject, false)
+                         && ! document->getCommandBus().isInTransaction()
+                         && ! document->hasUnsavedChanges(), "save during drag commits it");
+                transport.onMasterVolumeDragEnded();   // mouse released afterwards: nothing more
+                check (commands.invokeDirectly (AppController::undo, false) && document->hasUnsavedChanges()
+                         && std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f, "undo after save is unsaved");
+            }
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before failed Open");
             check (! controller->openProjectFolder (smokeTestFolder.getChildFile ("missing.aurora")).wasOk()
                      && editSession->getNumAudioTracks() == 1 && controller->isPlaying(), "failed Open keeps the project playing");

@@ -9,6 +9,11 @@ namespace aurora::project
 
 using core::Result;
 
+namespace
+{
+    constexpr const char* unfinishedEditMessage = "Finish the current edit first (an undo step is still open)";
+}
+
 ProjectDocument::ProjectDocument()
 {
     bus.addListener ([this] { notify(); });
@@ -19,6 +24,7 @@ ProjectDocument::~ProjectDocument() = default;
 
 void ProjectDocument::createNew()
 {
+    bus.rollbackTransaction();   // the old project is thrown away anyway
     settings = ProjectSettings {};
     folder.reset();
     if (content != nullptr)
@@ -29,6 +35,9 @@ void ProjectDocument::createNew()
 
 Result ProjectDocument::open (const std::filesystem::path& path)
 {
+    if (bus.isInTransaction())
+        return Result::fail (unfinishedEditMessage);
+
     auto loaded = ProjectFile::load (path);
     if (! loaded)
         return Result::fail (loaded.error);
@@ -53,6 +62,12 @@ Result ProjectDocument::save()
     if (! folder)
         return Result::fail ("This project has not been saved yet; use Save As");
 
+    // A save in the middle of a transaction would record the half-done change
+    // as saved, so a later Undo could leave a "clean" project that differs
+    // from its file. The UI commits its transaction (fader drag) first.
+    if (bus.isInTransaction())
+        return Result::fail (unfinishedEditMessage);
+
     if (content != nullptr)
         if (auto r = content->saveContent (*folder); r.failed())
             return r;
@@ -68,14 +83,16 @@ Result ProjectDocument::save()
 
 Result ProjectDocument::saveAs (const std::filesystem::path& target)
 {
+    if (bus.isInTransaction())
+        return Result::fail (unfinishedEditMessage);
+
     const auto newFolder = ProjectFile::withFolderExtension (target);
 
     // The project takes the name of its folder ("My Song.aurora" -> "My Song"),
     // so the title bar shows what the user typed in the save dialog.
     const auto folderName = ProjectFile::pathToUtf8 (newFolder.stem());
     const bool rename = folderName != settings.name
-                     && validateName (folderName).wasOk()
-                     && ! bus.isInTransaction();
+                     && validateName (folderName).wasOk();
 
     auto toSave = settings;
     if (rename)
@@ -102,7 +119,7 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
 
 bool ProjectDocument::hasUnsavedChanges() const noexcept
 {
-    return recoveredUnsaved || bus.getHistoryPosition() != savedPosition;
+    return recoveredUnsaved || bus.hasUncommittedChanges() || bus.getHistoryPosition() != savedPosition;
 }
 
 Result ProjectDocument::writeSnapshot (const std::filesystem::path& snapshotFolder) const
@@ -119,6 +136,9 @@ Result ProjectDocument::writeSnapshot (const std::filesystem::path& snapshotFold
 Result ProjectDocument::openRecovered (const std::filesystem::path& snapshotFolder,
                                        const std::optional<std::filesystem::path>& originalFolder)
 {
+    if (bus.isInTransaction())
+        return Result::fail (unfinishedEditMessage);
+
     auto loaded = ProjectFile::load (snapshotFolder);
     if (! loaded)
         return Result::fail (loaded.error);
