@@ -8,8 +8,8 @@
 | **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 完成，已合併（PR #2）；開發者已在 Windows 試用 |
 | **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 完成，已合併（PR #3）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 完成，已合併（PR #4）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 程式完成，PR 審查中；尚未在開發者的 Windows 電腦上實機試用 |
-| **M1d** | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 程式完成，PR 審查中（接在 M1c 的 PR #5 之後）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 完成，已合併（PR #5）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M1d** | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 完成，已合併（PR #6）；尚未在開發者的 Windows 電腦上實機試用 |
 | M2 | Multitrack UI | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
