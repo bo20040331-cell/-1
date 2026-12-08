@@ -19,6 +19,7 @@ public:
     TransportBar();
 
     std::function<void()> onPlayStopClicked;
+    std::function<void()> onRecordClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
 
@@ -36,6 +37,8 @@ public:
     juce::Slider& getMasterVolumeSlider() noexcept { return masterVolume; }
 
     void setPlaying (bool);
+    void setRecording (bool);
+    bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
     void setTimeSignatureText (const juce::String&);
     /** e.g. "0:12.345" */
@@ -46,7 +49,7 @@ public:
     void resized() override;
 
 private:
-    juce::TextButton playStopButton { "Play" };
+    juce::TextButton playStopButton { "Play" }, recordButton { "Rec" };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

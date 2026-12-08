@@ -8,15 +8,16 @@ namespace aurora::desktop
 
 void showAudioSettings (juce::AudioDeviceManager& deviceManager, juce::Component* centreAround)
 {
-    // Outputs only for now: recording (inputs) arrives in M1c.
+    // Inputs are for recording (Transport > Record); each enabled input or
+    // stereo pair appears in Transport > Recording Input.
     auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager,
-                                                                         0, 0,      // audio inputs
+                                                                         0, 2,      // audio inputs
                                                                          1, 2,      // audio outputs
                                                                          false,     // MIDI inputs
                                                                          false,     // MIDI output
                                                                          true,      // stereo pairs
                                                                          false);    // advanced options
-    selector->setSize (520, 360);
+    selector->setSize (520, 460);
 
     juce::DialogWindow::LaunchOptions options;
     options.dialogTitle = "Audio Settings";

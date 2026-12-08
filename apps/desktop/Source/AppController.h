@@ -45,8 +45,12 @@ public:
         importAudio,
         audioSettings,
         goToStart,
-        exportWav
+        exportWav,
+        recordToggle
     };
+
+    /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
+    static constexpr int recordingInputMenuBase = 0x3000;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave);
@@ -77,6 +81,15 @@ public:
     /** Renders the project into a WAV file (File > Export WAV), at the audio
         device's sample rate (48 kHz if none), 24 bit. Stops playback. */
     core::Result exportWavFile (const juce::File&);
+
+    /** Starts recording from the chosen input, or stops it and adds what was
+        recorded as clips on new tracks (one undo step, "Record"). */
+    core::Result toggleRecording();
+    bool isRecording() const;
+
+    /** Index into EditSession::getAudioInputs(); the first input by default. */
+    void setRecordingInput (int index);
+    int getRecordingInput() const noexcept       { return recordingInput; }
 
     /** New project without asking about unsaved changes (File > New asks first). */
     void startNewProject();
@@ -121,7 +134,7 @@ public:
 
     juce::StringArray getMenuBarNames() override;
     juce::PopupMenu getMenuForIndex (int, const juce::String&) override;
-    void menuItemSelected (int, int) override {}
+    void menuItemSelected (int menuItemID, int) override;
 
 private:
     void timerCallback() override;
@@ -140,8 +153,11 @@ private:
 
     /** Commits a fader drag that is still open, so that save, undo, quit and
         every other action see it as one finished undo step. Called first by
-        perform(), confirmDiscardChanges() and the project/autosave actions. */
-    void finishPendingEdit()                     { endMasterVolumeDrag(); }
+        perform(), confirmDiscardChanges() and the project/autosave actions.
+        A running recording is stopped and its takes are added (one undo step). */
+    void finishPendingEdit();
+    core::Result finishRecording();
+    void updateRecordingFolder();
 
     void createNewProject();
     void openProjectWithChooser();
@@ -155,6 +171,8 @@ private:
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool shownAsPlaying = false;
+    bool shownAsRecording = false;
+    int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
 
     project::Autosave* autosave = nullptr;

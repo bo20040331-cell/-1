@@ -8,6 +8,7 @@
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/EngineHost.h"
+#include "aurora/engine/testing/HostedAudio.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectDocument.h"
 
@@ -281,6 +282,52 @@ private:
             check (autosave->hasRecovery(), "autosave written again");
             controller->startNewProject();   // discards the unsaved change
             check (! autosave->hasRecovery(), "autosave deleted right after New");
+            controller->startNewProject();
+
+            {
+                // Recording, end to end through the UI commands, with a virtual
+                // audio device feeding a sine wave (no sound card needed).
+                const auto recProject = smokeTestFolder.getChildFile ("Rec.aurora");
+                check (document->saveAs (toPath (recProject)).wasOk(), "save before recording");   // takes go to its audio folder
+
+                engine::testing::HostedAudio audio (*engineHost, 44100.0, 512, 2);
+                check (! editSession->getAudioInputs().empty(), "virtual inputs");
+
+                juce::AudioBuffer<float> block (2, audio.getBlockSize());
+                double phase = 0.0;
+                auto feed = [&] (double seconds)
+                {
+                    for (int b = 0; b < (int) (seconds * audio.getSampleRate() / audio.getBlockSize()); ++b)
+                    {
+                        for (int i = 0; i < block.getNumSamples(); ++i, phase += 0.0627)
+                            for (int c = 0; c < 2; ++c)
+                                block.setSample (c, i, 0.5f * (float) std::sin (phase));
+                        audio.process (block);
+                    }
+                };
+
+                feed (0.2);
+                const auto stepsBefore = document->getCommandBus().getNumUndoSteps();
+                check (commands.invokeDirectly (AppController::recordToggle, false) && controller->isRecording()
+                         && view.getTransportBar().isShowingRecording(), "start recording (R)");
+                feed (1.0);
+                controller->updateTransport();   // the timer must not stop a recording at the end of the content
+                check (controller->isRecording(), "recording continues past the end");
+                check (commands.invokeDirectly (AppController::recordToggle, false) && ! controller->isRecording()
+                         && editSession->getAudioClips().size() == 1
+                         && document->getCommandBus().getNumUndoSteps() == stepsBefore + 1, "stop recording adds one undoable clip");
+                const auto clips = editSession->getAudioClips();
+                check (! clips.empty() && engine::fileFromUtf8 (clips[0].sourceFileUtf8).isAChildOf (recProject.getChildFile ("audio")),
+                       "take recorded into the project's audio folder");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo recording");
+                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 1, "redo recording");
+
+                // Ctrl+S while recording: the take is kept and saved.
+                check (controller->toggleRecording().wasOk(), "record again");
+                feed (0.5);
+                check (commands.invokeDirectly (AppController::saveProject, false) && ! controller->isRecording()
+                         && editSession->getNumAudioTracks() == 2 && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+            }
             controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");

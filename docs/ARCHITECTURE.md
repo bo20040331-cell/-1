@@ -1,4 +1,4 @@
-# 架構（M1c 現況）
+# 架構（M1d 現況）
 
 本文件描述**目前程式碼實際存在**的結構。目標架構見藍圖 v0.2 第 4 節；模組在真正開始開發時才建立。
 
@@ -63,7 +63,7 @@ aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine �
 - `getHistoryPosition()` 讓 `ProjectDocument` 判斷是否有未存檔變更：Undo 回到存檔時的狀態即視為未修改。
 - 只能在訊息（UI）執行緒使用，**不可在音訊執行緒呼叫**。
 
-UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command。從 M1a 起，`ImportAudioClipCommand` 透過 `EditSession` 修改 Tracktion `Edit`，同樣走 `CommandBus`，所以匯入也能 Undo/Redo。M1c 的 `SetMasterVolumeCommand` 也一樣；推桿拖動用交易包起來，一次拖動是一個 Undo 步驟。Tracktion 自己的 Undo 歷史不使用，每次變更後清空。
+UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command。從 M1a 起，`ImportAudioClipCommand` 透過 `EditSession` 修改 Tracktion `Edit`，同樣走 `CommandBus`，所以匯入也能 Undo/Redo。M1c 的 `SetMasterVolumeCommand` 也一樣；推桿拖動用交易包起來，一次拖動是一個 Undo 步驟。M1d 的錄音也一樣：Tracktion 先錄到暫時音軌，停止後移除暫時音軌，再以 `ImportAudioClipCommand` 加入（交易「Record」）。Tracktion 自己的 Undo 歷史不使用，每次變更後清空。
 
 ## 設計決定
 
@@ -81,5 +81,5 @@ AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在
 ## 目前的限制（誠實標記）
 
 - Arrange 目前只是片段清單，真正的時間軸在 M2。
-- 還不能錄音（M1d）。
+- 錄音只能錄到新音軌，沒有輸入監聽與電平表（M2 起改進）。
 - 離線渲染（輸出 WAV 與測試）在 UI 執行緒上同步完成，沒有進度視窗，也不能取消。

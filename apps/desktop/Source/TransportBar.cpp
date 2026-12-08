@@ -12,6 +12,14 @@ TransportBar::TransportBar()
     playStopButton.onClick = [this] { if (onPlayStopClicked) onPlayStopClicked(); };
     addAndMakeVisible (playStopButton);
 
+    recordButton.setTooltip ("Record / Stop recording (R)");
+    recordButton.setClickingTogglesState (false);
+    recordButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe05050));
+    recordButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc03030));
+    recordButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
+    addAndMakeVisible (recordButton);
+
     for (auto* caption : { &tempoCaption, &timeSigCaption, &masterCaption })
     {
         caption->setFont (juce::FontOptions (11.0f));
@@ -63,6 +71,12 @@ void TransportBar::setPlaying (bool playing)
     playStopButton.setToggleState (playing, juce::dontSendNotification);
 }
 
+void TransportBar::setRecording (bool recording)
+{
+    recordButton.setButtonText (recording ? "Stop Rec" : "Rec");
+    recordButton.setToggleState (recording, juce::dontSendNotification);
+}
+
 void TransportBar::setTempoText (const juce::String& bpm)
 {
     tempoValue.setText (bpm, juce::dontSendNotification);
@@ -95,6 +109,8 @@ void TransportBar::resized()
     area.removeFromLeft (120);   // brand
 
     playStopButton.setBounds (area.removeFromLeft (80));
+    area.removeFromLeft (6);
+    recordButton.setBounds (area.removeFromLeft (80));
     area.removeFromLeft (12);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);
