@@ -58,9 +58,18 @@ namespace
         }
     }
 
-    /** Hook for future format versions: upgrade older documents in place. */
-    Result migrateToCurrent (json& /*document*/, int fileVersion)
+    /** Upgrades older documents in place, one version at a time. */
+    Result migrateToCurrent (json& document, int fileVersion)
     {
+        // 1 -> 2: project.json itself is unchanged. Version 2 adds the Edit
+        // (edit.tracktionedit) and audio/ next to it; a version 1 folder has
+        // neither and opens with no tracks.
+        if (fileVersion == 1)
+        {
+            document["version"] = 2;
+            fileVersion = 2;
+        }
+
         if (fileVersion == currentVersion)
             return Result::ok();
 
@@ -146,6 +155,7 @@ LoadResult fromJson (std::string_view text)
 
     LoadResult result;
     result.settings = std::move (s);
+    result.fileVersion = *version;
     return result;
 }
 

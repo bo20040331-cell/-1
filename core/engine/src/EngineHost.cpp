@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "aurora/engine/EngineHost.h"
+#include "EngineHostImpl.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
@@ -24,23 +24,34 @@ namespace
     };
 }
 
-EngineHost::EngineHost()
-    : engine (std::make_unique<tracktion::Engine> ("AURORA",
-                                                   std::make_unique<AuroraUIBehaviour>(),
-                                                   nullptr))   // nullptr: Tracktion's default EngineBehaviour
+struct EngineHost::Impl
 {
+    std::unique_ptr<tracktion::Engine> engine;
+};
+
+tracktion::Engine& EngineHostAccess::getEngine (EngineHost& host)
+{
+    return *host.getImpl().engine;
+}
+
+EngineHost::EngineHost()
+    : impl (std::make_unique<Impl>())
+{
+    impl->engine = std::make_unique<tracktion::Engine> ("AURORA",
+                                                        std::make_unique<AuroraUIBehaviour>(),
+                                                        nullptr);   // nullptr: Tracktion's default EngineBehaviour
 }
 
 EngineHost::~EngineHost() = default;
 
 juce::AudioDeviceManager& EngineHost::getAudioDeviceManager() noexcept
 {
-    return engine->getDeviceManager().deviceManager;
+    return impl->engine->getDeviceManager().deviceManager;
 }
 
 juce::String EngineHost::describeAudioDevice() const
 {
-    auto* device = engine->getDeviceManager().deviceManager.getCurrentAudioDevice();
+    auto* device = impl->engine->getDeviceManager().deviceManager.getCurrentAudioDevice();
 
     if (device == nullptr)
         return "No audio device";

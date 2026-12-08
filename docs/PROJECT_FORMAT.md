@@ -2,23 +2,39 @@
 
 實作：`core/project`（`ProjectFile`、`ProjectSettings`）。測試：`tests/project/ProjectFileTests.cpp`。
 
-## 結構（格式版本 1）
+## 結構（格式版本 2，M1b 起）
 
 專案是一個以 `.aurora` 結尾的資料夾：
 
 ```
 MySong.aurora/
-└── project.json
+├── project.json          專案設定（AURORA 自己的 JSON，見下）
+├── edit.tracktionedit    軌道與片段（Tracktion Edit 的 XML）
+└── audio/                專案用到的聲音檔（存檔時複製進來）
+    ├── drums.wav
+    └── take 2.wav
 ```
 
-版本 1 只有 `project.json`。藍圖第 8 節中的 `audio/`、`midi/`、`plugins/`、`cache/`、`exports/`、`backups/` 等資料夾，會在對應功能（M1 起）第一次需要時才建立，不預先建立空資料夾。
+- `project.json` 由 `core/project` 的 `ProjectFile` 讀寫；`edit.tracktionedit` 與 `audio/` 由 `core/engine` 的 `EditSession` 透過 `ProjectContent` 介面讀寫。`ProjectDocument` 先寫 Edit 再寫 `project.json`；開檔時兩者都讀取成功才取代目前的專案。
+- Tempo 與拍號以 `project.json` 為準，開檔後複製到 Edit。
+- 藍圖第 8 節中的 `midi/`、`plugins/`、`cache/`、`exports/` 等資料夾，在對應功能第一次需要時才建立，不預先建立空資料夾。
+
+## 聲音檔與相對路徑
+
+- **存檔時複製**：片段用到的聲音檔若不在 `<專案>/audio/` 裡，就複製進去；同一個來源檔只複製一次，`audio/` 裡已有內容相同的檔案就直接沿用（重複存檔不會產生 `x 2.wav`）。不同內容但同名的檔案會編號（`take.wav`、`take 2.wav`）。
+- 寫出的 `edit.tracktionedit` 以**相對於專案資料夾的路徑**記錄片段（`audio/drums.wav`，一律用 `/`），所以整個 `.aurora` 資料夾可以搬移、複製到另一台電腦（Windows ↔ macOS）後照常開啟。
+- **存檔不會改動正在使用的 Edit**：路徑只在寫出去的副本中改寫，開著的 Edit 仍指向原來的檔案，所以存檔不是一個繞過 CommandBus 的內容變更。開檔時相對路徑會轉成該專案資料夾內的絕對路徑。
+- 匯入的原始檔在存檔後被刪除時，之後的存檔、自動存檔快照，以及 Undo 再 Redo 匯入，都會改用專案 `audio/` 裡的副本；「另存新檔」後連第一個專案也刪除時，Redo 會沿著每次存檔的副本找到新專案裡的那份。
+- 「另存新檔」到另一個資料夾時，聲音檔會再複製一份到新專案的 `audio/`。
+- **遺失的聲音檔**：開檔時找不到的檔案，片段保留（播放時是靜音），狀態列與對話框列出遺失的檔案。重新定位遺失檔案屬於之後的里程碑。
+- `edit.tracktionedit` 損壞、不是 Edit，或版本 2 專案缺少它時拒絕開啟，目前的專案不變。
 
 ## project.json
 
 ```json
 {
   "format": "aurora-project",
-  "version": 1,
+  "version": 2,
   "project": {
     "name": "MySong",
     "sample_rate": 48000,
@@ -37,7 +53,7 @@ MySong.aurora/
 | `project.tempo` | 數字 | 20 到 999 BPM |
 | `project.time_signature` | `[分子, 分母]` | 分子 1 到 32；分母 1、2、4、8、16、32 |
 
-不認得的欄位（例如藍圖範例中的 `tracks`）在版本 1 會被忽略。軌道資料從 M1 起由 Tracktion Edit 保存，屆時格式升為版本 2 並加入遷移。
+不認得的欄位（例如藍圖範例中的 `tracks`）會被忽略。軌道資料不在 `project.json`，而在 `edit.tracktionedit`。
 
 ## 讀取規則
 
@@ -48,7 +64,7 @@ MySong.aurora/
 ## 寫入規則
 
 - 先驗證所有欄位，不合法就不寫入。
-- **原子寫入**：先寫到 `project.json.tmp`，完成後再取代 `project.json`。存檔中途當機或斷電，舊的 `project.json` 仍然完整。
+- **原子寫入**：先寫到 `project.json.tmp`（`edit.tracktionedit.tmp`），完成後再取代正式檔案。存檔中途當機或斷電，舊的檔案仍然完整。
 - 「另存新檔」若名稱沒有 `.aurora` 會自動補上（大小寫不拘，`Song.AURORA` 不會變成 `Song.AURORA.aurora`）。
 - 「另存新檔」會把專案名稱改成資料夾名稱（`我的歌.aurora` → `我的歌`）。改名透過 `RenameProjectCommand` 執行，所以可以復原。
 - 「另存新檔」的目標若已是另一個 AURORA 專案資料夾，會先詢問是否取代。
@@ -56,12 +72,25 @@ MySong.aurora/
 
 ## 版本遷移
 
-`ProjectFile.cpp` 的 `migrateToCurrent()` 是遷移入口。新增格式版本時：
+`ProjectFile.cpp` 的 `migrateToCurrent()` 是遷移入口。
+
+- **1 → 2**：`project.json` 內容不變；版本 1 的資料夾沒有 `edit.tracktionedit`，開啟後沒有軌道。下次存檔即寫成版本 2。
+- 讀檔時依 `project.json` 裡**原本寫的版本**判斷：版本 1 沒有 `edit.tracktionedit` 是正常的；版本 2 以上缺少它表示專案不完整，**拒絕開啟**（目前的專案不變），避免之後存檔用空內容蓋掉原本的軌道。
+
+新增格式版本時：
 
 1. `currentVersion` 加 1。
 2. 在 `migrateToCurrent()` 加上「舊版本 → 新版本」的轉換。
 3. 在測試加入舊版本的範例檔，確認可以讀取。
 
+## 自動存檔與當機復原
+
+- 有未存檔的變更時，每 60 秒把目前的專案快照寫到自動存檔位置（`project::Autosave`）：Windows 為 `%APPDATA%\AURORA\Autosave\Current.aurora`，macOS 為 `~/Library/Application Support/AURORA/Autosave/Current.aurora`（依 JUCE 的 userApplicationDataDirectory）。
+- 快照包含 `project.json`、`edit.tracktionedit`（聲音檔路徑寫成**絕對路徑**，不複製聲音檔）與 `recovery.json`（快照屬於哪個專案資料夾）。快照先寫到 `Current.aurora.tmp`，再依序把舊快照改名為 `Current.aurora.old`、把 `.tmp` 改名為正式快照、刪除 `.old`。任何一步之間當機，都至少留下一份完整快照：正式快照不在時，還原使用已寫完的 `.tmp`（較新），否則使用 `.old`。下一次自動存檔開始前，會先把這份快照移回正式位置，再清理暫存資料夾，所以連續兩次當機也不會遺失最後一份完整快照。（`recovery.json` 最後寫入，有它就表示快照完整。）
+- **立即刪除**：存檔成功、或 New／Open 放棄未存的變更時，專案變成「沒有未存變更」的那一刻就刪除快照（不等下一次 60 秒檢查）；正常關閉 AURORA 時也會刪除。
+- 啟動時若快照還在，表示上次沒有正常關閉：詢問是否還原。還原後的內容是**未存檔**狀態；按 Save 會存回原本的專案資料夾（從未存過的專案則詢問位置）。選 No 會刪除快照。
+- 同時開兩個 AURORA 時，只有第一個使用自動存檔，避免互相覆蓋。
+
 ## 尚未包含（後續里程碑）
 
-自動存檔、備份與當機復原（M1）、媒體相對路徑與遺失媒體定位（M1）、軌道／Clip／Automation／插件狀態（M1–M4）。
+定期備份（`backups/`）、重新定位遺失的聲音檔、Automation 與插件狀態（M4）。

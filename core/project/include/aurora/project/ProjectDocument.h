@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aurora/commands/CommandBus.h"
+#include "aurora/project/ProjectContent.h"
 #include "aurora/project/ProjectSettings.h"
 
 #include <filesystem>
@@ -36,10 +37,16 @@ public:
     core::Result execute (std::unique_ptr<commands::Command> c) { return bus.execute (std::move (c)); }
 
     //==============================================================================
+    /** Connects the content stored next to project.json (the Edit). Optional:
+        without it only project.json is read and written. Not owned; it must
+        outlive this document or be disconnected with nullptr. */
+    void setContent (ProjectContent* newContent) noexcept { content = newContent; }
+
     /** Replaces the project with a fresh, unsaved one. */
     void createNew();
 
-    /** Loads a project; on failure the current project is left untouched. */
+    /** Loads a project (project.json, then the content); on failure the
+        current project is left untouched. */
     core::Result open (const std::filesystem::path& projectFolderOrMetadataFile);
 
     /** Saves to the current folder. Fails if the project was never saved. */
@@ -49,6 +56,16 @@ public:
         The project is renamed after the folder ("My Song.aurora" -> "My Song")
         through a RenameProjectCommand, so the rename can be undone. */
     core::Result saveAs (const std::filesystem::path& projectFolder);
+
+    /** Writes project.json and a content snapshot into folder (autosave). The
+        document itself (file location, saved state) does not change. */
+    core::Result writeSnapshot (const std::filesystem::path& folder) const;
+
+    /** Opens a snapshot written by writeSnapshot() as unsaved work. Save goes to
+        originalFolder if given (the project the snapshot was made from), otherwise
+        Save asks for a location. On failure the current project is left untouched. */
+    core::Result openRecovered (const std::filesystem::path& snapshotFolder,
+                                const std::optional<std::filesystem::path>& originalFolder);
 
     //==============================================================================
     bool hasUnsavedChanges() const noexcept;
@@ -67,7 +84,9 @@ private:
     ProjectSettings settings;
     commands::CommandBus bus;
     std::optional<std::filesystem::path> folder;
+    ProjectContent* content = nullptr;
     commands::CommandBus::HistoryPosition savedPosition = 0;
+    bool recoveredUnsaved = false;   ///< opened from an autosave: unsaved until the next save
     std::vector<Listener> listeners;
 };
 

@@ -4,6 +4,7 @@
 #include "MainComponent.h"
 
 #include "aurora/engine/EditSession.h"
+#include "aurora/project/Autosave.h"
 #include "aurora/project/ProjectDocument.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -46,7 +47,8 @@ public:
         goToStart
     };
 
-    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&);
+    /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
+    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -59,6 +61,9 @@ public:
     void confirmDiscardChanges (std::function<void()> proceed);
 
     bool isPlaying() const;
+
+    /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
+    bool suppressDialogs = false;
 
     /** Imports an audio file as a clip on a new track through ImportAudioClipCommand
         (undoable). Used by File > Import Audio and by the smoke test. */
@@ -74,6 +79,27 @@ public:
     /** What the 30 Hz timer does: stop at the end of the content, refresh
         Play/Stop and the position. Public so the smoke test can run it directly. */
     void updateTransport();
+
+    //==============================================================================
+    // Autosave and recovery
+
+    /** How often unsaved work is written to the autosave slot. */
+    static constexpr int autosaveIntervalSeconds = 60;
+
+    /** If the autosave slot holds work from a session that did not end normally,
+        asks whether to restore it (yes: open it as unsaved work, no: delete it). */
+    void offerRecovery();
+
+    /** Restores the autosave without asking (offerRecovery's "yes"; smoke test). */
+    core::Result recoverAutosave();
+
+    /** Writes the autosave now if there are unsaved changes not yet written;
+        deletes it when everything is saved. The timer calls this every
+        autosaveIntervalSeconds. */
+    void autosaveIfNeeded();
+
+    /** Deletes the autosave (normal quit). */
+    void discardAutosave();
 
     juce::String getWindowTitle() const;
 
@@ -94,7 +120,7 @@ private:
 
     void refreshViews();
     void refreshPosition();
-    void resetEditForProject();
+    void afterProjectReplaced();
     void importAudioWithChooser();
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
@@ -112,6 +138,11 @@ private:
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool shownAsPlaying = false;
+
+    project::Autosave* autosave = nullptr;
+    bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
+    commands::CommandBus::HistoryPosition autosavedPosition = 0;
+    juce::uint32 lastAutosaveCheckMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

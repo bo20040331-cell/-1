@@ -58,8 +58,9 @@ namespace
 }
 
 //==============================================================================
-AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView)
-    : document (doc), session (editSession), view (mainView)
+AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
+                              project::Autosave* autosaveSlot)
+    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot)
 {
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
@@ -75,6 +76,12 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     document.addListener ([this]
     {
         session.applySettings (document.getSettings());
+
+        // Saved, or changes discarded by New/Open: the snapshot is out of date
+        // at once, so delete it now rather than at the next autosave check.
+        if (! document.hasUnsavedChanges() && autosaveWritten)
+            discardAutosave();
+
         refreshViews();
     });
     session.applySettings (document.getSettings());
@@ -187,6 +194,89 @@ void AppController::refreshPosition()
 void AppController::timerCallback()
 {
     updateTransport();
+
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
+    {
+        lastAutosaveCheckMs = now;
+        autosaveIfNeeded();
+    }
+}
+
+//==============================================================================
+void AppController::autosaveIfNeeded()
+{
+    if (autosave == nullptr)
+        return;
+
+    if (! document.hasUnsavedChanges())
+    {
+        if (autosaveWritten)   // everything is saved: the snapshot is no longer needed
+        {
+            autosave->discard();
+            autosaveWritten = false;
+        }
+        return;
+    }
+
+    const auto position = document.getCommandBus().getHistoryPosition();
+    if (autosaveWritten && position == autosavedPosition)
+        return;   // nothing new since the last autosave
+
+    if (const auto r = autosave->write (document); r.failed())
+    {
+        view.showStatusMessage ("Autosave failed: " + juce::String::fromUTF8 (r.getError().c_str()), true);
+        return;
+    }
+
+    autosaveWritten = true;
+    autosavedPosition = position;
+}
+
+void AppController::discardAutosave()
+{
+    if (autosave != nullptr)
+        autosave->discard();
+    autosaveWritten = false;
+}
+
+core::Result AppController::recoverAutosave()
+{
+    if (autosave == nullptr)
+        return core::Result::fail ("Autosave is off");
+
+    session.stop();
+    const auto result = autosave->recover (document);
+    if (result.wasOk())
+    {
+        afterProjectReplaced();
+        autosaveWritten = true;   // the slot already holds exactly this work
+        autosavedPosition = document.getCommandBus().getHistoryPosition();
+    }
+    reportResult (result, "Restored unsaved work. Save it to keep it.");
+    return result;
+}
+
+void AppController::offerRecovery()
+{
+    if (autosave == nullptr || ! autosave->hasRecovery())
+        return;
+
+    const auto original = autosave->getRecoveryOriginalFolder();
+    const auto what = original ? "\"" + toFile (*original).getFileName() + "\"" : juce::String ("an unsaved project");
+
+    juce::NativeMessageBox::showYesNoBox (juce::MessageBoxIconType::QuestionIcon,
+                                          "Restore unsaved work?",
+                                          "AURORA did not close normally last time. Restore the unsaved work on " + what + "?\n\n"
+                                          "No deletes it.",
+                                          &view,
+                                          juce::ModalCallbackFunction::create ([this] (int yes)
+    {
+        if (yes != 0)
+            (void) recoverAutosave();   // reports its own result
+        else
+            discardAutosave();
+    }));
 }
 
 void AppController::updateTransport()
@@ -207,9 +297,10 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
     view.setBuildStatus (describeStatus (session.getEngineHost()));
 }
 
-void AppController::resetEditForProject()
+void AppController::afterProjectReplaced()
 {
-    session.reset();
+    // ProjectDocument has already replaced the Edit's content (cleared or loaded).
+    session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
     refreshViews();
 }
@@ -272,19 +363,39 @@ void AppController::startNewProject()
 {
     session.stop();
     document.createNew();
-    resetEditForProject();
+    afterProjectReplaced();
     view.showStatusMessage ("New project");
 }
 
 core::Result AppController::openProjectFolder (const juce::File& folder)
 {
-    const auto result = document.open (toPath (folder));
-    if (result.wasOk())
+    // Playback goes on if opening fails: the Edit is only replaced (and the old
+    // one stopped) once the new project has loaded completely.
+    const auto result = document.open (toPath (folder));   // loads project.json and the Edit
+    if (result.failed())
     {
-        session.stop();
-        resetEditForProject();   // a newly opened project starts stopped and empty (clips are saved from M1b)
+        reportResult (result, {});
+        return result;
     }
-    reportResult (result, "Opened " + folder.getFileName());
+
+    afterProjectReplaced();
+
+    const auto missing = session.getMissingAudioFiles();
+    if (missing.empty())
+    {
+        view.showStatusMessage ("Opened " + folder.getFileName());
+    }
+    else
+    {
+        juce::String list;
+        for (const auto& m : missing)
+            list << "\n" << juce::String::fromUTF8 (m.c_str());
+
+        const auto message = juce::String ((int) missing.size()) + " audio file(s) could not be found and will play as silence:" + list;
+        view.showStatusMessage (juce::String ((int) missing.size()) + " audio file(s) missing", true);
+        if (! suppressDialogs)
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
+    }
     return result;
 }
 
@@ -307,7 +418,7 @@ void AppController::openProjectWithChooser()
             if (folder == juce::File())
                 return;   // cancelled
 
-            openProjectFolder (folder);
+            (void) openProjectFolder (folder);   // reports its own result
         });
     });
 }
@@ -321,7 +432,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
     }
 
     const auto result = document.save();
-    reportResult (result, session.getNumAudioTracks() > 0 ? "Saved (settings only: audio clips are saved in a later update)" : "Saved");
+    reportResult (result, "Saved");
 
     if (result.wasOk() && afterSave)
         afterSave();
@@ -380,7 +491,8 @@ void AppController::reportResult (const core::Result& result, const juce::String
 
     const auto message = juce::String::fromUTF8 (result.getError().c_str());
     view.showStatusMessage (message, true);
-    juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
+    if (! suppressDialogs)
+        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "AURORA", message, &view);
 }
 
 //==============================================================================

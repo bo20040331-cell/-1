@@ -15,18 +15,20 @@ namespace aurora::project
 /** Reading and writing the .aurora project format (see docs/PROJECT_FORMAT.md).
 
     A project is a folder named "<Name>.aurora" containing project.json.
-    Only project.json exists in format version 1; media folders are created
-    by later milestones when they are first needed. */
+    Format version 2 (M1b) adds the Edit and audio/ next to it; those are
+    written by the ProjectContent (engine::EditSession), not by this file.
+    Version 1 projects are migrated on load. */
 namespace ProjectFile
 {
     inline constexpr std::string_view formatId = "aurora-project";
-    inline constexpr int currentVersion = 1;
+    inline constexpr int currentVersion = 2;
     inline constexpr std::string_view folderExtension = ".aurora";
     inline constexpr std::string_view metadataFileName = "project.json";
 
     struct LoadResult
     {
         std::optional<ProjectSettings> settings;  ///< set on success
+        int fileVersion = 0;                       ///< format version written in the file, before migration
         std::string error;                         ///< set on failure
         explicit operator bool() const noexcept { return settings.has_value(); }
     };

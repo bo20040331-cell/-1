@@ -13,6 +13,7 @@ add_library(aurora_engine STATIC
     include/aurora/engine/EngineHost.h
     include/aurora/engine/EditSession.h
     include/aurora/engine/AudioClipCommands.h
+    src/EngineHostImpl.h
     src/EngineHost.cpp
     src/EditSession.cpp
     src/AudioClipCommands.cpp)

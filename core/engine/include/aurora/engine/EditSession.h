@@ -5,6 +5,7 @@
 #include "aurora/project/ProjectSettings.h"
 
 #include "aurora/engine/EngineHost.h"
+#include "aurora/project/ProjectContent.h"
 
 #include <juce_core/juce_core.h>
 
@@ -42,23 +43,58 @@ struct AudioClipInfo
       used and is cleared after each change.
     - Tempo and time signature stay owned by ProjectSettings; applySettings()
       copies them into the Edit whenever the project changes.
-    - Its public interface uses only AURORA, JUCE and standard types; the
-      Tracktion Edit stays inside core/engine.
+    - No Tracktion type appears in this header (opaque Impl); the Tracktion
+      Edit stays inside core/engine's .cpp files.
+    - As the ProjectDocument's ProjectContent it saves the Edit into the
+      .aurora folder (edit.tracktionedit + audio/) and loads it back.
     - Message thread only. Playback itself runs on Tracktion's audio thread;
       nothing here runs on, or waits for, the audio thread. */
-class EditSession
+class EditSession final : public project::ProjectContent
 {
 public:
+    /** File and folder names inside the .aurora project folder (format version 2). */
+    static constexpr const char* editFileName = "edit.tracktionedit";
+    static constexpr const char* audioFolderName = "audio";
+
     explicit EditSession (EngineHost&);
-    ~EditSession();
+    ~EditSession() override;
 
     EditSession (const EditSession&) = delete;
     EditSession& operator= (const EditSession&) = delete;
 
     EngineHost& getEngineHost() noexcept                   { return host; }
 
-    /** Throws the Edit away and starts an empty one (New / Open project). */
+    /** Throws the Edit away and starts an empty, unsaved one. */
     void reset();
+
+    //==============================================================================
+    // ProjectContent (called by ProjectDocument)
+
+    /** Copies every clip's audio file that is not yet in <folder>/audio/ into it
+        (reusing an identical copy already there; a numbered name if a different
+        file has that name) and writes <folder>/edit.tracktionedit through a
+        temporary file, with clip paths relative to the project folder
+        ("audio/x.wav"). Only the written copy of the Edit gets the new paths:
+        the open Edit is not changed, so saving never bypasses the CommandBus. */
+    core::Result saveContent (const std::filesystem::path& projectFolder) override;
+
+    /** Loads <folder>/edit.tracktionedit into a new Edit and swaps it in only on
+        success (playback of the old Edit continues if loading fails). Relative
+        clip paths are turned into absolute ones inside <folder> while loading.
+        A format version 1 folder has no edit file and gives an empty Edit; from
+        version 2 a missing edit file is an error. Clips whose audio file is
+        missing are kept; see getMissingAudioFiles(). */
+    core::Result loadContent (const std::filesystem::path& projectFolder, int formatVersion) override;
+
+    /** Writes <folder>/edit.tracktionedit with absolute audio paths, for autosave.
+        Copies no audio and changes nothing in the open Edit. An original that
+        was deleted after a save is written as the project's copy of it. */
+    core::Result writeSnapshot (const std::filesystem::path& folder) override;
+
+    void clearContent() override                           { reset(); }
+
+    /** Source paths (UTF-8) of clips whose audio file does not exist. */
+    std::vector<std::string> getMissingAudioFiles() const;
 
     //==============================================================================
     // Transport
@@ -87,6 +123,11 @@ public:
     /** Checks that the file exists and is an audio format the engine can read. */
     core::Result checkAudioFile (const juce::File&) const;
 
+    /** The file to import for `original`: itself if it exists, otherwise the copy
+        that a save made of it inside the project (so Undo then Redo of an import
+        still works after the original was deleted), otherwise `original`. */
+    juce::File resolveImportFile (const juce::File& original) const;
+
     /** Adds a new audio track at the end with one clip of the whole file at startSeconds.
         On success returns the clip's id; on failure nothing is changed. */
     core::Result insertAudioClip (const juce::File&, double startSeconds, ClipId& newClipId);
@@ -107,12 +148,10 @@ public:
     float measureOutputPeak (double startSeconds, double endSeconds);
 
 private:
-    void createEmptyEdit();
-    void clearEngineUndoHistory();
+    struct Impl;   // Tracktion Engine reference, the Edit, saved copies (EditSession.cpp)
 
     EngineHost& host;
-    tracktion::Engine& engine;
-    std::unique_ptr<tracktion::Edit> edit;
+    std::unique_ptr<Impl> impl;
 };
 
 /** Absolute path as UTF-8 (std::string), and back. */

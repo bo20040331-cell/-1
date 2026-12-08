@@ -20,7 +20,7 @@ std::string ImportAudioClipCommand::getDescription() const
 
 Result ImportAudioClipCommand::validate() const
 {
-    if (auto r = session.checkAudioFile (file); r.failed())
+    if (auto r = session.checkAudioFile (session.resolveImportFile (file)); r.failed())
         return r;
 
     if (! std::isfinite (start) || start < 0.0)
@@ -31,7 +31,8 @@ Result ImportAudioClipCommand::validate() const
 
 Result ImportAudioClipCommand::apply()
 {
-    return session.insertAudioClip (file, start, clipId);
+    // A Redo after the original was deleted uses the copy a save made of it.
+    return session.insertAudioClip (session.resolveImportFile (file), start, clipId);
 }
 
 void ImportAudioClipCommand::revert()
