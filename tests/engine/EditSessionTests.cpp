@@ -284,9 +284,14 @@ TEST_CASE ("Save copies audio into the project and Open brings the clips back", 
         CHECK (projectFolder.getChildFile ("audio/drums.wav").existsAsFile());
         CHECK_FALSE (projectFolder.getChildFile ("audio/drums 2.wav").exists());   // one copy for both clips
 
-        // Clips now play the copy, stored as a relative path.
+        // Saving does not change the open Edit (no change outside the CommandBus):
+        // its clips still play the original file. Only the saved file uses the copy.
         for (const auto& clip : session.getAudioClips())
-            CHECK (engine::fileFromUtf8 (clip.sourceFileUtf8) == projectFolder.getChildFile ("audio/drums.wav"));
+            CHECK (engine::fileFromUtf8 (clip.sourceFileUtf8) == wav);
+
+        // Saving again reuses the identical copy instead of making "drums 2.wav".
+        REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());
+        CHECK_FALSE (projectFolder.getChildFile ("audio/drums 2.wav").exists());
 
         const auto text = projectFolder.getChildFile ("edit.tracktionedit").loadFileAsString();
         CHECK (text.contains ("\"audio/drums.wav\""));
@@ -342,7 +347,14 @@ TEST_CASE ("Save As to a second folder copies the audio again", "[engine][projec
     REQUIRE (session.saveContent (toPath (temp.folder.getChildFile ("Two.aurora"))).wasOk());
 
     CHECK (temp.folder.getChildFile ("Two.aurora/audio/tone.wav").existsAsFile());
-    CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == temp.folder.getChildFile ("Two.aurora/audio/tone.wav"));
+    CHECK (temp.folder.getChildFile ("Two.aurora/edit.tracktionedit").loadFileAsString().contains ("\"audio/tone.wav\""));
+
+    // Save As from an opened project copies from the first project's folder.
+    engine::EditSession reopened (getHost());
+    REQUIRE (reopened.loadContent (toPath (temp.folder.getChildFile ("One.aurora"))).wasOk());
+    CHECK (engine::fileFromUtf8 (reopened.getAudioClips()[0].sourceFileUtf8) == temp.folder.getChildFile ("One.aurora/audio/tone.wav"));
+    REQUIRE (reopened.saveContent (toPath (temp.folder.getChildFile ("Three.aurora"))).wasOk());
+    CHECK (temp.folder.getChildFile ("Three.aurora/audio/tone.wav").existsAsFile());
 }
 
 TEST_CASE ("Different files with the same name get numbered copies", "[engine][project]")
@@ -441,17 +453,61 @@ TEST_CASE ("Autosave snapshot uses absolute paths and leaves the Edit alone", "[
     engine::EditSession session (getHost());
     engine::ClipId id = 0;
     REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
-    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());   // clip now "audio/tone.wav"
+    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());
 
-    REQUIRE (session.writeSnapshot (toPath (snapshot)).wasOk());
+    // An opened project: its clips point into the project's audio folder.
+    engine::EditSession opened (getHost());
+    REQUIRE (opened.loadContent (toPath (projectFolder)).wasOk());
+    const auto inProject = projectFolder.getChildFile ("audio/tone.wav");
+
+    REQUIRE (opened.writeSnapshot (toPath (snapshot)).wasOk());
     CHECK_FALSE (snapshot.getChildFile ("audio").exists());           // no audio copied
-    CHECK (snapshot.getChildFile ("edit.tracktionedit").loadFileAsString()
-               .contains (projectFolder.getChildFile ("audio/tone.wav").getFullPathName()));
-    CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == projectFolder.getChildFile ("audio/tone.wav"));
+    CHECK (snapshot.getChildFile ("edit.tracktionedit").loadFileAsString().contains (inProject.getFullPathName()));
+    CHECK (engine::fileFromUtf8 (opened.getAudioClips()[0].sourceFileUtf8) == inProject);   // open Edit unchanged
 
     engine::EditSession recovered (getHost());
     REQUIRE (recovered.loadContent (toPath (snapshot)).wasOk());
     REQUIRE (recovered.getAudioClips().size() == 1);
     CHECK (recovered.getMissingAudioFiles().empty());
-    CHECK (engine::fileFromUtf8 (recovered.getAudioClips()[0].sourceFileUtf8) == projectFolder.getChildFile ("audio/tone.wav"));
+    CHECK (engine::fileFromUtf8 (recovered.getAudioClips()[0].sourceFileUtf8) == inProject);
+}
+
+TEST_CASE ("Redo of an import works after the original file was deleted", "[engine][project][commands]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("outside/loop.wav"), 0.5);
+    const auto projectFolder = temp.folder.getChildFile ("P.aurora");
+
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());
+    REQUIRE (wav.deleteFile());
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getNumAudioTracks() == 0);
+    REQUIRE (bus.redo().wasOk());   // the project's copy is used
+    REQUIRE (session.getAudioClips().size() == 1);
+    CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == projectFolder.getChildFile ("audio/loop.wav"));
+    CHECK (session.getMissingAudioFiles().empty());
+}
+
+TEST_CASE ("A failed open keeps the current Edit playing", "[engine][project][transport]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 1.0);
+    const auto broken = temp.folder.getChildFile ("Broken.aurora");
+    REQUIRE (broken.getChildFile ("edit.tracktionedit").create());
+    REQUIRE (broken.getChildFile ("edit.tracktionedit").replaceWithText ("garbage"));
+
+    engine::EditSession session (getHost());
+    engine::ClipId id = 0;
+    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+    session.play();
+    REQUIRE (session.isPlaying());
+
+    CHECK (session.loadContent (toPath (broken)).failed());
+    CHECK (session.isPlaying());
+    CHECK (session.getNumAudioTracks() == 1);
+    session.stop();
 }

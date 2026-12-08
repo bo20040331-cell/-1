@@ -30,7 +30,7 @@ public:
     /** Replaces the slot with a snapshot of the document. */
     core::Result write (const ProjectDocument&);
 
-    /** True if the slot holds a complete snapshot. */
+    /** True if there is a complete snapshot to recover. */
     bool hasRecovery() const;
 
     /** The project folder the snapshot was made from, if it had been saved. */
@@ -44,6 +44,12 @@ public:
     void discard();
 
 private:
+    std::filesystem::path withSuffix (const char*) const;
+
+    /** The complete snapshot to recover: the slot, or "<slot>.old" if AURORA
+        stopped while swapping in a new one. */
+    std::optional<std::filesystem::path> findSnapshot() const;
+
     std::filesystem::path slot;
 };
 

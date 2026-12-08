@@ -21,8 +21,10 @@ MySong.aurora/
 
 ## 聲音檔與相對路徑
 
-- **存檔時複製**：片段用到的聲音檔若不在 `<專案>/audio/` 裡，就複製進去；同一個來源檔只複製一次。不同來源但同名的檔案會編號（`take.wav`、`take 2.wav`）。
-- 片段在 Edit 中以**相對於專案資料夾的路徑**記錄（`audio/drums.wav`，一律用 `/`），所以整個 `.aurora` 資料夾可以搬移、複製到另一台電腦（Windows ↔ macOS）後照常開啟。
+- **存檔時複製**：片段用到的聲音檔若不在 `<專案>/audio/` 裡，就複製進去；同一個來源檔只複製一次，`audio/` 裡已有內容相同的檔案就直接沿用（重複存檔不會產生 `x 2.wav`）。不同內容但同名的檔案會編號（`take.wav`、`take 2.wav`）。
+- 寫出的 `edit.tracktionedit` 以**相對於專案資料夾的路徑**記錄片段（`audio/drums.wav`，一律用 `/`），所以整個 `.aurora` 資料夾可以搬移、複製到另一台電腦（Windows ↔ macOS）後照常開啟。
+- **存檔不會改動正在使用的 Edit**：路徑只在寫出去的副本中改寫，開著的 Edit 仍指向原來的檔案，所以存檔不是一個繞過 CommandBus 的內容變更。開檔時相對路徑會轉成該專案資料夾內的絕對路徑。
+- 匯入的原始檔在存檔後被刪除時，Undo 再 Redo 匯入會改用專案 `audio/` 裡的副本。
 - 「另存新檔」到另一個資料夾時，聲音檔會再複製一份到新專案的 `audio/`。
 - **遺失的聲音檔**：開檔時找不到的檔案，片段保留（播放時是靜音），狀態列與對話框列出遺失的檔案。重新定位遺失檔案屬於之後的里程碑。
 - `edit.tracktionedit` 損壞或不是 Edit 時拒絕開啟，目前的專案不變。
@@ -83,8 +85,8 @@ MySong.aurora/
 ## 自動存檔與當機復原
 
 - 有未存檔的變更時，每 60 秒把目前的專案快照寫到自動存檔位置（`project::Autosave`）：Windows 為 `%APPDATA%\AURORA\Autosave\Current.aurora`，macOS 為 `~/Library/Application Support/AURORA/Autosave/Current.aurora`（依 JUCE 的 userApplicationDataDirectory）。
-- 快照包含 `project.json`、`edit.tracktionedit`（聲音檔路徑寫成**絕對路徑**，不複製聲音檔）與 `recovery.json`（快照屬於哪個專案資料夾）。快照先寫到 `Current.aurora.tmp` 再換上，寫到一半當機也不會毀掉上一份。
-- 存檔後、或正常關閉 AURORA 時刪除快照。
+- 快照包含 `project.json`、`edit.tracktionedit`（聲音檔路徑寫成**絕對路徑**，不複製聲音檔）與 `recovery.json`（快照屬於哪個專案資料夾）。快照先寫到 `Current.aurora.tmp`，再依序把舊快照改名為 `Current.aurora.old`、把 `.tmp` 改名為正式快照、刪除 `.old`。任何一步之間當機，都至少留下一份完整快照（正式快照不在時，還原會使用 `.old`）。
+- **立即刪除**：存檔成功、或 New／Open 放棄未存的變更時，專案變成「沒有未存變更」的那一刻就刪除快照（不等下一次 60 秒檢查）；正常關閉 AURORA 時也會刪除。
 - 啟動時若快照還在，表示上次沒有正常關閉：詢問是否還原。還原後的內容是**未存檔**狀態；按 Save 會存回原本的專案資料夾（從未存過的專案則詢問位置）。選 No 會刪除快照。
 - 同時開兩個 AURORA 時，只有第一個使用自動存檔，避免互相覆蓋。
 

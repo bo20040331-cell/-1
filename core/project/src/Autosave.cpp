@@ -24,8 +24,7 @@ Result Autosave::write (const ProjectDocument& document)
 {
     // Write into a fresh temporary slot, then swap it in, so a crash while
     // autosaving never destroys the previous complete snapshot.
-    auto temp = slot;
-    temp += ".tmp";
+    const auto temp = withSuffix (".tmp");
 
     std::error_code ec;
     fs::remove_all (temp, ec);
@@ -50,24 +49,72 @@ Result Autosave::write (const ProjectDocument& document)
         }
     }
 
-    fs::remove_all (slot, ec);
+    // Swap in without a moment where no complete snapshot exists:
+    // slot -> slot.old, slot.tmp -> slot, then delete slot.old. After a crash
+    // in between, recovery falls back to slot.old (see findSnapshot()).
+    const auto old = withSuffix (".old");
+    fs::remove_all (old, ec);
+    ec.clear();
+
+    if (fs::exists (slot))
+    {
+        fs::rename (slot, old, ec);
+        if (ec)
+        {
+            fs::remove_all (temp, ec);
+            return Result::fail ("Could not replace the autosave: " + ec.message());
+        }
+    }
+
     fs::rename (temp, slot, ec);
     if (ec)
+    {
+        std::error_code ignored;
+        fs::rename (old, slot, ignored);   // put the previous snapshot back
         return Result::fail ("Could not write the autosave: " + ec.message());
+    }
 
+    fs::remove_all (old, ec);
     return Result::ok();
+}
+
+fs::path Autosave::withSuffix (const char* suffix) const
+{
+    auto p = slot;
+    p += suffix;
+    return p;
+}
+
+std::optional<fs::path> Autosave::findSnapshot() const
+{
+    auto isComplete = [] (const fs::path& folder)
+    {
+        std::error_code ec;
+        return fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (ProjectFile::metadataFileName), ec)
+            && fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (recoveryFileName), ec);
+    };
+
+    if (isComplete (slot))
+        return slot;
+
+    if (const auto old = withSuffix (".old"); isComplete (old))
+        return old;   // crashed while swapping in a new snapshot
+
+    return std::nullopt;
 }
 
 bool Autosave::hasRecovery() const
 {
-    std::error_code ec;
-    return fs::is_regular_file (slot / ProjectFile::pathFromUtf8 (ProjectFile::metadataFileName), ec)
-        && fs::is_regular_file (slot / ProjectFile::pathFromUtf8 (recoveryFileName), ec);
+    return findSnapshot().has_value();
 }
 
 std::optional<fs::path> Autosave::getRecoveryOriginalFolder() const
 {
-    std::ifstream in (slot / ProjectFile::pathFromUtf8 (recoveryFileName), std::ios::binary);
+    const auto snapshot = findSnapshot();
+    if (! snapshot)
+        return std::nullopt;
+
+    std::ifstream in (*snapshot / ProjectFile::pathFromUtf8 (recoveryFileName), std::ios::binary);
     if (! in)
         return std::nullopt;
 
@@ -87,19 +134,19 @@ std::optional<fs::path> Autosave::getRecoveryOriginalFolder() const
 
 Result Autosave::recover (ProjectDocument& document) const
 {
-    if (! hasRecovery())
+    const auto snapshot = findSnapshot();
+    if (! snapshot)
         return Result::fail ("There is no autosave to recover");
 
-    return document.openRecovered (slot, getRecoveryOriginalFolder());
+    return document.openRecovered (*snapshot, getRecoveryOriginalFolder());
 }
 
 void Autosave::discard()
 {
     std::error_code ec;
     fs::remove_all (slot, ec);
-    auto temp = slot;
-    temp += ".tmp";
-    fs::remove_all (temp, ec);
+    fs::remove_all (withSuffix (".tmp"), ec);
+    fs::remove_all (withSuffix (".old"), ec);
 }
 
 } // namespace aurora::project

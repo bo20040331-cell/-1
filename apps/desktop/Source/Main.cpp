@@ -213,8 +213,10 @@ private:
             check (editSession->getNumAudioTracks() == 1 && editSession->getMissingAudioFiles().empty()
                      && view.getWorkspaces().getArrangeClipLines().size() == 1, "Open restores the clip");
             check (juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open applies tempo");
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before failed Open");
             check (! controller->openProjectFolder (smokeTestFolder.getChildFile ("missing.aurora")).wasOk()
-                     && editSession->getNumAudioTracks() == 1, "failed Open keeps the project");
+                     && editSession->getNumAudioTracks() == 1 && controller->isPlaying(), "failed Open keeps the project playing");
+            check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop after failed Open");
             controller->startNewProject();
             check (controller->importAudioFile (wav).wasOk() && controller->importAudioFile (wav).wasOk()
                      && editSession->getNumAudioTracks() == 2, "two unsaved imports");
@@ -224,12 +226,25 @@ private:
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 2, "unsaved import for autosave");
             controller->autosaveIfNeeded();
             check (autosave->hasRecovery(), "autosave written");
+
+            // Simulate a crash: keep a copy of the snapshot, because New (discarding
+            // the change) deletes it at once, then put it back as if AURORA restarted.
+            const auto slot = toFile (autosave->getSlotFolder());
+            const auto crashCopy = smokeTestFolder.getChildFile ("crash-copy");
+            check (slot.copyDirectoryTo (crashCopy), "copy snapshot");
             controller->startNewProject();
+            check (! autosave->hasRecovery(), "New deletes the snapshot");
+            check (crashCopy.moveFileTo (slot), "restore snapshot as after a crash");
             check (controller->recoverAutosave().wasOk() && editSession->getNumAudioTracks() == 2
                      && document->hasUnsavedChanges() && document->hasFile(), "autosave recovered as unsaved work");
             check (document->save().wasOk(), "save recovered work");
+            check (! autosave->hasRecovery(), "autosave deleted right after save");
+
+            check (controller->importAudioFile (wav).wasOk(), "unsaved import before New");
             controller->autosaveIfNeeded();
-            check (! autosave->hasRecovery(), "autosave deleted after save");
+            check (autosave->hasRecovery(), "autosave written again");
+            controller->startNewProject();   // discards the unsaved change
+            check (! autosave->hasRecovery(), "autosave deleted right after New");
             controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");

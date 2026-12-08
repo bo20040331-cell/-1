@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/engine/EditSession.h"
 
+#include "EngineHostImpl.h"
+
 #include "aurora/project/ProjectFile.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <cmath>
 #include <functional>
 #include <map>
-
-#include <cmath>
 
 namespace aurora::engine
 {
@@ -20,197 +21,210 @@ std::string toUtf8 (const juce::File& f)              { return f.getFullPathName
 juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce::String::fromUTF8 (utf8.c_str())); }
 
 //==============================================================================
-EditSession::EditSession (EngineHost& h)
-    : host (h), engine (h.getEngine())
+struct EditSession::Impl
 {
-    createEmptyEdit();
-}
+    explicit Impl (te::Engine& e) : engine (e) {}
 
-EditSession::~EditSession()
-{
-    if (edit != nullptr)
-        edit->getTransport().stop (false, true);
-}
+    te::Engine& engine;
+    std::unique_ptr<te::Edit> edit;
 
-std::unique_ptr<te::Edit> EditSession::makeEdit (const juce::ValueTree& state)
-{
-    te::Edit::Options options {
-        engine,
-        state,
-        te::ProjectItemID::createNewID (0)
-    };
-    options.role = te::Edit::forEditing;
-    options.numAudioTracks = 0;          // tracks are created by commands
-    options.numUndoLevelsToStore = 1;    // undo is AURORA's CommandBus, not Tracktion's
+    /** Original file (full path) -> its copy inside the project, from the last
+        successful saves. Lets a Redo of an import find the audio after the
+        original was deleted. Cleared when the Edit is replaced. */
+    std::map<juce::String, juce::File> savedCopies;
 
-    // Clip paths inside a saved project are relative to the project folder
-    // ("audio/x.wav"), so the project can be moved or copied to another computer.
-    options.filePathResolver = [folder = projectFolder] (const juce::String& path) -> juce::File
-    {
-        if (path.isEmpty())
-            return {};
-        if (juce::File::isAbsolutePath (path))
-            return juce::File (path);
-        if (*folder == juce::File())
-            return {};
-        return folder->getChildFile (path);
-    };
+    void clearEngineUndoHistory()   { edit->getUndoManager().clearUndoHistory(); }
+};
 
-    auto newEdit = te::Edit::createEdit (std::move (options));
-    newEdit->getUndoManager().clearUndoHistory();
-    return newEdit;
-}
-
-void EditSession::createEmptyEdit()
-{
-    edit = makeEdit (te::loadEditFromFile (engine, {}, te::ProjectItemID::createNewID (0)));   // fresh, unsaved state
-}
-
-void EditSession::reset()
-{
-    if (edit != nullptr)
-        edit->getTransport().stop (false, true);
-
-    edit.reset();
-    *projectFolder = juce::File();
-    createEmptyEdit();
-}
-
-//==============================================================================
 namespace
 {
-    /** A name in `folder` for a copy of `source`: the same name if free,
-        otherwise "name 2.wav", "name 3.wav", ... */
-    juce::File uniqueTargetFor (const juce::File& folder, const juce::File& source)
+    juce::File toFile (const std::filesystem::path& p)
     {
-        auto target = folder.getChildFile (source.getFileName());
-        for (int n = 2; target.exists(); ++n)
-            target = folder.getChildFile (source.getFileNameWithoutExtension() + " " + juce::String (n) + source.getFileExtension());
-        return target;
+        return fileFromUtf8 (project::ProjectFile::pathToUtf8 (p));
+    }
+
+    std::unique_ptr<te::Edit> makeEdit (te::Engine& engine, const juce::ValueTree& state)
+    {
+        te::Edit::Options options {
+            engine,
+            state,
+            te::ProjectItemID::createNewID (0)
+        };
+        options.role = te::Edit::forEditing;
+        options.numAudioTracks = 0;          // tracks are created by commands
+        options.numUndoLevelsToStore = 1;    // undo is AURORA's CommandBus, not Tracktion's
+
+        auto edit = te::Edit::createEdit (std::move (options));
+        if (edit != nullptr)
+            edit->getUndoManager().clearUndoHistory();
+        return edit;
+    }
+
+    juce::ValueTree createEmptyState (te::Engine& engine)
+    {
+        return te::loadEditFromFile (engine, {}, te::ProjectItemID::createNewID (0));   // fresh, unsaved state
+    }
+
+    /** Calls fn for every audio clip's state in an Edit state tree. */
+    void forEachAudioClipState (juce::ValueTree tree, const std::function<void (juce::ValueTree&)>& fn)
+    {
+        if (tree.hasType (te::IDs::AUDIOCLIP))
+            fn (tree);
+
+        for (auto child : tree)
+            forEachAudioClipState (child, fn);
+    }
+
+    /** Where the audio of a clip state lives, for a state whose paths are absolute
+        (the open Edit, see loadContent). */
+    juce::File sourceOf (const juce::ValueTree& clipState)
+    {
+        const auto source = clipState[te::IDs::source].toString();
+        return source.isNotEmpty() && juce::File::isAbsolutePath (source) ? juce::File (source) : juce::File();
+    }
+
+    /** Copies `source` into `audioFolder` unless an identical file is already
+        there under its name (or a numbered variant of it). Returns the copy, or
+        an empty File on failure. */
+    juce::File copyIntoFolder (const juce::File& source, const juce::File& audioFolder)
+    {
+        auto candidate = audioFolder.getChildFile (source.getFileName());
+
+        for (int n = 2; candidate.exists(); ++n)
+        {
+            if (candidate.getSize() == source.getSize() && candidate.hasIdenticalContentTo (source))
+                return candidate;   // saved before: reuse
+
+            candidate = audioFolder.getChildFile (source.getFileNameWithoutExtension() + " " + juce::String (n)
+                                                  + source.getFileExtension());
+        }
+
+        return source.copyFileTo (candidate) ? candidate : juce::File();
     }
 
     juce::String relativePath (const juce::File& file, const juce::File& folder)
     {
         return file.getRelativePathFrom (folder).replaceCharacter ('\\', '/');   // portable between Windows and macOS
     }
+
+    /** Writes the state as XML to target through a temporary file. */
+    bool writeStateAtomically (const juce::ValueTree& state, const juce::File& target)
+    {
+        const auto temp = target.getSiblingFile (target.getFileName() + ".tmp");
+        auto xml = state.createXml();
+
+        if (xml != nullptr && xml->writeTo (temp) && temp.moveFileTo (target))
+            return true;
+
+        temp.deleteFile();
+        return false;
+    }
 }
 
+//==============================================================================
+EditSession::EditSession (EngineHost& h)
+    : host (h), impl (std::make_unique<Impl> (*h.getImpl().engine))
+{
+    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine));
+}
+
+EditSession::~EditSession()
+{
+    if (impl->edit != nullptr)
+        impl->edit->getTransport().stop (false, true);
+}
+
+void EditSession::reset()
+{
+    impl->edit->getTransport().stop (false, true);
+    impl->edit.reset();
+    impl->savedCopies.clear();
+    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine));
+}
+
+//==============================================================================
 Result EditSession::saveContent (const std::filesystem::path& folderPath)
 {
-    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    const auto folder = toFile (folderPath);
     const auto audioFolder = folder.getChildFile (audioFolderName);
 
     if (! folder.createDirectory())
         return Result::fail ("Could not create the project folder " + toUtf8 (folder));
 
-    // 1. Copy audio that is not yet inside this project. Copies made for one
-    //    source file are reused by every clip that uses it.
-    struct Change { te::SourceFileReference* ref; juce::String oldSource, newSource; };
-    std::vector<Change> changes;
-    std::map<juce::String, juce::File> copied;
+    // Work on a copy of the state: the open Edit keeps its (absolute) paths,
+    // so saving changes nothing the user can undo.
+    impl->edit->flushState();
+    auto state = impl->edit->state.createCopy();
 
-    for (auto* track : te::getAudioTracks (*edit))
+    std::map<juce::String, juce::File> copies;   // original -> copy, this save
+    juce::String failure;
+
+    forEachAudioClipState (state, [&] (juce::ValueTree& clip)
     {
-        for (auto* clip : track->getClips())
+        if (failure.isNotEmpty())
+            return;
+
+        const auto source = sourceOf (clip);
+        if (! source.existsAsFile())
+            return;   // missing audio keeps its old reference; reported on open
+
+        juce::File inProject;
+        if (source.isAChildOf (audioFolder))
+            inProject = source;
+        else if (auto it = copies.find (source.getFullPathName()); it != copies.end())
+            inProject = it->second;
+        else
         {
-            auto* wave = dynamic_cast<te::WaveAudioClip*> (clip);
-            if (wave == nullptr)
-                continue;
-
-            auto& ref = wave->getSourceFileReference();
-            const auto source = ref.getFile();
-            if (! source.existsAsFile())
-                continue;   // missing media stays as it is; reported on load
-
-            juce::File inProject;
-            if (source.isAChildOf (audioFolder))
-                inProject = source;
-            else if (auto it = copied.find (source.getFullPathName()); it != copied.end())
-                inProject = it->second;
-            else
+            if (! audioFolder.createDirectory())
             {
-                if (! audioFolder.createDirectory())
-                    return Result::fail ("Could not create " + toUtf8 (audioFolder));
-
-                inProject = uniqueTargetFor (audioFolder, source);
-                if (! source.copyFileTo (inProject))
-                    return Result::fail ("Could not copy " + toUtf8 (source) + " into the project");
-
-                copied[source.getFullPathName()] = inProject;
+                failure = "Could not create " + audioFolder.getFullPathName();
+                return;
             }
 
-            changes.push_back ({ &ref, ref.source.get(), relativePath (inProject, folder) });
+            inProject = copyIntoFolder (source, audioFolder);
+            if (inProject == juce::File())
+            {
+                failure = "Could not copy " + source.getFullPathName() + " into the project";
+                return;
+            }
+            copies[source.getFullPathName()] = inProject;
         }
-    }
 
-    // 2. Point the clips at the copies, relative to the new folder.
-    const auto oldFolder = *projectFolder;
-    *projectFolder = folder;
-    for (auto& c : changes)
-        if (c.ref->source.get() != c.newSource)
-            c.ref->source = c.newSource;
+        clip.setProperty (te::IDs::source, relativePath (inProject, folder), nullptr);
+    });
 
-    // 3. Write the Edit through a temporary file, then replace the old one.
-    edit->flushState();
+    if (failure.isNotEmpty())
+        return Result::fail (failure.toStdString());
+
     const auto target = folder.getChildFile (editFileName);
-    const auto temp = folder.getChildFile (juce::String (editFileName) + ".tmp");
-    auto xml = edit->state.createXml();
-    const bool written = xml != nullptr && xml->writeTo (temp) && temp.moveFileTo (target);
-
-    if (! written)
-    {
-        temp.deleteFile();
-        *projectFolder = oldFolder;
-        for (auto& c : changes)
-            if (c.ref->source.get() != c.oldSource)
-                c.ref->source = c.oldSource;
-        clearEngineUndoHistory();
+    if (! writeStateAtomically (state, target))
         return Result::fail ("Could not write " + toUtf8 (target));
-    }
 
-    clearEngineUndoHistory();
+    for (auto& [original, copy] : copies)
+        impl->savedCopies[original] = copy;
+
     return Result::ok();
 }
 
 Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
 {
-    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    const auto folder = toFile (folderPath);
     if (! folder.createDirectory())
         return Result::fail ("Could not create " + toUtf8 (folder));
 
-    edit->flushState();
-    auto state = edit->state.createCopy();
-
-    // Absolute paths, so the snapshot finds the audio wherever it is stored.
-    std::function<void (juce::ValueTree)> makeSourcesAbsolute = [&] (juce::ValueTree v)
-    {
-        if (v.hasType (te::IDs::AUDIOCLIP) && v.hasProperty (te::IDs::source))
-        {
-            const auto source = v[te::IDs::source].toString();
-            if (source.isNotEmpty() && ! juce::File::isAbsolutePath (source))
-                if (const auto file = edit->filePathResolver (source); file != juce::File())
-                    v.setProperty (te::IDs::source, file.getFullPathName(), nullptr);
-        }
-        for (auto child : v)
-            makeSourcesAbsolute (child);
-    };
-    makeSourcesAbsolute (state);
-
-    auto xml = state.createXml();
+    // The open Edit's paths are already absolute, so the snapshot finds the
+    // audio wherever it is stored. Nothing is copied.
+    impl->edit->flushState();
     const auto target = folder.getChildFile (editFileName);
-    const auto temp = folder.getChildFile (juce::String (editFileName) + ".tmp");
-
-    if (xml == nullptr || ! xml->writeTo (temp) || ! temp.moveFileTo (target))
-    {
-        temp.deleteFile();
+    if (! writeStateAtomically (impl->edit->state.createCopy(), target))
         return Result::fail ("Could not write " + toUtf8 (target));
-    }
+
     return Result::ok();
 }
 
 Result EditSession::loadContent (const std::filesystem::path& folderPath)
 {
-    const auto folder = fileFromUtf8 (project::ProjectFile::pathToUtf8 (folderPath));
+    const auto folder = toFile (folderPath);
     const auto editFile = folder.getChildFile (editFileName);
 
     juce::ValueTree state;
@@ -221,34 +235,36 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath)
 
         if (! state.hasType (te::IDs::EDIT))
             return Result::fail ("The project's track data (" + std::string (editFileName) + ") is damaged and could not be read");
+
+        // Saved paths are relative to the project folder; the open Edit uses
+        // absolute ones, so it does not depend on where it was loaded from.
+        forEachAudioClipState (state, [&folder] (juce::ValueTree& clip)
+        {
+            const auto source = clip[te::IDs::source].toString();
+            if (source.isNotEmpty() && ! juce::File::isAbsolutePath (source))
+                clip.setProperty (te::IDs::source, folder.getChildFile (source).getFullPathName(), nullptr);
+        });
     }
     else
     {
-        state = te::loadEditFromFile (engine, {}, te::ProjectItemID::createNewID (0));   // version 1 project: no tracks yet
+        state = createEmptyState (impl->engine);   // version 1 project: no tracks yet
     }
 
-    if (edit != nullptr)
-        edit->getTransport().stop (false, true);
-
-    // The resolver of the new Edit must already see the new folder while it loads.
-    const auto oldFolder = *projectFolder;
-    *projectFolder = folder;
-
-    auto loaded = makeEdit (state);
+    auto loaded = makeEdit (impl->engine, state);
     if (loaded == nullptr)
-    {
-        *projectFolder = oldFolder;
         return Result::fail ("Could not load the project's tracks");
-    }
 
-    edit = std::move (loaded);
+    // Only now, with the new Edit ready, stop and replace the old one.
+    impl->edit->getTransport().stop (false, true);
+    impl->edit = std::move (loaded);
+    impl->savedCopies.clear();
     return Result::ok();
 }
 
 std::vector<std::string> EditSession::getMissingAudioFiles() const
 {
     std::vector<std::string> missing;
-    for (auto* track : te::getAudioTracks (*edit))
+    for (auto* track : te::getAudioTracks (*impl->edit))
         for (auto* clip : track->getClips())
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
                 if (const auto f = wave->getSourceFileReference().getFile(); ! f.existsAsFile())
@@ -256,30 +272,25 @@ std::vector<std::string> EditSession::getMissingAudioFiles() const
     return missing;
 }
 
-void EditSession::clearEngineUndoHistory()
-{
-    edit->getUndoManager().clearUndoHistory();
-}
-
 //==============================================================================
 void EditSession::play()
 {
-    auto& transport = edit->getTransport();
+    auto& transport = impl->edit->getTransport();
     transport.ensureContextAllocated();
     transport.play (false);
 }
 
 void EditSession::stop()
 {
-    edit->getTransport().stop (false, false);
+    impl->edit->getTransport().stop (false, false);
 }
 
-bool EditSession::isPlaying() const                 { return edit->getTransport().isPlaying(); }
-double EditSession::getPositionSeconds() const      { return edit->getTransport().getPosition().inSeconds(); }
+bool EditSession::isPlaying() const                 { return impl->edit->getTransport().isPlaying(); }
+double EditSession::getPositionSeconds() const      { return impl->edit->getTransport().getPosition().inSeconds(); }
 
 void EditSession::setPositionSeconds (double seconds)
 {
-    edit->getTransport().setPosition (te::TimePosition::fromSeconds (std::max (0.0, seconds)));
+    impl->edit->getTransport().setPosition (te::TimePosition::fromSeconds (std::max (0.0, seconds)));
 }
 
 void EditSession::playFromStartIfAtEnd()
@@ -304,7 +315,7 @@ bool EditSession::stopIfPastEnd()
 //==============================================================================
 void EditSession::applySettings (const project::ProjectSettings& settings)
 {
-    auto& tempos = edit->tempoSequence;
+    auto& tempos = impl->edit->tempoSequence;
 
     if (auto* tempo = tempos.getTempo (0); tempo != nullptr && ! juce::exactlyEqual (tempo->getBpm(), settings.tempoBpm))
         tempo->setBpm (settings.tempoBpm);
@@ -317,18 +328,18 @@ void EditSession::applySettings (const project::ProjectSettings& settings)
         sig->denominator = settings.timeSignature.denominator;
     }
 
-    clearEngineUndoHistory();
+    impl->clearEngineUndoHistory();
 }
 
 double EditSession::getTempoBpm() const
 {
-    auto* tempo = edit->tempoSequence.getTempo (0);
+    auto* tempo = impl->edit->tempoSequence.getTempo (0);
     return tempo != nullptr ? tempo->getBpm() : 0.0;
 }
 
 project::TimeSignature EditSession::getTimeSignature() const
 {
-    auto* sig = edit->tempoSequence.getTimeSig (0);
+    auto* sig = impl->edit->tempoSequence.getTimeSig (0);
     return sig != nullptr ? project::TimeSignature { sig->numerator.get(), sig->denominator.get() }
                           : project::TimeSignature {};
 }
@@ -339,12 +350,23 @@ Result EditSession::checkAudioFile (const juce::File& file) const
     if (! file.existsAsFile())
         return Result::fail ("File not found: " + toUtf8 (file));
 
-    te::AudioFile audioFile (engine, file);
+    te::AudioFile audioFile (impl->engine, file);
 
     if (! audioFile.isValid() || audioFile.getLength() <= 0.0)
         return Result::fail ("Not a supported audio file: " + file.getFileName().toStdString());
 
     return Result::ok();
+}
+
+juce::File EditSession::resolveImportFile (const juce::File& original) const
+{
+    if (original.existsAsFile())
+        return original;
+
+    if (auto it = impl->savedCopies.find (original.getFullPathName()); it != impl->savedCopies.end() && it->second.existsAsFile())
+        return it->second;
+
+    return original;
 }
 
 Result EditSession::insertAudioClip (const juce::File& file, double startSeconds, ClipId& newClipId)
@@ -355,8 +377,9 @@ Result EditSession::insertAudioClip (const juce::File& file, double startSeconds
     if (! std::isfinite (startSeconds) || startSeconds < 0.0)
         return Result::fail ("Clip start must be zero or later");
 
-    const auto length = te::AudioFile (engine, file).getLength();
-    auto track = edit->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (*edit).getLast()), nullptr);
+    auto& edit = *impl->edit;
+    const auto length = te::AudioFile (impl->engine, file).getLength();
+    auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast()), nullptr);
 
     if (track == nullptr)
         return Result::fail ("Could not create an audio track");
@@ -367,13 +390,13 @@ Result EditSession::insertAudioClip (const juce::File& file, double startSeconds
                                        false);
     if (clip == nullptr)
     {
-        edit->deleteTrack (track.get());
-        clearEngineUndoHistory();
+        edit.deleteTrack (track.get());
+        impl->clearEngineUndoHistory();
         return Result::fail ("Could not add " + file.getFileName().toStdString() + " to the project");
     }
 
     newClipId = clip->itemID.getRawID();
-    clearEngineUndoHistory();
+    impl->clearEngineUndoHistory();
     return Result::ok();
 }
 
@@ -382,7 +405,7 @@ bool EditSession::removeAudioClip (ClipId clipId)
     if (clipId == 0)
         return false;
 
-    auto* clip = te::findClipForID (*edit, te::EditItemID::fromRawID (clipId));
+    auto* clip = te::findClipForID (*impl->edit, te::EditItemID::fromRawID (clipId));
     if (clip == nullptr)
         return false;
 
@@ -390,16 +413,16 @@ bool EditSession::removeAudioClip (ClipId clipId)
     clip->removeFromParent();
 
     if (track != nullptr && track->getClips().isEmpty())
-        edit->deleteTrack (track);
+        impl->edit->deleteTrack (track);
 
-    clearEngineUndoHistory();
+    impl->clearEngineUndoHistory();
     return true;
 }
 
 std::vector<AudioClipInfo> EditSession::getAudioClips() const
 {
     std::vector<AudioClipInfo> result;
-    const auto tracks = te::getAudioTracks (*edit);
+    const auto tracks = te::getAudioTracks (*impl->edit);
 
     for (int t = 0; t < tracks.size(); ++t)
     {
@@ -422,7 +445,7 @@ std::vector<AudioClipInfo> EditSession::getAudioClips() const
 
 int EditSession::getNumAudioTracks() const
 {
-    return te::getAudioTracks (*edit).size();
+    return te::getAudioTracks (*impl->edit).size();
 }
 
 double EditSession::getContentEndSeconds() const
@@ -438,10 +461,11 @@ float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
     if (! (endSeconds > startSeconds))
         return 0.0f;
 
+    auto& edit = *impl->edit;
     juce::BigInteger allTracks;
-    allTracks.setRange (0, te::getAllTracks (*edit).size(), true);
+    allTracks.setRange (0, te::getAllTracks (edit).size(), true);
 
-    const auto stats = te::Renderer::measureStatistics ("AURORA peak", *edit,
+    const auto stats = te::Renderer::measureStatistics ("AURORA peak", edit,
                                                         { te::TimePosition::fromSeconds (std::max (0.0, startSeconds)),
                                                           te::TimePosition::fromSeconds (endSeconds) },
                                                         allTracks, 512, 44100.0);

@@ -140,3 +140,30 @@ TEST_CASE ("Recovery with no or broken slot fails cleanly", "[project][autosave]
     CHECK (autosave.recover (document).failed());
     autosave.discard();   // no slot: no error
 }
+
+TEST_CASE ("A crash while swapping in a new autosave keeps the previous one", "[project][autosave]")
+{
+    TempDir dir;
+    ProjectDocument document;
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 111.0)).wasOk());
+
+    Autosave autosave (dir.path / "slot");
+    REQUIRE (autosave.write (document).wasOk());
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 122.0)).wasOk());
+    REQUIRE (autosave.write (document).wasOk());   // replaces the first one
+    CHECK_FALSE (fs::exists (dir.path / "slot.old"));
+
+    // Simulate AURORA stopping after "slot -> slot.old" but before "slot.tmp -> slot".
+    fs::rename (dir.path / "slot", dir.path / "slot.old");
+    fs::create_directories (dir.path / "slot.tmp");   // incomplete new snapshot
+
+    CHECK (autosave.hasRecovery());
+    ProjectDocument recovered;
+    REQUIRE (autosave.recover (recovered).wasOk());
+    CHECK (recovered.getSettings().tempoBpm == 122.0);
+
+    autosave.discard();
+    CHECK_FALSE (autosave.hasRecovery());
+    CHECK_FALSE (fs::exists (dir.path / "slot.old"));
+    CHECK_FALSE (fs::exists (dir.path / "slot.tmp"));
+}

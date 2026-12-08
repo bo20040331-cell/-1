@@ -76,6 +76,12 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     document.addListener ([this]
     {
         session.applySettings (document.getSettings());
+
+        // Saved, or changes discarded by New/Open: the snapshot is out of date
+        // at once, so delete it now rather than at the next autosave check.
+        if (! document.hasUnsavedChanges() && autosaveWritten)
+            discardAutosave();
+
         refreshViews();
     });
     session.applySettings (document.getSettings());
@@ -363,7 +369,8 @@ void AppController::startNewProject()
 
 core::Result AppController::openProjectFolder (const juce::File& folder)
 {
-    session.stop();
+    // Playback goes on if opening fails: the Edit is only replaced (and the old
+    // one stopped) once the new project has loaded completely.
     const auto result = document.open (toPath (folder));   // loads project.json and the Edit
     if (result.failed())
     {
