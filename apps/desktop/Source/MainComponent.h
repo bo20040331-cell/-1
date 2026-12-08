@@ -19,6 +19,9 @@ public:
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
 
+    /** Left-hand side of the status bar: build and audio device. */
+    void setBuildStatus (const juce::String&);
+
     /** Right-hand side of the status bar: the latest message for the user. */
     void showStatusMessage (const juce::String&, bool isError = false);
     const juce::String& getStatusMessage() const noexcept { return statusMessage; }

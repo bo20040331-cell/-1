@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AppController.h"
-#include "EngineHost.h"
 #include "MainComponent.h"
 #include "MainWindow.h"
 #include "SmokeTest.h"
 #include "Theme.h"
 
 #include "aurora/core/BuildInfo.h"
+#include "aurora/engine/EditSession.h"
+#include "aurora/engine/EngineHost.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectDocument.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include <cmath>
 
 namespace aurora::desktop
 {
@@ -26,7 +30,8 @@ public:
     {
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-        engineHost = std::make_unique<EngineHost>();
+        engineHost = std::make_unique<engine::EngineHost>();
+        editSession = std::make_unique<engine::EditSession> (*engineHost);
         document = std::make_unique<project::ProjectDocument>();
 
         const auto status = juce::String (core::describeBuild (core::getBuildInfo()))
@@ -34,7 +39,7 @@ public:
 
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, mainComponent);
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent);
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
@@ -62,10 +67,14 @@ public:
             mainWindow->setMenuBar (nullptr);
        #endif
 
-        controller.reset();   // refers to the window content and the document
+        controller.reset();   // refers to the window content, the document and the Edit
         mainWindow.reset();
-        document.reset();
+        document.reset();     // its undo history holds commands that refer to the Edit
+        editSession.reset();
         engineHost.reset();
+
+        if (smokeTestFolder != juce::File())
+            smokeTestFolder.deleteRecursively();
 
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
@@ -84,6 +93,36 @@ public:
     void anotherInstanceStarted (const juce::String&) override {}
 
 private:
+    /** One second of a 440 Hz sine, 44.1 kHz stereo, in a temporary folder. */
+    juce::File writeSmokeTestWav()
+    {
+        smokeTestFolder = juce::File::createTempFile ("aurora-smoke");
+        smokeTestFolder.createDirectory();
+        auto file = smokeTestFolder.getChildFile ("smoke-sine.wav");
+
+        constexpr double sampleRate = 44100.0;
+        juce::AudioBuffer<float> buffer (2, (int) sampleRate);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            const auto v = 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / sampleRate);
+            buffer.setSample (0, i, v);
+            buffer.setSample (1, i, v);
+        }
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
+        if (stream == nullptr)
+            return {};
+
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, 2, 16, {}, 0));
+        if (writer == nullptr)
+            return {};
+
+        stream.release();   // the writer owns the stream now
+        writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        return file;
+    }
+
     /** Exercises the main UI paths through the same commands a user triggers,
         then quits with exit code 0 (pass) or 1 (fail). See SmokeTest.h. */
     void startSmokeTest (const juce::String& status, MainComponent& view)
@@ -101,8 +140,48 @@ private:
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
 
+            // M1a: import a generated WAV, play it, undo the import.
+            const auto wav = writeSmokeTestWav();
+            check (wav.existsAsFile(), "write test WAV");
+            check (controller->importAudioFile (wav).wasOk(), "import audio");
+            check (editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 1, "one track, one clip");
+            check (view.getWorkspaces().getArrangeClipLines().size() == 1, "clip listed in Arrange");
+            check (editSession->getContentEndSeconds() > 0.9, "clip length");
+
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play");
             check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop");
+
+            // Reaching the end stops playback; Play from there starts again at 0.
+            const auto end = editSession->getContentEndSeconds();
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play again");
+            editSession->setPositionSeconds (end + 0.01);
+            controller->updateTransport();
+            check (! controller->isPlaying(), "auto-stop at end");
+            check (view.getTransportBar().getPositionText() != "0:00.000", "position shown at end");
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying()
+                     && editSession->getPositionSeconds() < 0.5, "play from end restarts at 0");
+            check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop again");
+
+            check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo import");
+            check (! document->hasUnsavedChanges(), "clean after undoing import");
+
+            // New project empties the Edit.
+            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
+            controller->startNewProject();
+            check (editSession->getNumAudioTracks() == 0 && ! controller->isPlaying()
+                     && view.getWorkspaces().getArrangeClipLines().isEmpty(), "New empties Edit and stops");
+            check (! document->getCommandBus().canUndo(), "New clears history");
+
+            // Opening a project empties the Edit and applies its tempo.
+            check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 90.0)).wasOk(), "tempo before save");
+            const auto projectFolder = smokeTestFolder.getChildFile ("Smoke.aurora");
+            check (document->saveAs (toPath (projectFolder)).wasOk(), "save project");
+            controller->startNewProject();
+            check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before Open");
+            check (controller->openProjectFolder (projectFolder).wasOk(), "open project");
+            check (editSession->getNumAudioTracks() == 0 && juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open empties Edit, applies tempo");
+            controller->startNewProject();
 
             check (document->execute (std::make_unique<project::SetTempoCommand> (document->getSettingsForCommands(), 128.0)).wasOk(), "set tempo");
             check (document->hasUnsavedChanges(), "dirty after edit");
@@ -119,11 +198,13 @@ private:
     }
 
     theme::AuroraLookAndFeel lookAndFeel;
-    std::unique_ptr<EngineHost> engineHost;
+    std::unique_ptr<engine::EngineHost> engineHost;
+    std::unique_ptr<engine::EditSession> editSession;
     std::unique_ptr<project::ProjectDocument> document;
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<AppController> controller;
     std::unique_ptr<SmokeTest> smokeTest;
+    juce::File smokeTestFolder;
 };
 
 } // namespace aurora::desktop

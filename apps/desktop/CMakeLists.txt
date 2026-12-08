@@ -20,39 +20,23 @@ target_sources(AuroraDesktop PRIVATE
     Source/MainWindow.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
-    Source/EngineHost.h
-    Source/EngineHost.cpp
+    Source/AudioSettingsDialog.h
+    Source/AudioSettingsDialog.cpp
     Source/SmokeTest.h
     Source/SmokeTest.cpp)
 
+# JUCE/Tracktion definitions (JUCE_WEB_BROWSER=0 etc.) come from aurora::engine,
+# which also compiles the JUCE and Tracktion modules once for the whole app.
 target_compile_definitions(AuroraDesktop PRIVATE
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_VERSION>"
-    JUCE_DISPLAY_SPLASH_SCREEN=0
-    JUCE_STRICT_REFCOUNTEDPOINTER=1
-    JUCE_MODAL_LOOPS_PERMITTED=0)
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_VERSION>")
 
 target_link_libraries(AuroraDesktop
     PRIVATE
         aurora::foundation
         aurora::project
-        tracktion::tracktion_core
-        tracktion::tracktion_graph
-        tracktion::tracktion_engine
-        juce::juce_audio_devices
-        juce::juce_audio_processors
-        juce::juce_audio_utils
-        juce::juce_gui_extra
+        aurora::engine
     PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # Tracktion Engine needs libatomic on Linux (cloud dev check only).
-    target_link_libraries(AuroraDesktop PRIVATE atomic)
-endif()
 
 set_target_properties(AuroraDesktop PROPERTIES FOLDER "apps")

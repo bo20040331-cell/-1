@@ -28,6 +28,13 @@ TransportBar::TransportBar()
 
     timeSigValue.setFont (juce::FontOptions (20.0f, juce::Font::bold));
     addAndMakeVisible (timeSigValue);
+
+    positionValue.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::bold));
+    positionValue.setColour (juce::Label::textColourId, theme::accent);
+    positionValue.setJustificationType (juce::Justification::centred);
+    positionValue.setTooltip ("Playback position (minutes:seconds)");
+    positionValue.setText ("0:00.000", juce::dontSendNotification);
+    addAndMakeVisible (positionValue);
 }
 
 void TransportBar::setPlaying (bool playing)
@@ -44,6 +51,11 @@ void TransportBar::setTempoText (const juce::String& bpm)
 void TransportBar::setTimeSignatureText (const juce::String& ts)
 {
     timeSigValue.setText (ts, juce::dontSendNotification);
+}
+
+void TransportBar::setPositionText (const juce::String& text)
+{
+    positionValue.setText (text, juce::dontSendNotification);
 }
 
 void TransportBar::paint (juce::Graphics& g)
@@ -63,7 +75,9 @@ void TransportBar::resized()
     area.removeFromLeft (120);   // brand
 
     playStopButton.setBounds (area.removeFromLeft (80));
-    area.removeFromLeft (24);
+    area.removeFromLeft (12);
+    positionValue.setBounds (area.removeFromLeft (120));
+    area.removeFromLeft (12);
 
     tempoCaption.setBounds (area.removeFromLeft (40));
     tempoValue.setBounds (area.removeFromLeft (80));

@@ -1,4 +1,4 @@
-# 架構（M0b 現況）
+# 架構（M1a 現況）
 
 本文件描述**目前程式碼實際存在**的結構。目標架構見藍圖 v0.2 第 4 節；模組在真正開始開發時才建立。
 
@@ -7,14 +7,19 @@
 ```
 AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.exe
 ├── AuroraApplication (Main.cpp)        生命週期與擁有權；--smoke-test
-├── AppController                       選單、快捷鍵、檔案開存、Undo/Redo、Transport 狀態、工作區切換
+├── AppController                       選單、快捷鍵、檔案開存、Undo/Redo、播放、匯入音訊、工作區切換
 │                                       把使用者操作轉成 Command，交給 ProjectDocument 執行
 ├── MainComponent                       版面：TransportBar／WorkspaceTabs／狀態列（只負責顯示）
-├── TransportBar                        Play/Stop、BPM（雙擊編輯）、拍號
-├── WorkspaceTabs                       Arrange、Compose、Mix、AI Studio
-├── EngineHost                          擁有唯一的 tracktion::Engine
+├── TransportBar                        Play/Stop、播放位置、BPM（雙擊編輯）、拍號
+├── WorkspaceTabs                       Arrange（暫時以清單顯示片段）、Compose、Mix、AI Studio
+├── AudioSettingsDialog                 輸出裝置、取樣率、緩衝區大小
 ├── Theme                               深色 LookAndFeel 與色彩
 └── SmokeTest                           CI 用的啟動測試計時器
+
+aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯一 include Tracktion 的模組（見 AUDIO_ENGINE.md）
+├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字
+├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值
+└── AudioClipCommands                   ImportAudioClipCommand（可 Undo）
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
@@ -30,10 +35,15 @@ aurora_foundation (core/foundation)     純 C++20
 ├── BuildInfo                           版本與鎖定的相依版本
 └── Result                              成功／失敗＋原因
 
-aurora_tests (tests)                    Catch2，對應 core/ 的每個模組
+aurora_tests (tests)                    Catch2，純 C++ 模組的測試（不需 JUCE）
+aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine 測 EditSession 與命令（離線渲染，不需音訊裝置）
 ```
 
-相依方向：`apps/desktop → core/project → core/commands → core/foundation`。`core/` 不依賴 JUCE、Tracktion 或 `apps/`，所以測試不必編譯 JUCE。
+相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`。
+
+- **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭只前置宣告 Tracktion 型別，對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
+- **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
+- JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。
 
 ## Command API
 
@@ -49,11 +59,11 @@ aurora_tests (tests)                    Catch2，對應 core/ 的每個模組
 - `getHistoryPosition()` 讓 `ProjectDocument` 判斷是否有未存檔變更：Undo 回到存檔時的狀態即視為未修改。
 - 只能在訊息（UI）執行緒使用，**不可在音訊執行緒呼叫**。
 
-UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command。M1 起命令會改為操作 Tracktion `Edit`，介面不變。
+UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command。從 M1a 起，`ImportAudioClipCommand` 透過 `EditSession` 修改 Tracktion `Edit`，同樣走 `CommandBus`，所以匯入也能 Undo/Redo。Tracktion 自己的 Undo 歷史不使用，每次變更後清空。
 
 ## 設計決定
 
-- **Tracktion Engine 只透過包裝層使用。** 目前唯一入口是 `EngineHost`。
+- **Tracktion Engine 只透過包裝層使用。** `EngineHost` 建立引擎，`EditSession` 包裝 Edit；UI 只呼叫這兩個類別。
 - **能不依賴 JUCE 的程式放在 `core/`，保持純 C++。** 測試快，也方便日後給 iPad 共用。
 - **JSON 使用 nlohmann/json**（MIT），只在 `core/project` 內部使用，不出現在公開標頭。
 - **路徑一律以 UTF-8 轉換**（`ProjectFile::pathFromUtf8`），避免 Windows 上中文路徑變成亂碼。
@@ -62,9 +72,11 @@ UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command�
 
 ## 執行緒
 
-目前只有訊息（UI）執行緒會執行 AURORA 的程式碼。Tracktion／JUCE 的音訊裝置會自行建立音訊執行緒，但 AURORA 尚未在其中執行任何程式。
+AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在自己的音訊執行緒處理聲音；AURORA 沒有任何程式在音訊執行緒中執行，也不等待它。播放位置由 UI 執行緒的計時器（每秒 30 次）讀取 Transport 顯示。
 
 ## 目前的限制（誠實標記）
 
-- **Play/Stop 只切換介面狀態，還沒有聲音。** 播放在 M1 接上 Tracktion Edit 的 Transport。
-- 四個工作區目前是說明頁，內容在 M2–M5 加入。
+- **片段還不會存進專案檔。** 存檔只存設定；開啟專案時片段是空的。M1b 會把 Edit 與音訊存進 `.aurora`。
+- Arrange 目前只是片段清單，真正的時間軸在 M2。
+- 還不能錄音、輸出 WAV、調整總音量（M1c）。
+- 離線渲染（只在測試中使用）在呼叫的執行緒上同步完成，沒有進度視窗。

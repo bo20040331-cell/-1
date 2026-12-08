@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AppController.h"
 
+#include "AudioSettingsDialog.h"
+
 #include "aurora/core/BuildInfo.h"
+#include "aurora/engine/AudioClipCommands.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectFile.h"
+
+#include <algorithm>
+#include <cmath>
 
 namespace aurora::desktop
 {
@@ -13,6 +19,16 @@ using project::ProjectFile::pathToUtf8;
 
 std::filesystem::path toPath (const juce::File& f)  { return pathFromUtf8 (f.getFullPathName().toStdString()); }
 juce::File toFile (const std::filesystem::path& p)  { return juce::File (juce::String::fromUTF8 (pathToUtf8 (p).c_str())); }
+
+juce::String formatPosition (double seconds)
+{
+    const auto totalMs = (juce::int64) std::llround (std::max (0.0, seconds) * 1000.0);
+    const auto minutes = totalMs / 60000;
+    const auto secs = (totalMs / 1000) % 60;
+    const auto ms = totalMs % 1000;
+    return juce::String (minutes) + ":" + juce::String (secs).paddedLeft ('0', 2)
+         + "." + juce::String (ms).paddedLeft ('0', 3);
+}
 
 namespace
 {
@@ -31,11 +47,19 @@ namespace
     {
         return juce::String::fromUTF8 (doc.getSettings().name.c_str());
     }
+
+    juce::String describeStatus (const engine::EngineHost& host)
+    {
+        return juce::String (core::describeBuild (core::getBuildInfo()))
+             + "  |  Audio: " + host.describeAudioDevice();
+    }
+
+    constexpr int positionRefreshHz = 30;
 }
 
 //==============================================================================
-AppController::AppController (project::ProjectDocument& doc, MainComponent& mainView)
-    : document (doc), view (mainView)
+AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView)
+    : document (doc), session (editSession), view (mainView)
 {
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
@@ -46,7 +70,17 @@ AppController::AppController (project::ProjectDocument& doc, MainComponent& main
         view.showStatusMessage (getWorkspaceName (w) + " workspace");
     };
 
-    document.addListener ([this] { refreshViews(); });
+    // Tempo and time signature live in ProjectSettings; keep the Edit in step
+    // after every change, undo and redo.
+    document.addListener ([this]
+    {
+        session.applySettings (document.getSettings());
+        refreshViews();
+    });
+    session.applySettings (document.getSettings());
+
+    session.getEngineHost().getAudioDeviceManager().addChangeListener (this);
+    view.setBuildStatus (describeStatus (session.getEngineHost()));
 
     commandManager.registerAllCommandsForTarget (this);
     commandManager.registerAllCommandsForTarget (juce::JUCEApplication::getInstance());   // Quit
@@ -55,10 +89,13 @@ AppController::AppController (project::ProjectDocument& doc, MainComponent& main
 
     refreshViews();
     view.showStatusMessage ("Ready");
+    startTimerHz (positionRefreshHz);
 }
 
 AppController::~AppController()
 {
+    stopTimer();
+    session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
     view.removeKeyListener (commandManager.getKeyMappings());
     commandManager.setFirstCommandTarget (nullptr);
 }
@@ -69,13 +106,28 @@ juce::String AppController::getWindowTitle() const
          + " - " + juce::String (core::makeWindowTitle (core::getBuildInfo()));
 }
 
+bool AppController::isPlaying() const
+{
+    return session.isPlaying();
+}
+
 void AppController::refreshViews()
 {
     const auto& s = document.getSettings();
     auto& transport = view.getTransportBar();
     transport.setTempoText (project::formatTempo (s.tempoBpm));
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
-    transport.setPlaying (playing);
+    shownAsPlaying = session.isPlaying();
+    transport.setPlaying (shownAsPlaying);
+
+    juce::StringArray clipLines;
+    for (const auto& clip : session.getAudioClips())
+        clipLines.add ("Track " + juce::String (clip.trackIndex + 1) + "   "
+                       + juce::String::fromUTF8 (clip.name.c_str()) + "   "
+                       + formatPosition (clip.startSeconds) + " - "
+                       + formatPosition (clip.startSeconds + clip.lengthSeconds));
+    view.getWorkspaces().setArrangeClipLines (clipLines);
+    refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
     menuItemsChanged();
@@ -113,9 +165,82 @@ void AppController::setTempoFromText (const juce::String& text)
 
 void AppController::togglePlayStop()
 {
-    playing = ! playing;
+    if (session.isPlaying())
+    {
+        session.stop();
+        view.showStatusMessage ("Stopped at " + formatPosition (session.getPositionSeconds()));
+    }
+    else
+    {
+        session.playFromStartIfAtEnd();   // at the end: start again from the top
+        view.showStatusMessage (session.getNumAudioTracks() == 0 ? "Playing (the project is empty: File > Import Audio adds a clip)"
+                                                                 : "Playing");
+    }
     refreshViews();
-    view.showStatusMessage (playing ? "Playing (audio playback is connected in M1)" : "Stopped");
+}
+
+void AppController::refreshPosition()
+{
+    view.getTransportBar().setPositionText (formatPosition (session.getPositionSeconds()));
+}
+
+void AppController::timerCallback()
+{
+    updateTransport();
+}
+
+void AppController::updateTransport()
+{
+    // Stop by itself at the end of the last clip, so playback does not run on in silence.
+    if (session.stopIfPastEnd())
+        view.showStatusMessage ("Reached the end");
+
+    if (session.isPlaying() != shownAsPlaying)
+        refreshViews();   // also refreshes the position
+    else
+        refreshPosition();
+}
+
+void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // Audio device changed (Audio Settings, unplugged headphones, ...).
+    view.setBuildStatus (describeStatus (session.getEngineHost()));
+}
+
+void AppController::resetEditForProject()
+{
+    session.reset();
+    session.applySettings (document.getSettings());
+    refreshViews();
+}
+
+core::Result AppController::importAudioFile (const juce::File& file)
+{
+    const auto result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, file));
+    refreshViews();
+    return result;
+}
+
+void AppController::importAudioWithChooser()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import audio file",
+                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                       "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& chooser)
+    {
+        const auto file = chooser.getResult();
+        if (file == juce::File())
+            return;   // cancelled
+
+        reportResult (importAudioFile (file), "Imported " + file.getFileName());
+    });
+}
+
+void AppController::openAudioSettings()
+{
+    showAudioSettings (session.getEngineHost().getAudioDeviceManager(), &view);
 }
 
 //==============================================================================
@@ -143,14 +268,29 @@ void AppController::confirmDiscardChanges (std::function<void()> proceed)
                                                 juce::ModalCallbackFunction::create (std::move (callback)));
 }
 
+void AppController::startNewProject()
+{
+    session.stop();
+    document.createNew();
+    resetEditForProject();
+    view.showStatusMessage ("New project");
+}
+
+core::Result AppController::openProjectFolder (const juce::File& folder)
+{
+    const auto result = document.open (toPath (folder));
+    if (result.wasOk())
+    {
+        session.stop();
+        resetEditForProject();   // a newly opened project starts stopped and empty (clips are saved from M1b)
+    }
+    reportResult (result, "Opened " + folder.getFileName());
+    return result;
+}
+
 void AppController::createNewProject()
 {
-    confirmDiscardChanges ([this]
-    {
-        playing = false;
-        document.createNew();
-        view.showStatusMessage ("New project");
-    });
+    confirmDiscardChanges ([this] { startNewProject(); });
 }
 
 void AppController::openProjectWithChooser()
@@ -167,13 +307,7 @@ void AppController::openProjectWithChooser()
             if (folder == juce::File())
                 return;   // cancelled
 
-            const auto result = document.open (toPath (folder));
-            if (result.wasOk())
-            {
-                playing = false;   // a newly opened project starts stopped
-                refreshViews();
-            }
-            reportResult (result, "Opened " + folder.getFileName());
+            openProjectFolder (folder);
         });
     });
 }
@@ -187,7 +321,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
     }
 
     const auto result = document.save();
-    reportResult (result, "Saved");
+    reportResult (result, session.getNumAudioTracks() > 0 ? "Saved (settings only: audio clips are saved in a later update)" : "Saved");
 
     if (result.wasOk() && afterSave)
         afterSave();
@@ -253,7 +387,7 @@ void AppController::reportResult (const core::Result& result, const juce::String
 void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
-                         showArrange, showCompose, showMix, showAIStudio });
+                         showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -297,8 +431,20 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
         }
         case playStop:
-            info.setInfo (playing ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
+            info.setInfo (session.isPlaying() ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
+            break;
+        case goToStart:
+            info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
+            info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+            break;
+        case importAudio:
+            info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
+            info.addDefaultKeypress ('i', cmd);
+            break;
+        case audioSettings:
+            info.setInfo ("Audio Settings...", "Choose the output device, sample rate and buffer size", "File", 0);
+            info.addDefaultKeypress (',', cmd);
             break;
         case showArrange:
         case showCompose:
@@ -341,6 +487,12 @@ bool AppController::perform (const InvocationInfo& info)
         }
 
         case playStop:      togglePlayStop(); return true;
+        case goToStart:
+            session.setPositionSeconds (0.0);
+            refreshPosition();
+            return true;
+        case importAudio:   importAudioWithChooser(); return true;
+        case audioSettings: openAudioSettings(); return true;
 
         case showArrange:
         case showCompose:
@@ -373,6 +525,10 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addSeparator();
             menu.addCommandItem (&commandManager, saveProject);
             menu.addCommandItem (&commandManager, saveProjectAs);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, importAudio);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, audioSettings);
            #if ! JUCE_MAC
             menu.addSeparator();
             menu.addCommandItem (&commandManager, juce::StandardApplicationCommandIDs::quit);
@@ -388,6 +544,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             break;
         case 3:
             menu.addCommandItem (&commandManager, playStop);
+            menu.addCommandItem (&commandManager, goToStart);
             break;
         default:
             break;
