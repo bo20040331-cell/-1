@@ -123,7 +123,7 @@ namespace
 
 //==============================================================================
 EditSession::EditSession (EngineHost& h)
-    : host (h), impl (std::make_unique<Impl> (*h.getImpl().engine))
+    : host (h), impl (std::make_unique<Impl> (EngineHostAccess::getEngine (h)))
 {
     impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine));
 }
@@ -164,7 +164,8 @@ Result EditSession::saveContent (const std::filesystem::path& folderPath)
         if (failure.isNotEmpty())
             return;
 
-        const auto source = sourceOf (clip);
+        // An original deleted after an earlier save is replaced by the project's copy.
+        const auto source = resolveImportFile (sourceOf (clip));
         if (! source.existsAsFile())
             return;   // missing audio keeps its old reference; reported on open
 
@@ -215,14 +216,23 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     // The open Edit's paths are already absolute, so the snapshot finds the
     // audio wherever it is stored. Nothing is copied.
     impl->edit->flushState();
+    auto state = impl->edit->state.createCopy();
+
+    forEachAudioClipState (state, [this] (juce::ValueTree& clip)
+    {
+        const auto source = sourceOf (clip);
+        if (const auto resolved = resolveImportFile (source); resolved != source)
+            clip.setProperty (te::IDs::source, resolved.getFullPathName(), nullptr);
+    });
+
     const auto target = folder.getChildFile (editFileName);
-    if (! writeStateAtomically (impl->edit->state.createCopy(), target))
+    if (! writeStateAtomically (state, target))
         return Result::fail ("Could not write " + toUtf8 (target));
 
     return Result::ok();
 }
 
-Result EditSession::loadContent (const std::filesystem::path& folderPath)
+Result EditSession::loadContent (const std::filesystem::path& folderPath, int formatVersion)
 {
     const auto folder = toFile (folderPath);
     const auto editFile = folder.getChildFile (editFileName);
@@ -245,9 +255,14 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath)
                 clip.setProperty (te::IDs::source, folder.getChildFile (source).getFullPathName(), nullptr);
         });
     }
-    else
+    else if (formatVersion <= 1)
     {
         state = createEmptyState (impl->engine);   // version 1 project: no tracks yet
+    }
+    else
+    {
+        return Result::fail ("The project's track data (" + std::string (editFileName)
+                             + ") is missing. The project is incomplete and was not opened, so it cannot be overwritten by mistake.");
     }
 
     auto loaded = makeEdit (impl->engine, state);

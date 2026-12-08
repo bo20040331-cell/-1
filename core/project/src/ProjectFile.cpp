@@ -155,6 +155,7 @@ LoadResult fromJson (std::string_view text)
 
     LoadResult result;
     result.settings = std::move (s);
+    result.fileVersion = *version;
     return result;
 }
 

@@ -25,9 +25,11 @@ public:
     virtual core::Result saveContent (const std::filesystem::path& projectFolder) = 0;
 
     /** Loads the content of projectFolder. All or nothing: on failure the
-        current content is untouched. A folder without content files (format
-        version 1) loads as empty content. */
-    virtual core::Result loadContent (const std::filesystem::path& projectFolder) = 0;
+        current content is untouched. formatVersion is the version written in
+        that folder's project.json: version 1 had no content and loads as empty
+        content; from version 2 missing content files are an error (the project
+        is incomplete, and saving over it would lose its tracks). */
+    virtual core::Result loadContent (const std::filesystem::path& projectFolder, int formatVersion) = 0;
 
     /** Writes a copy of the content into folder for autosave/recovery, without
         copying media and without changing what the open content refers to

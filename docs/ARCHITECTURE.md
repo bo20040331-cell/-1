@@ -44,7 +44,7 @@ aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine �
 
 相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`。
 
-- **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭完全不出現 Tracktion 型別：`EngineHost` 與 `EditSession` 以不透明的 `Impl` 持有 Tracktion 物件（定義在 `.cpp` 與 `src/EngineHostImpl.h`），對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
+- **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭完全不出現 Tracktion 型別：`EngineHost` 與 `EditSession` 以不透明的 `Impl` 持有 Tracktion 物件（定義在 `.cpp`；`src/EngineHostImpl.h` 只有前置宣告），對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
 - **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
 - JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。
 

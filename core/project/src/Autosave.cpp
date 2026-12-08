@@ -22,6 +22,10 @@ Autosave::Autosave (fs::path slotFolder)
 
 Result Autosave::write (const ProjectDocument& document)
 {
+    // If AURORA stopped in the middle of an earlier swap, first put the newest
+    // complete snapshot back in the slot, so the cleanup below never deletes it.
+    repairInterruptedSwap();
+
     // Write into a fresh temporary slot, then swap it in, so a crash while
     // autosaving never destroys the previous complete snapshot.
     const auto temp = withSuffix (".tmp");
@@ -85,22 +89,41 @@ fs::path Autosave::withSuffix (const char* suffix) const
     return p;
 }
 
+bool Autosave::isComplete (const fs::path& folder)
+{
+    // recovery.json is written last, so its presence means the snapshot is whole.
+    std::error_code ec;
+    return fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (ProjectFile::metadataFileName), ec)
+        && fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (recoveryFileName), ec);
+}
+
 std::optional<fs::path> Autosave::findSnapshot() const
 {
-    auto isComplete = [] (const fs::path& folder)
-    {
-        std::error_code ec;
-        return fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (ProjectFile::metadataFileName), ec)
-            && fs::is_regular_file (folder / ProjectFile::pathFromUtf8 (recoveryFileName), ec);
-    };
-
     if (isComplete (slot))
         return slot;
 
+    // Stopped during a swap (slot already moved to .old): the new snapshot in
+    // .tmp is newer than .old if it was finished.
+    if (const auto temp = withSuffix (".tmp"); isComplete (temp))
+        return temp;
+
     if (const auto old = withSuffix (".old"); isComplete (old))
-        return old;   // crashed while swapping in a new snapshot
+        return old;
 
     return std::nullopt;
+}
+
+void Autosave::repairInterruptedSwap()
+{
+    if (isComplete (slot))
+        return;
+
+    if (const auto found = findSnapshot())
+    {
+        std::error_code ec;
+        fs::remove_all (slot, ec);
+        fs::rename (*found, slot, ec);
+    }
 }
 
 bool Autosave::hasRecovery() const

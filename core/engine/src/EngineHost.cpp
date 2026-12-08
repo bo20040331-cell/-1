@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "EngineHostImpl.h"
 
+#include <tracktion_engine/tracktion_engine.h>
+
 namespace aurora::engine
 {
 
@@ -20,6 +22,16 @@ namespace
             }
         }
     };
+}
+
+struct EngineHost::Impl
+{
+    std::unique_ptr<tracktion::Engine> engine;
+};
+
+tracktion::Engine& EngineHostAccess::getEngine (EngineHost& host)
+{
+    return *host.getImpl().engine;
 }
 
 EngineHost::EngineHost()

@@ -31,13 +31,14 @@ namespace
     struct FakeContent final : ProjectContent
     {
         aurora::core::Result saveContent (const fs::path&) override      { ++saves; return aurora::core::Result::ok(); }
-        aurora::core::Result loadContent (const fs::path& f) override    { loadedFrom = f; return failLoad ? aurora::core::Result::fail ("broken") : aurora::core::Result::ok(); }
+        aurora::core::Result loadContent (const fs::path& f, int v) override { loadedFrom = f; loadedVersion = v; return failLoad ? aurora::core::Result::fail ("broken") : aurora::core::Result::ok(); }
         aurora::core::Result writeSnapshot (const fs::path& f) override  { snapshotTo = f; return aurora::core::Result::ok(); }
         void clearContent() override                                     { ++clears; }
 
         int saves = 0, clears = 0;
         bool failLoad = false;
         fs::path loadedFrom, snapshotTo;
+        int loadedVersion = 0;
     };
 }
 
@@ -67,6 +68,7 @@ TEST_CASE ("Autosave writes a snapshot and recovers it as unsaved work", "[proje
     document.createNew();
     REQUIRE (autosave.recover (document).wasOk());
     CHECK (content.loadedFrom == dir.path / "slot");
+    CHECK (content.loadedVersion == ProjectFile::currentVersion);
     CHECK (document.getSettings().tempoBpm == 133.0);
     CHECK (document.hasUnsavedChanges());                          // recovered work is unsaved
     CHECK (*document.getFolder() == dir.path / "Song.aurora");     // Save goes back to the original project
@@ -162,8 +164,41 @@ TEST_CASE ("A crash while swapping in a new autosave keeps the previous one", "[
     REQUIRE (autosave.recover (recovered).wasOk());
     CHECK (recovered.getSettings().tempoBpm == 122.0);
 
+    // The next autosave must not delete that only complete snapshot before its
+    // own one is in place: simulate a second crash right after moving the
+    // (repaired) slot aside, before the new snapshot is renamed into place.
+    REQUIRE (recovered.execute (std::make_unique<SetTempoCommand> (recovered.getSettingsForCommands(), 133.0)).wasOk());
+    REQUIRE (autosave.write (recovered).wasOk());
+    CHECK (fs::exists (dir.path / "slot"));
+    CHECK_FALSE (fs::exists (dir.path / "slot.old"));
+    fs::rename (dir.path / "slot", dir.path / "slot.old");   // crash during the next swap
+    REQUIRE (autosave.write (recovered).wasOk());              // repairs first, then writes
+    ProjectDocument again;
+    REQUIRE (autosave.recover (again).wasOk());
+    CHECK (again.getSettings().tempoBpm == 133.0);
+
     autosave.discard();
     CHECK_FALSE (autosave.hasRecovery());
     CHECK_FALSE (fs::exists (dir.path / "slot.old"));
     CHECK_FALSE (fs::exists (dir.path / "slot.tmp"));
+}
+
+TEST_CASE ("A finished new snapshot in .tmp wins over the older .old", "[project][autosave]")
+{
+    TempDir dir;
+    ProjectDocument document;
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 101.0)).wasOk());
+
+    Autosave autosave (dir.path / "slot");
+    REQUIRE (autosave.write (document).wasOk());
+    fs::rename (dir.path / "slot", dir.path / "slot.old");           // older snapshot moved aside
+
+    REQUIRE (document.execute (std::make_unique<SetTempoCommand> (document.getSettingsForCommands(), 102.0)).wasOk());
+    Autosave other (dir.path / "elsewhere");
+    REQUIRE (other.write (document).wasOk());
+    fs::rename (dir.path / "elsewhere", dir.path / "slot.tmp");     // finished new one, not yet renamed
+
+    ProjectDocument recovered;
+    REQUIRE (autosave.recover (recovered).wasOk());
+    CHECK (recovered.getSettings().tempoBpm == 102.0);
 }

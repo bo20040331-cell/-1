@@ -299,7 +299,7 @@ TEST_CASE ("Save copies audio into the project and Open brings the clips back", 
     }
 
     engine::EditSession reopened (getHost());
-    REQUIRE (reopened.loadContent (toPath (projectFolder)).wasOk());
+    REQUIRE (reopened.loadContent (toPath (projectFolder), 2).wasOk());
 
     const auto clips = reopened.getAudioClips();
     REQUIRE (clips.size() == 2);
@@ -329,7 +329,7 @@ TEST_CASE ("A saved project still opens after the folder is moved", "[engine][pr
     REQUIRE (wav.deleteFile());   // only the project's own copy is left
 
     engine::EditSession session (getHost());
-    REQUIRE (session.loadContent (toPath (moved)).wasOk());
+    REQUIRE (session.loadContent (toPath (moved), 2).wasOk());
     REQUIRE (session.getAudioClips().size() == 1);
     CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == moved.getChildFile ("audio/tone.wav"));
     CHECK (session.getMissingAudioFiles().empty());
@@ -351,7 +351,7 @@ TEST_CASE ("Save As to a second folder copies the audio again", "[engine][projec
 
     // Save As from an opened project copies from the first project's folder.
     engine::EditSession reopened (getHost());
-    REQUIRE (reopened.loadContent (toPath (temp.folder.getChildFile ("One.aurora"))).wasOk());
+    REQUIRE (reopened.loadContent (toPath (temp.folder.getChildFile ("One.aurora")), 2).wasOk());
     CHECK (engine::fileFromUtf8 (reopened.getAudioClips()[0].sourceFileUtf8) == temp.folder.getChildFile ("One.aurora/audio/tone.wav"));
     REQUIRE (reopened.saveContent (toPath (temp.folder.getChildFile ("Three.aurora"))).wasOk());
     CHECK (temp.folder.getChildFile ("Three.aurora/audio/tone.wav").existsAsFile());
@@ -388,29 +388,52 @@ TEST_CASE ("Missing audio is reported, damaged track data is refused", "[engine]
     REQUIRE (projectFolder.getChildFile ("audio/tone.wav").deleteFile());
 
     engine::EditSession session (getHost());
-    REQUIRE (session.loadContent (toPath (projectFolder)).wasOk());
+    REQUIRE (session.loadContent (toPath (projectFolder), 2).wasOk());
     CHECK (session.getAudioClips().size() == 1);   // kept, plays silence
     CHECK (session.getMissingAudioFiles().size() == 1);
 
     // Damaged edit file: refused, and the open content stays as it was.
     REQUIRE (projectFolder.getChildFile ("edit.tracktionedit").replaceWithText ("<not really xml"));
-    CHECK (session.loadContent (toPath (projectFolder)).failed());
+    CHECK (session.loadContent (toPath (projectFolder), 2).failed());
     CHECK (session.getAudioClips().size() == 1);
 }
 
-TEST_CASE ("A folder without track data (format version 1) opens empty", "[engine][project]")
+TEST_CASE ("Version 1 projects open empty; a version 2 project without track data is refused", "[engine][project]")
 {
     TempFolder temp;
     const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 0.5);
+
+    // A real version 1 project folder: only project.json, written by M0b.
     const auto oldProject = temp.folder.getChildFile ("Old.aurora");
-    REQUIRE (oldProject.createDirectory());
+    REQUIRE (oldProject.getChildFile ("project.json").create());
+    REQUIRE (oldProject.getChildFile ("project.json").replaceWithText (
+        R"({"format":"aurora-project","version":1,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[3,4]}})"));
 
     engine::EditSession session (getHost());
-    engine::ClipId id = 0;
-    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+    project::ProjectDocument document;
+    document.setContent (&session);
 
-    REQUIRE (session.loadContent (toPath (oldProject)).wasOk());
+    REQUIRE (document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    REQUIRE (document.open (toPath (oldProject)).wasOk());
     CHECK (session.getNumAudioTracks() == 0);
+    CHECK (document.getSettings().tempoBpm == Approx (99.0));
+
+    // A version 2 project whose edit.tracktionedit was deleted: refused, nothing replaced,
+    // so a later save cannot overwrite the lost tracks with an empty Edit.
+    const auto newProject = temp.folder.getChildFile ("New.aurora");
+    REQUIRE (document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    REQUIRE (document.saveAs (toPath (newProject)).wasOk());
+    REQUIRE (newProject.getChildFile ("edit.tracktionedit").deleteFile());
+
+    document.createNew();
+    REQUIRE (document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    const auto result = document.open (toPath (newProject));
+    CHECK (result.failed());
+    CHECK (result.getError().find ("missing") != std::string::npos);
+    CHECK (session.getNumAudioTracks() == 1);   // the unsaved work is still there
+    CHECK_FALSE (document.hasFile());
+
+    document.setContent (nullptr);
 }
 
 TEST_CASE ("ProjectDocument saves and opens project.json and the Edit together", "[engine][project]")
@@ -457,7 +480,7 @@ TEST_CASE ("Autosave snapshot uses absolute paths and leaves the Edit alone", "[
 
     // An opened project: its clips point into the project's audio folder.
     engine::EditSession opened (getHost());
-    REQUIRE (opened.loadContent (toPath (projectFolder)).wasOk());
+    REQUIRE (opened.loadContent (toPath (projectFolder), 2).wasOk());
     const auto inProject = projectFolder.getChildFile ("audio/tone.wav");
 
     REQUIRE (opened.writeSnapshot (toPath (snapshot)).wasOk());
@@ -466,7 +489,7 @@ TEST_CASE ("Autosave snapshot uses absolute paths and leaves the Edit alone", "[
     CHECK (engine::fileFromUtf8 (opened.getAudioClips()[0].sourceFileUtf8) == inProject);   // open Edit unchanged
 
     engine::EditSession recovered (getHost());
-    REQUIRE (recovered.loadContent (toPath (snapshot)).wasOk());
+    REQUIRE (recovered.loadContent (toPath (snapshot), 2).wasOk());
     REQUIRE (recovered.getAudioClips().size() == 1);
     CHECK (recovered.getMissingAudioFiles().empty());
     CHECK (engine::fileFromUtf8 (recovered.getAudioClips()[0].sourceFileUtf8) == inProject);
@@ -506,8 +529,41 @@ TEST_CASE ("A failed open keeps the current Edit playing", "[engine][project][tr
     session.play();
     REQUIRE (session.isPlaying());
 
-    CHECK (session.loadContent (toPath (broken)).failed());
+    CHECK (session.loadContent (toPath (broken), 2).failed());
     CHECK (session.isPlaying());
     CHECK (session.getNumAudioTracks() == 1);
     session.stop();
+}
+
+TEST_CASE ("Saving again after the original was deleted keeps using the project copy", "[engine][project]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("outside/vox.wav"), 0.5);
+    const auto projectFolder = temp.folder.getChildFile ("P.aurora");
+    const auto copy = projectFolder.getChildFile ("audio/vox.wav");
+
+    engine::EditSession session (getHost());
+    engine::ClipId id = 0;
+    REQUIRE (session.insertAudioClip (wav, 0.0, id).wasOk());
+    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());
+    REQUIRE (wav.deleteFile());
+
+    // Save again (e.g. after a tempo change): the written Edit still uses the copy.
+    REQUIRE (session.saveContent (toPath (projectFolder)).wasOk());
+    const auto text = projectFolder.getChildFile ("edit.tracktionedit").loadFileAsString();
+    CHECK (text.contains ("\"audio/vox.wav\""));
+    CHECK_FALSE (text.contains (wav.getFullPathName()));
+
+    // So does an autosave snapshot.
+    const auto snapshot = temp.folder.getChildFile ("snap");
+    REQUIRE (session.writeSnapshot (toPath (snapshot)).wasOk());
+    CHECK (snapshot.getChildFile ("edit.tracktionedit").loadFileAsString().contains (copy.getFullPathName()));
+
+    engine::EditSession reopened (getHost());
+    REQUIRE (reopened.loadContent (toPath (projectFolder), 2).wasOk());
+    CHECK (reopened.getMissingAudioFiles().empty());
+
+    engine::EditSession recovered (getHost());
+    REQUIRE (recovered.loadContent (toPath (snapshot), 2).wasOk());
+    CHECK (recovered.getMissingAudioFiles().empty());
 }

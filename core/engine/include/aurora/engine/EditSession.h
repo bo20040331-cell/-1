@@ -81,12 +81,14 @@ public:
     /** Loads <folder>/edit.tracktionedit into a new Edit and swaps it in only on
         success (playback of the old Edit continues if loading fails). Relative
         clip paths are turned into absolute ones inside <folder> while loading.
-        No edit file (format version 1, or nothing saved yet) gives an empty
-        Edit. Clips whose audio file is missing are kept; see getMissingAudioFiles(). */
-    core::Result loadContent (const std::filesystem::path& projectFolder) override;
+        A format version 1 folder has no edit file and gives an empty Edit; from
+        version 2 a missing edit file is an error. Clips whose audio file is
+        missing are kept; see getMissingAudioFiles(). */
+    core::Result loadContent (const std::filesystem::path& projectFolder, int formatVersion) override;
 
     /** Writes <folder>/edit.tracktionedit with absolute audio paths, for autosave.
-        Copies no audio and changes nothing in the open Edit. */
+        Copies no audio and changes nothing in the open Edit. An original that
+        was deleted after a save is written as the project's copy of it. */
     core::Result writeSnapshot (const std::filesystem::path& folder) override;
 
     void clearContent() override                           { reset(); }

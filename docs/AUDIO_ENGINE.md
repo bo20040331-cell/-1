@@ -4,11 +4,11 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 ## 模組：`core/engine`（`aurora_engine` 靜態函式庫）
 
-唯一可以 include Tracktion 的 AURORA 模組（只在 `.cpp` 與私有的 `src/EngineHostImpl.h` 中）。公開標頭完全不出現 Tracktion 型別（不透明的 `Impl`），對外只用 AURORA、JUCE 與標準型別，所以桌面程式與測試不會直接依賴 Tracktion。JUCE 與 Tracktion 的模組只在這裡編譯一次，桌面程式與引擎測試只連結 `aurora::engine`。
+唯一可以 include Tracktion 的 AURORA 模組，而且只在 `.cpp` 檔中 include。私有的 `src/EngineHostImpl.h` 只有前置宣告，讓 `EditSession` 取得 `EngineHost` 擁有的 Engine。公開標頭完全不出現 Tracktion 型別（不透明的 `Impl`），對外只用 AURORA、JUCE 與標準型別，所以桌面程式與測試不會直接依賴 Tracktion。JUCE 與 Tracktion 的模組只在這裡編譯一次，桌面程式與引擎測試只連結 `aurora::engine`。
 
 | 類別 | 責任 |
 |---|---|
-| `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列、`getAudioDeviceManager()`（JUCE 型別）給音訊設定視窗與裝置變更通知；Tracktion Engine 本身只能經由私有的 `Impl` 取得（`EditSession` 是 friend）。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
+| `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列、`getAudioDeviceManager()`（JUCE 型別）給音訊設定視窗與裝置變更通知；Tracktion Engine 本身只能經由私有的 `EngineHostAccess`（`src/EngineHostImpl.h`）取得。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
 | `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的 `insertAudioClip`／`removeAudioClip`。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
 | `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除該片段與變空的音軌。 |
 

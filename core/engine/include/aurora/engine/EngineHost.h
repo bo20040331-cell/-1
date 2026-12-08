@@ -16,7 +16,8 @@ namespace aurora::engine
     reaches Tracktion through wrappers such as EditSession.
 
     No Tracktion type appears in this header: the engine is held behind an
-    opaque Impl (src/EngineHostImpl.h) that only core/engine's .cpp files see. */
+    opaque Impl defined in EngineHost.cpp; EditSession reaches it through the
+    private src/EngineHostImpl.h. */
 class EngineHost
 {
 public:
@@ -34,11 +35,11 @@ public:
         window and for listening to device changes. Tracktion saves the choice. */
     juce::AudioDeviceManager& getAudioDeviceManager() noexcept;
 
-    /** Opaque; defined in src/EngineHostImpl.h. */
+    /** Opaque; defined in EngineHost.cpp. */
     struct Impl;
 
 private:
-    friend class EditSession;
+    friend struct EngineHostAccess;   // core/engine internal, src/EngineHostImpl.h
     Impl& getImpl() noexcept { return *impl; }
 
     std::unique_ptr<Impl> impl;

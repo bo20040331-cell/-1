@@ -46,9 +46,14 @@ public:
 private:
     std::filesystem::path withSuffix (const char*) const;
 
-    /** The complete snapshot to recover: the slot, or "<slot>.old" if AURORA
-        stopped while swapping in a new one. */
+    static bool isComplete (const std::filesystem::path& folder);
+
+    /** The newest complete snapshot: the slot; or, if AURORA stopped while
+        swapping in a new one, a finished "<slot>.tmp", else "<slot>.old". */
     std::optional<std::filesystem::path> findSnapshot() const;
+
+    /** Moves the snapshot findSnapshot() would use back into the slot. */
+    void repairInterruptedSwap();
 
     std::filesystem::path slot;
 };

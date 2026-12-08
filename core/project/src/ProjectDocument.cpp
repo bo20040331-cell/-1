@@ -37,7 +37,7 @@ Result ProjectDocument::open (const std::filesystem::path& path)
     const auto projectFolder = std::filesystem::is_directory (path, ec) ? path : path.parent_path();
 
     if (content != nullptr)
-        if (auto r = content->loadContent (projectFolder); r.failed())
+        if (auto r = content->loadContent (projectFolder, loaded.fileVersion); r.failed())
             return r;
 
     settings = std::move (*loaded.settings);
@@ -124,7 +124,7 @@ Result ProjectDocument::openRecovered (const std::filesystem::path& snapshotFold
         return Result::fail (loaded.error);
 
     if (content != nullptr)
-        if (auto r = content->loadContent (snapshotFolder); r.failed())
+        if (auto r = content->loadContent (snapshotFolder, loaded.fileVersion); r.failed())
             return r;
 
     settings = std::move (*loaded.settings);

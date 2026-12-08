@@ -28,6 +28,7 @@ namespace ProjectFile
     struct LoadResult
     {
         std::optional<ProjectSettings> settings;  ///< set on success
+        int fileVersion = 0;                       ///< format version written in the file, before migration
         std::string error;                         ///< set on failure
         explicit operator bool() const noexcept { return settings.has_value(); }
     };
