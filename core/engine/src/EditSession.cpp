@@ -541,6 +541,8 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     if (! target.getParentDirectory().createDirectory())
         return Result::fail ("Could not create the folder " + toUtf8 (target.getParentDirectory()));
 
+    stop();   // the render takes over the Edit's playback graph
+
     auto& edit = *impl->edit;
     const auto temp = target.getSiblingFile (target.getFileNameWithoutExtension() + ".aurora-export.tmp.wav");
     temp.deleteFile();

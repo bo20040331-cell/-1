@@ -189,6 +189,12 @@ TEST_CASE ("Export WAV writes the whole project with the master volume", "[engin
     CHECK (info.bitsPerSample == 16);
     CHECK (info.peak == Approx (peakAt0dB * dbToGain (-6.0f)).margin (0.02));
 
+    // Export stops playback itself (the render takes over the Edit).
+    session.play();
+    REQUIRE (session.isPlaying());
+    REQUIRE (session.exportWav (target).wasOk());
+    CHECK_FALSE (session.isPlaying());
+
     // Exporting changes nothing in the project.
     CHECK (bus.getNumUndoSteps() == 2);
     CHECK (session.getAudioClips().size() == 1);

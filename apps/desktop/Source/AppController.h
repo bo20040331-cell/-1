@@ -138,6 +138,11 @@ private:
     void beginMasterVolumeDrag();
     void endMasterVolumeDrag();
 
+    /** Commits a fader drag that is still open, so that save, undo, quit and
+        every other action see it as one finished undo step. Called first by
+        perform(), confirmDiscardChanges() and the project/autosave actions. */
+    void finishPendingEdit()                     { endMasterVolumeDrag(); }
+
     void createNewProject();
     void openProjectWithChooser();
     void saveProjectThen (std::function<void()> afterSave);

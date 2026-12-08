@@ -234,6 +234,21 @@ private:
             check (juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open applies tempo");
             check (std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f
                      && std::abs (view.getTransportBar().getMasterVolumeDb() + 6.0f) < 0.05f, "Open restores master volume");
+            {
+                // Ctrl+S while the fader is still being dragged: the drag is committed
+                // first, so after Undo the project is (correctly) unsaved again.
+                auto& transport = view.getTransportBar();
+                check (! document->hasUnsavedChanges(), "clean after Open");
+                transport.onMasterVolumeDragStarted();
+                transport.onMasterVolumeChanged (-2.0f);
+                check (document->hasUnsavedChanges(), "unsaved during fader drag");
+                check (commands.invokeDirectly (AppController::saveProject, false)
+                         && ! document->getCommandBus().isInTransaction()
+                         && ! document->hasUnsavedChanges(), "save during drag commits it");
+                transport.onMasterVolumeDragEnded();   // mouse released afterwards: nothing more
+                check (commands.invokeDirectly (AppController::undo, false) && document->hasUnsavedChanges()
+                         && std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f, "undo after save is unsaved");
+            }
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before failed Open");
             check (! controller->openProjectFolder (smokeTestFolder.getChildFile ("missing.aurora")).wasOk()
                      && editSession->getNumAudioTracks() == 1 && controller->isPlaying(), "failed Open keeps the project playing");

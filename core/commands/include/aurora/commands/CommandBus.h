@@ -49,6 +49,9 @@ public:
     /** Reverts every command applied in the open transaction. No-op if none is open. */
     void rollbackTransaction();
     bool isInTransaction() const noexcept       { return openTransaction.has_value(); }
+    /** True while an open transaction has already applied at least one command:
+        the project has changed, but the change is not in the history yet. */
+    bool hasUncommittedChanges() const noexcept { return openTransaction.has_value() && ! openTransaction->commands.empty(); }
 
     //==============================================================================
     bool canUndo() const noexcept;

@@ -32,7 +32,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - Go to Start（Home）把位置移回 0。
 - Transport Bar 右側的 MASTER 推桿調整總音量（見上方 `SetMasterVolumeCommand`）；Undo/Redo、開檔後推桿會跟著更新。
 - File > Export WAV（Ctrl+E）：選檔名後呼叫 `AppController::exportWavFile`，取樣率用目前音訊裝置的設定（沒有裝置時 48 kHz），24 bit。空專案時這個選項是灰的。
-- File > Audio Settings 開啟 JUCE 的裝置選擇視窗（目前只有輸出；錄音輸入在 M1c）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
+- File > Audio Settings 開啟 JUCE 的裝置選擇視窗（目前只有輸出；錄音輸入在 M1d）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
 ## 測試
 

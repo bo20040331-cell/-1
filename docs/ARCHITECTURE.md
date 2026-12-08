@@ -57,6 +57,7 @@ aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine �
 3. `revert()`：還原到 apply 之前，用於 Undo 與交易回復。
 
 - 每個成功的命令是一個 Undo 步驟；`beginTransaction`／`commitTransaction` 之間的命令合併成一個步驟。
+- 交易進行中（例如拖動推桿）已套用的變更也算「未存檔」；交易進行中 `ProjectDocument` 拒絕存檔、另存、開檔，New 會丟棄交易。UI 在執行任何選單命令、快捷鍵、關閉詢問、自動存檔前，先把推桿的交易提交（`AppController::finishPendingEdit`）。
 - 交易中任何命令失敗，已套用的命令會依反向順序全部還原（藍圖 14 節「AI Agent 的交易式修改」）。
 - 新命令會清空 Redo；Undo 歷史上限 200 步。
 - `getHistoryPosition()` 讓 `ProjectDocument` 判斷是否有未存檔變更：Undo 回到存檔時的狀態即視為未修改。

@@ -222,7 +222,7 @@ void AppController::endMasterVolumeDrag()
 
 core::Result AppController::exportWavFile (const juce::File& target)
 {
-    session.stop();
+    finishPendingEdit();
 
     engine::ExportOptions options;
     if (auto* device = session.getEngineHost().getAudioDeviceManager().getCurrentAudioDevice())
@@ -300,8 +300,8 @@ void AppController::timerCallback()
 //==============================================================================
 void AppController::autosaveIfNeeded()
 {
-    if (autosave == nullptr)
-        return;
+    if (autosave == nullptr || document.getCommandBus().isInTransaction())
+        return;   // mid-drag: write it at the next check, once the drag is one finished step
 
     if (! document.hasUnsavedChanges())
     {
@@ -339,6 +339,7 @@ core::Result AppController::recoverAutosave()
     if (autosave == nullptr)
         return core::Result::fail ("Autosave is off");
 
+    finishPendingEdit();
     session.stop();
     const auto result = autosave->recover (document);
     if (result.wasOk())
@@ -431,6 +432,8 @@ void AppController::openAudioSettings()
 //==============================================================================
 void AppController::confirmDiscardChanges (std::function<void()> proceed)
 {
+    finishPendingEdit();   // quit/New/Open during a fader drag: count the drag as a change
+
     if (! document.hasUnsavedChanges())
     {
         proceed();
@@ -455,6 +458,7 @@ void AppController::confirmDiscardChanges (std::function<void()> proceed)
 
 void AppController::startNewProject()
 {
+    finishPendingEdit();
     session.stop();
     document.createNew();
     afterProjectReplaced();
@@ -463,6 +467,8 @@ void AppController::startNewProject()
 
 core::Result AppController::openProjectFolder (const juce::File& folder)
 {
+    finishPendingEdit();
+
     // Playback goes on if opening fails: the Edit is only replaced (and the old
     // one stopped) once the new project has loaded completely.
     const auto result = document.open (toPath (folder));   // loads project.json and the Edit
@@ -519,6 +525,7 @@ void AppController::openProjectWithChooser()
 
 void AppController::saveProjectThen (std::function<void()> afterSave)
 {
+    finishPendingEdit();
     if (! document.hasFile())
     {
         saveProjectAsThen (std::move (afterSave));
@@ -534,6 +541,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
 
 void AppController::saveProjectAsThen (std::function<void()> afterSave)
 {
+    finishPendingEdit();
     const auto suggested = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
                                .getChildFile (juce::File::createLegalFileName (projectLabel (document)) + ".aurora");
 
@@ -676,6 +684,10 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool AppController::perform (const InvocationInfo& info)
 {
+    // A keyboard shortcut can arrive while the mouse still drags the fader
+    // (Ctrl+S, Ctrl+Z, ...): finish the drag first so the action sees it.
+    finishPendingEdit();
+
     switch (info.commandID)
     {
         case newProject:    createNewProject(); return true;
