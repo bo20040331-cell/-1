@@ -83,6 +83,16 @@ echo $LASTEXITCODE   # 0 表示成功
 4. `Ctrl+E`（File > Export WAV）選位置和檔名，狀態列顯示「Exported ...」。用 Windows 內建播放器打開這個 WAV：聽到的內容和 AURORA 播放的一樣，音量也反映總音量；長度從 0 秒到最後一個片段結尾。
 5. 開新的空專案時，File > Export WAV 是灰的（沒有東西可以輸出）。
 
+## M1d 驗收步驟
+
+1. `Ctrl+,`（File > Audio Settings）在輸入（Input）那裡打開麥克風或錄音介面的輸入。
+2. Transport > Recording Input 確認選到剛才的輸入。
+3. 按 **R**（或 Rec 按鈕），按鈕變紅、狀態列顯示「Recording from ...」；對麥克風說話或唱幾秒，再按 R（或空白鍵）停止。Arrange 多一行新的軌道，按 Home 再按空白鍵可以聽到剛才錄的聲音。
+4. `Ctrl+Z` 移除剛才的錄音，`Ctrl+Y` 加回來。
+5. 先匯入一首歌，再按 R 錄音：錄音時歌會照常播放（可以跟著唱）；錄好後兩軌一起播。
+6. 存檔後在檔案總管打開專案的 `audio` 資料夾，錄好的 WAV 在裡面。
+7. 錄音時聽不到自己的聲音是預期行為（沒有輸入監聽，避免喇叭回授）。
+
 ## 常見問題
 
 - **找不到編譯器 / generator**：確認已安裝 Visual Studio 的 C++ 工作負載。

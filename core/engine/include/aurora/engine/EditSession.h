@@ -32,6 +32,20 @@ struct AudioClipInfo
     double lengthSeconds = 0.0;
 };
 
+/** An audio input the engine can record from (one mono input or a stereo pair). */
+struct AudioInputInfo
+{
+    std::string name;     ///< UTF-8, as the audio driver names it
+    bool stereo = false;
+};
+
+/** One file a recording produced, and where it starts in the project. */
+struct RecordedTake
+{
+    juce::File file;
+    double startSeconds = 0.0;
+};
+
 /** Format of an exported WAV file (EditSession::exportWav). */
 struct ExportOptions
 {
@@ -168,6 +182,34 @@ public:
     /** Fails, changing nothing, if db is not finite or outside
         [minMasterVolumeDb, maxMasterVolumeDb]. */
     core::Result setMasterVolumeDb (float db);
+
+    //==============================================================================
+    // Recording
+    //
+    // startRecording() puts a temporary track at the end of the Edit, routes the
+    // input to it and starts the transport in record mode (existing tracks play
+    // along). stopRecording() stops, collects what was recorded, and removes the
+    // temporary track again, so the Edit is back as it was. The caller then adds
+    // each take through ImportAudioClipCommand at its start position, which makes
+    // the recording one undoable step like any other change (AGENTS.md §6, §12).
+    // Input monitoring is off (no feedback through the speakers).
+
+    /** The audio inputs of the current audio device (enabled in Audio Settings). */
+    std::vector<AudioInputInfo> getAudioInputs() const;
+
+    /** Where recorded WAV files are written. Created when recording starts. */
+    void setRecordingFolder (const juce::File&);
+    juce::File getRecordingFolder() const;
+
+    /** Fails, changing nothing, if already recording, the input does not exist
+        or the recording folder cannot be created. */
+    core::Result startRecording (int inputIndex);
+
+    bool isRecording() const;
+
+    /** Stops recording (and playback). Returns the takes in recording order;
+        empty if nothing was recorded or no recording was running. */
+    std::vector<RecordedTake> stopRecording();
 
     //==============================================================================
     // Export

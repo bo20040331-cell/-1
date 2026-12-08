@@ -34,6 +34,15 @@ struct EditSession::Impl
         Cleared when the Edit is replaced. */
     std::map<juce::String, juce::File> savedCopies;
 
+    /** Tracktion writes recordings into the folder of the Edit's "file"; the
+        retriever of every Edit reads this, so it can change at any time. */
+    std::shared_ptr<juce::File> recordingFolder = std::make_shared<juce::File> (
+        juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AURORA Recordings"));
+
+    /** The temporary track a recording goes to; 0 when not recording. */
+    te::EditItemID recordTrackId;
+    te::WaveInputDevice* recordInput = nullptr;
+
     void clearEngineUndoHistory()   { edit->getUndoManager().clearUndoHistory(); }
 };
 
@@ -44,7 +53,8 @@ namespace
         return fileFromUtf8 (project::ProjectFile::pathToUtf8 (p));
     }
 
-    std::unique_ptr<te::Edit> makeEdit (te::Engine& engine, const juce::ValueTree& state)
+    std::unique_ptr<te::Edit> makeEdit (te::Engine& engine, const juce::ValueTree& state,
+                                        std::shared_ptr<juce::File> recordingFolder)
     {
         te::Edit::Options options {
             engine,
@@ -55,6 +65,8 @@ namespace
         options.numAudioTracks = 0;          // tracks are created by commands
         options.numUndoLevelsToStore = 1;    // undo is AURORA's CommandBus, not Tracktion's
         options.defaultMasterVolumedB = 0.0f; // Tracktion's default is -3 dB; AURORA starts neutral
+        // Only used to place new recordings ("%projectdir%" = this file's folder).
+        options.editFileRetriever = [recordingFolder] { return recordingFolder->getChildFile ("recording.tracktionedit"); };
 
         auto edit = te::Edit::createEdit (std::move (options));
         if (edit != nullptr)
@@ -127,21 +139,25 @@ namespace
 EditSession::EditSession (EngineHost& h)
     : host (h), impl (std::make_unique<Impl> (EngineHostAccess::getEngine (h)))
 {
-    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine));
+    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
 }
 
 EditSession::~EditSession()
 {
     if (impl->edit != nullptr)
+    {
+        (void) stopRecording();
         impl->edit->getTransport().stop (false, true);
+    }
 }
 
 void EditSession::reset()
 {
+    (void) stopRecording();   // a running recording is thrown away with the Edit
     impl->edit->getTransport().stop (false, true);
     impl->edit.reset();
     impl->savedCopies.clear();
-    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine));
+    impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
 }
 
 //==============================================================================
@@ -267,11 +283,12 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
                              + ") is missing. The project is incomplete and was not opened, so it cannot be overwritten by mistake.");
     }
 
-    auto loaded = makeEdit (impl->engine, state);
+    auto loaded = makeEdit (impl->engine, state, impl->recordingFolder);
     if (loaded == nullptr)
         return Result::fail ("Could not load the project's tracks");
 
     // Only now, with the new Edit ready, stop and replace the old one.
+    (void) stopRecording();
     impl->edit->getTransport().stop (false, true);
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
@@ -321,6 +338,9 @@ void EditSession::playFromStartIfAtEnd()
 
 bool EditSession::stopIfPastEnd()
 {
+    if (isRecording())
+        return false;   // recording runs on past the end of the existing clips
+
     const auto end = getContentEndSeconds();
     if (! isPlaying() || end <= 0.0 || getPositionSeconds() < end)
         return false;
@@ -541,6 +561,9 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     if (! target.getParentDirectory().createDirectory())
         return Result::fail ("Could not create the folder " + toUtf8 (target.getParentDirectory()));
 
+    if (isRecording())
+        return Result::fail ("Stop recording before exporting");
+
     stop();   // the render takes over the Edit's playback graph
 
     auto& edit = *impl->edit;
@@ -574,6 +597,132 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     }
 
     return Result::ok();
+}
+
+//==============================================================================
+std::vector<AudioInputInfo> EditSession::getAudioInputs() const
+{
+    std::vector<AudioInputInfo> inputs;
+    auto& dm = impl->engine.getDeviceManager();
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+        if (auto* in = dm.getWaveInDevice (i))
+            inputs.push_back ({ in->getName().toStdString(), in->isStereoPair() });
+    return inputs;
+}
+
+void EditSession::setRecordingFolder (const juce::File& folder)   { *impl->recordingFolder = folder; }
+juce::File EditSession::getRecordingFolder() const                { return *impl->recordingFolder; }
+
+bool EditSession::isRecording() const
+{
+    return impl->recordTrackId.isValid();
+}
+
+Result EditSession::startRecording (int inputIndex)
+{
+    if (isRecording())
+        return Result::fail ("Already recording");
+
+    auto& dm = impl->engine.getDeviceManager();
+    if (inputIndex < 0 || inputIndex >= dm.getNumWaveInDevices() || dm.getWaveInDevice (inputIndex) == nullptr)
+        return Result::fail ("No audio input to record from. Turn one on in File > Audio Settings.");
+
+    if (! impl->recordingFolder->createDirectory() || ! impl->recordingFolder->hasWriteAccess())
+        return Result::fail ("Cannot write recordings to " + toUtf8 (*impl->recordingFolder));
+
+    auto* input = dm.getWaveInDevice (inputIndex);
+    input->setEnabled (true);
+    input->setMonitorMode (te::InputDevice::MonitorMode::off);   // no feedback through the speakers
+    input->setFilenameMask ("%projectdir%/Recording %date% %time%");
+    dm.dispatchPendingUpdates();
+
+    auto& edit = *impl->edit;
+    auto& transport = edit.getTransport();
+    transport.stop (false, false);
+    transport.ensureContextAllocated();
+
+    auto* context = transport.getCurrentPlaybackContext();
+    te::InputDeviceInstance* instance = nullptr;
+    if (context != nullptr)
+        for (auto* i : context->getAllInputs())
+            if (&i->owner == input)
+                instance = i;
+
+    if (instance == nullptr)
+        return Result::fail ("The audio input " + input->getName().toStdString() + " is not available");
+
+    auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast()), nullptr);
+    if (track == nullptr)
+        return Result::fail ("Could not create a track to record on");
+
+    track->setName ("Recording");
+
+    auto cleanUp = [&]
+    {
+        (void) instance->removeTarget (track->itemID, nullptr);
+        edit.deleteTrack (track.get());
+        impl->clearEngineUndoHistory();
+    };
+
+    if (auto target = instance->setTarget (track->itemID, true, nullptr, 0); ! target)
+    {
+        cleanUp();
+        return Result::fail ("Could not route the input: " + target.error().toStdString());
+    }
+
+    instance->setRecordingEnabled (track->itemID, true);
+    impl->recordTrackId = track->itemID;
+    impl->recordInput = input;
+
+    transport.record (false, false);
+
+    if (! transport.isRecording())
+    {
+        impl->recordTrackId = {};
+        impl->recordInput = nullptr;
+        cleanUp();
+        return Result::fail ("Recording could not start (is the audio device running?)");
+    }
+
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+std::vector<RecordedTake> EditSession::stopRecording()
+{
+    std::vector<RecordedTake> takes;
+    if (! isRecording())
+        return takes;
+
+    auto& edit = *impl->edit;
+    edit.getTransport().stop (false, true);   // finishes the files and adds their clips
+
+    const auto trackId = impl->recordTrackId;
+    impl->recordTrackId = {};
+
+    if (auto* context = edit.getTransport().getCurrentPlaybackContext())
+        for (auto* i : context->getAllInputs())
+            if (&i->owner == impl->recordInput)
+                if (i->getTargets().contains (trackId))
+                {
+                    i->setRecordingEnabled (trackId, false);
+                    (void) i->removeTarget (trackId, nullptr);
+                }
+
+    impl->recordInput = nullptr;
+
+    if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (edit, trackId)))
+    {
+        for (auto* clip : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+                if (const auto f = wave->getSourceFileReference().getFile(); f.existsAsFile())
+                    takes.push_back ({ f, wave->getPosition().getStart().inSeconds() });
+
+        edit.deleteTrack (track);
+    }
+
+    impl->clearEngineUndoHistory();
+    return takes;
 }
 
 } // namespace aurora::engine

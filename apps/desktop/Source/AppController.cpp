@@ -65,6 +65,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 {
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
+    transport.onRecordClicked = [this] { (void) toggleRecording(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
@@ -89,6 +90,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         refreshViews();
     });
     session.applySettings (document.getSettings());
+    updateRecordingFolder();
 
     session.getEngineHost().getAudioDeviceManager().addChangeListener (this);
     view.setBuildStatus (describeStatus (session.getEngineHost()));
@@ -131,6 +133,8 @@ void AppController::refreshViews()
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
     shownAsPlaying = session.isPlaying();
     transport.setPlaying (shownAsPlaying);
+    shownAsRecording = session.isRecording();
+    transport.setRecording (shownAsRecording);
     if (! masterDragOpen)
         transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
@@ -192,6 +196,92 @@ core::Result AppController::setMasterVolume (float db)
 
     if (! masterDragOpen)
         refreshViews();   // during a drag the fader already shows the value
+    return result;
+}
+
+void AppController::finishPendingEdit()
+{
+    endMasterVolumeDrag();
+
+    if (session.isRecording())
+        (void) finishRecording();
+}
+
+bool AppController::isRecording() const
+{
+    return session.isRecording();
+}
+
+void AppController::setRecordingInput (int index)
+{
+    recordingInput = std::max (0, index);
+    menuItemsChanged();
+}
+
+void AppController::updateRecordingFolder()
+{
+    // A saved project records straight into its audio folder (Save then keeps
+    // the files where they are); an unsaved one into Documents/AURORA/Recordings,
+    // and Save copies the takes into the project.
+    const auto folder = document.hasFile()
+        ? toFile (*document.getFolder()).getChildFile (engine::EditSession::audioFolderName)
+        : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("AURORA").getChildFile ("Recordings");
+    session.setRecordingFolder (folder);
+}
+
+core::Result AppController::toggleRecording()
+{
+    if (session.isRecording())
+        return finishRecording();
+
+    endMasterVolumeDrag();
+
+    const auto inputs = session.getAudioInputs();
+    if (inputs.empty())
+    {
+        const auto r = core::Result::fail ("No audio input. Turn on an input in File > Audio Settings, then try again.");
+        reportResult (r, {});
+        return r;
+    }
+
+    if (recordingInput >= (int) inputs.size())
+        recordingInput = 0;
+
+    updateRecordingFolder();
+    const auto result = session.startRecording (recordingInput);
+    refreshViews();
+    reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
+                              + "... (R or Space to stop)");
+    return result;
+}
+
+core::Result AppController::finishRecording()
+{
+    const auto takes = session.stopRecording();
+    if (takes.empty())
+    {
+        refreshViews();
+        view.showStatusMessage ("Recording stopped; nothing was recorded", true);
+        return core::Result::ok();
+    }
+
+    // All takes of one recording are one undo step.
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction ("Record");
+    for (const auto& take : takes)
+    {
+        if (result.failed())
+            break;
+        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, take.file, take.startSeconds));
+    }
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    refreshViews();
+    reportResult (result, "Recorded " + takes.front().file.getFileName() + " (Ctrl+Z removes it)");
     return result;
 }
 
@@ -266,6 +356,12 @@ void AppController::exportWavWithChooser()
 
 void AppController::togglePlayStop()
 {
+    if (session.isRecording())
+    {
+        (void) finishRecording();   // Space while recording: stop and keep the take
+        return;
+    }
+
     if (session.isPlaying())
     {
         session.stop();
@@ -300,7 +396,7 @@ void AppController::timerCallback()
 //==============================================================================
 void AppController::autosaveIfNeeded()
 {
-    if (autosave == nullptr || document.getCommandBus().isInTransaction())
+    if (autosave == nullptr || document.getCommandBus().isInTransaction() || session.isRecording())
         return;   // mid-drag: write it at the next check, once the drag is one finished step
 
     if (! document.hasUnsavedChanges())
@@ -380,7 +476,7 @@ void AppController::updateTransport()
     if (session.stopIfPastEnd())
         view.showStatusMessage ("Reached the end");
 
-    if (session.isPlaying() != shownAsPlaying)
+    if (session.isPlaying() != shownAsPlaying || session.isRecording() != shownAsRecording)
         refreshViews();   // also refreshes the position
     else
         refreshPosition();
@@ -397,6 +493,7 @@ void AppController::afterProjectReplaced()
     // ProjectDocument has already replaced the Edit's content (cleared or loaded).
     session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
+    updateRecordingFolder();
     refreshViews();
 }
 
@@ -430,11 +527,15 @@ void AppController::openAudioSettings()
 }
 
 //==============================================================================
+bool AppController::needsDiscardConfirmation()
+{
+    finishPendingEdit();   // quit/New/Open during a fader drag or a recording: count it as a change
+    return document.hasUnsavedChanges();
+}
+
 void AppController::confirmDiscardChanges (std::function<void()> proceed)
 {
-    finishPendingEdit();   // quit/New/Open during a fader drag: count the drag as a change
-
-    if (! document.hasUnsavedChanges())
+    if (! needsDiscardConfirmation())
     {
         proceed();
         return;
@@ -533,6 +634,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
     }
 
     const auto result = document.save();
+    updateRecordingFolder();
     reportResult (result, "Saved");
 
     if (result.wasOk() && afterSave)
@@ -558,6 +660,7 @@ void AppController::saveProjectAsThen (std::function<void()> afterSave)
         auto doSave = [this, target, afterSave]
         {
             const auto result = document.saveAs (toPath (target));
+            updateRecordingFolder();
             reportResult (result, "Saved as " + (document.hasFile() ? toFile (*document.getFolder()).getFileName() : juce::String()));
 
             if (result.wasOk() && afterSave)
@@ -602,7 +705,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
-                         exportWav });
+                         exportWav, recordToggle });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -649,6 +752,10 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo (session.isPlaying() ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
             break;
+        case recordToggle:
+            info.setInfo (session.isRecording() ? "Stop Recording" : "Record", "Record from the chosen audio input onto a new track", "Transport", 0);
+            info.addDefaultKeypress ('r', 0);
+            break;
         case goToStart:
             info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
@@ -684,8 +791,12 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool AppController::perform (const InvocationInfo& info)
 {
-    // A keyboard shortcut can arrive while the mouse still drags the fader
-    // (Ctrl+S, Ctrl+Z, ...): finish the drag first so the action sees it.
+    // These two start or stop a recording themselves.
+    if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
+    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayStop(); return true; }
+
+    // A keyboard shortcut can arrive while the mouse still drags the fader or
+    // while recording (Ctrl+S, Ctrl+Z, ...): finish that first so the action sees it.
     finishPendingEdit();
 
     switch (info.commandID)
@@ -770,13 +881,36 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             break;
         case 3:
             menu.addCommandItem (&commandManager, playStop);
+            menu.addCommandItem (&commandManager, recordToggle);
             menu.addCommandItem (&commandManager, goToStart);
+            menu.addSeparator();
+            {
+                juce::PopupMenu inputs;
+                const auto available = session.getAudioInputs();
+                for (size_t i = 0; i < available.size(); ++i)
+                    inputs.addItem (recordingInputMenuBase + (int) i, juce::String::fromUTF8 (available[i].name.c_str()),
+                                    ! session.isRecording(), (int) i == recordingInput);
+                if (available.empty())
+                    inputs.addItem (recordingInputMenuBase - 1, "(no input: turn one on in File > Audio Settings)", false, false);
+                menu.addSubMenu ("Recording Input", inputs);
+            }
             break;
         default:
             break;
     }
 
     return menu;
+}
+
+void AppController::menuItemSelected (int menuItemID, int)
+{
+    if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
+    {
+        setRecordingInput (menuItemID - recordingInputMenuBase);
+        const auto inputs = session.getAudioInputs();
+        if (recordingInput < (int) inputs.size())
+            view.showStatusMessage ("Recording input: " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str()));
+    }
 }
 
 } // namespace aurora::desktop

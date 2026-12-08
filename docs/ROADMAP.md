@@ -8,8 +8,8 @@
 | **M0b** | Transport Bar、工作區切換、CommandBus、專案格式基本測試、macOS CI 編譯檢查 | 完成，已合併（PR #2）；開發者已在 Windows 試用 |
 | **M1a** | 匯入 WAV 並播放：EditSession 包裝 Edit、可 Undo 的匯入命令、播放位置、音訊設定 | 完成，已合併（PR #3）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 完成，已合併（PR #4）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 程式完成，PR 審查中；尚未在開發者的 Windows 電腦上實機試用 |
-| M1d | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 未開始（原屬 M1c，拆開以便分開試用） |
+| **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 完成，已合併（PR #5）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M1d** | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 完成，已合併（PR #6）；尚未在開發者的 Windows 電腦上實機試用 |
 | M2 | Multitrack UI | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
@@ -48,3 +48,9 @@
 - 已完成：總音量推桿（Transport Bar 右側，-60 到 +6 dB，雙擊回到 0 dB）；`SetMasterVolumeCommand`（`set_master_volume`），一次拖動只算一個 Undo 步驟（CommandBus 交易）；總音量存在 Edit 裡，存檔重開後保留；新專案從 0 dB 開始（Tracktion 預設是 -3 dB）；File > Export WAV（Ctrl+E）把整個專案（0 秒到最後一個片段結尾）連同總音量離線渲染成 WAV，取樣率跟音訊裝置相同（沒有裝置時 48 kHz）、24 bit，先寫暫存檔成功才取代目標檔。
 - 驗證方式：雲端 Linux 編譯、62 個測試（M1b 的 55 個＋6 個總音量與輸出測試：讀回輸出的 WAV，確認長度、格式、峰值，並確認 -6 dB 時峰值減半、輸出會停止播放；＋1 個交易中未存檔與拒絕存檔的測試）、冒煙測試（設定總音量、模擬拖動推桿只產生一個 Undo 步驟、拖動中按 Ctrl+S 會先結束拖動再存檔、輸出 WAV、存檔重開後總音量還在）。Codex 一輪審查的 3 個問題已修正（見 PR #5 留言）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：輸出進度視窗與取消（目前輸出時介面會停住直到完成）、選擇格式／取樣率的對話框、只輸出部分範圍、錄音（M1d）。
+
+## M1d 交付紀錄
+
+- 已完成：Transport Bar 的 Rec 按鈕與 Transport > Record（R 鍵）；Transport > Recording Input 選擇輸入；File > Audio Settings 可開啟輸入（最多一組立體聲）。錄音時既有的軌道照常播放（疊錄），輸入監聽關閉（避免喇叭回授）。按 R 或空白鍵停止：錄好的檔案以 `ImportAudioClipCommand` 放在新音軌的錄音起點，整次錄音是一個 Undo 步驟（「Record」）。已存檔的專案直接錄進 `<專案>/audio/`，未存檔的錄進「文件/AURORA/Recordings」，存檔時複製進專案。錄音中按 Ctrl+S、Ctrl+Z、New、Open、關閉等，會先停止錄音並保留錄好的內容。
+- 驗證方式：雲端 Linux 編譯、64 個測試（M1c 的 62 個＋2 個錄音測試：用虛擬音效卡（Tracktion 的 HostedAudioDeviceInterface）輸入正弦波，確認錄出的檔案長度、能播出、能 Undo/Redo）、冒煙測試（以 UI 命令從頭到尾錄一段、錄音中不會在內容結尾自動停止、Undo/Redo、錄音中存檔會保留錄音；Codex 審查後補上：錄音中按 Ctrl+Z 會先加入這段錄音再由同一次 Undo 移除、錄音中關閉／New／Open 會先停止並保留錄音、關閉時因此會詢問是否存檔）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（雲端沒有麥克風，能否真的錄到聲音只能實機確認）。
+- 刻意未做：輸入監聽（耳機聽自己）、錄音電平表、Punch in/out、循環錄音、MIDI 錄音（M3）、選擇錄到哪一軌（M2 時間軸）。

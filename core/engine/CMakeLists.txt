@@ -14,11 +14,13 @@ add_library(aurora_engine STATIC
     include/aurora/engine/EditSession.h
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
+    include/aurora/engine/testing/HostedAudio.h
     src/EngineHostImpl.h
     src/EngineHost.cpp
     src/EditSession.cpp
     src/AudioClipCommands.cpp
-    src/MixerCommands.cpp)
+    src/MixerCommands.cpp
+    src/HostedAudio.cpp)
 add_library(aurora::engine ALIAS aurora_engine)
 
 target_include_directories(aurora_engine
