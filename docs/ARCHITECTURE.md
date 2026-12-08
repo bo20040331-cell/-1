@@ -1,4 +1,4 @@
-# 架構（M2a 現況）
+# 架構（M2b 現況）
 
 本文件描述**目前程式碼實際存在**的結構。目標架構見藍圖 v0.2 第 4 節；模組在真正開始開發時才建立。
 
@@ -12,7 +12,8 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 ├── MainComponent                       版面：TransportBar／WorkspaceTabs／狀態列（只負責顯示）
 ├── TransportBar                        Play/Stop、播放位置、BPM（雙擊編輯）、拍號
 ├── WorkspaceTabs                       Arrange（多軌時間軸）、Compose、Mix、AI Studio
-├── ArrangeView                         多軌時間軸（M2a）：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動；
+├── ArrangeView                         多軌時間軸：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動（M2a）；
+│                                       選取、拖曳移動、拖邊修剪、吸附拍子、拖入檔案（M2b，拖動中只顯示預覽，放開才送出一個命令）；
 │                                       只負責顯示，使用者操作經回呼交給 AppController 轉成命令；波形用 JUCE AudioThumbnail（背景執行緒讀檔）
 ├── AudioSettingsDialog                 輸出裝置、取樣率、緩衝區大小
 ├── Theme                               深色 LookAndFeel 與色彩
@@ -22,7 +23,7 @@ aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯�
 ├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字
 ├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值；
 │                                       實作 ProjectContent（edit.tracktionedit＋audio/、自動存檔快照）
-├── AudioClipCommands                   ImportAudioClipCommand（可 Undo）
+├── AudioClipCommands                   Import／Move／Trim／Split／DeleteClip（可 Undo）
 ├── TrackCommands                       Add／DeleteTrack、SetTrackFlag（靜音／獨奏），可 Undo
 └── MixerCommands                       SetMasterVolumeCommand
 
@@ -84,6 +85,6 @@ AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在
 
 ## 目前的限制（誠實標記）
 
-- 時間軸還不能拖曳、修剪、分割片段（M2b）。
+- 時間軸只能一次選一個片段；沒有複製貼上、淡入淡出、片段音量。
 - 錄音只能錄到新音軌，沒有輸入監聽與電平表。
 - 離線渲染（輸出 WAV 與測試）在 UI 執行緒上同步完成，沒有進度視窗，也不能取消。

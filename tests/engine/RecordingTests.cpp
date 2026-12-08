@@ -9,6 +9,7 @@
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/engine/testing/HostedAudio.h"
 #include "EngineTestHost.h"
+#include "EngineTestUtils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -121,7 +122,7 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     CHECK (session.getAudioClips().size() == 1);
 }
 
-TEST_CASE ("Track commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
+TEST_CASE ("Track and clip commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
 {
     TempFolder temp;
     engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
@@ -130,8 +131,10 @@ TEST_CASE ("Track commands are refused while recording, even through the Command
     session.setRecordingFolder (temp.folder.getChildFile ("rec"));
     commands::CommandBus bus;
 
-    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("tone.wav"), 1.0);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
     const auto existing = session.getAudioTracks().at (0).trackId;
+    const auto clip = session.getAudioClips().at (0).clipId;
 
     double phase = 0.0;
     feedSine (audio, 2, 0.2, phase);
@@ -145,11 +148,20 @@ TEST_CASE ("Track commands are refused while recording, even through the Command
     CHECK (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, existing)).failed());
     CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::mute, true)).failed());
     CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::solo, true)).failed());
+    CHECK (bus.execute (std::make_unique<engine::MoveClipCommand> (session, clip, existing, 1.0)).failed());
+    CHECK (bus.execute (std::make_unique<engine::TrimClipCommand> (session, clip, 0.0, 1.0)).failed());
+    CHECK (bus.execute (std::make_unique<engine::SplitClipCommand> (session, clip, 0.5)).failed());
+    CHECK (bus.execute (std::make_unique<engine::DeleteClipCommand> (session, clip)).failed());
 
     const auto tracksAfter = session.getAudioTracks();
     REQUIRE (tracksAfter.size() == tracksBefore.size());
     CHECK_FALSE (tracksAfter[0].muted);
     CHECK_FALSE (tracksAfter[0].solo);
+    const auto clipAfter = session.findAudioClip (clip);
+    REQUIRE (clipAfter.has_value());
+    CHECK (clipAfter->startSeconds == Approx (0.0));
+    CHECK (clipAfter->lengthSeconds == Approx (1.0).margin (0.001));
+    CHECK (session.getAudioClips().size() == 1);
     CHECK (bus.getNumUndoSteps() == steps);
     CHECK (session.isRecording());
 

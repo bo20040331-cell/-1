@@ -1,4 +1,4 @@
-# 音訊引擎（M2a 現況）
+# 音訊引擎（M2b 現況）
 
 AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在 `cmake/AuroraDependencies.cmake`）。本文件說明 AURORA 如何包裝它。
 
@@ -12,6 +12,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 | `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的內容變更：`insertAudioClip`、音軌（`getAudioTracks`、`insertAudioTrack`、`removeTrack`、`setTrackMute`／`setTrackSolo`）、快照（`snapshotTrack`／`restoreTrack`、`snapshotClip`／`removeClip`／`restoreClip`）。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
 | `SetMasterVolumeCommand` | 命令名稱 `set_master_volume`（`MixerCommands.h`）。驗證範圍 -60 到 +6 dB；`apply()` 記下原本的值再設定 Edit 的總音量；`revert()` 還原。推桿拖動時 `AppController` 開一個 CommandBus 交易，拖動中的每個值都是一個命令，放開時 commit，所以一次拖動只有一個 Undo 步驟。 |
 | `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除這條新音軌；Redo 放回同一條音軌與片段（id 相同）。 |
+| `MoveClipCommand`／`TrimClipCommand`／`SplitClipCommand`／`DeleteClipCommand` | 命令名稱 `move_clip`、`trim_clip`、`split_clip`、`delete_clip`（`AudioClipCommands.h`，M2b）。移動（可換音軌）、修剪（聲音留在原時間位置，範圍不得超出檔案）、在片段內部分割、刪除單一片段（音軌保留）。Undo 一律放回執行前的片段快照；分割的 Redo 放回第一次分割後的兩段，所以右半邊 id 不變。錄音中拒絕。`ImportAudioClipCommand` 可指定目標音軌（拖入檔案時），此時只加片段、Undo 只移除片段。 |
 | `AddTrackCommand`／`DeleteTrackCommand`／`SetTrackFlagCommand` | 命令名稱 `add_track`、`delete_track`、`set_track_mute`、`set_track_solo`（`TrackCommands.h`）。新增空音軌（沒有自己的名稱，顯示為「Track 位置」）；刪除音軌連同片段，Undo 放回原位；靜音／獨奏記下原值以便還原。驗證音軌存在。 |
 
 ## 規則
@@ -45,6 +46,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 - 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
 - **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
+- **片段編輯**（`ClipEditTests.cpp`，M2b）：移動（含換音軌）後以離線渲染確認聲音跟著走、修剪後剪掉的部分無聲、超出檔案範圍被拒絕、分割後聲音不缺且 Redo 保持 id、刪除與 Undo、拖入到指定音軌、存檔重開後位置與檔案內起點不變、放回已滿的音軌失敗且不改任何東西。
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。

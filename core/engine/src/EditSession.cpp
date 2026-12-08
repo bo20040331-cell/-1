@@ -501,7 +501,8 @@ std::vector<AudioClipInfo> EditSession::getAudioClips() const
                                     pos.getStart().inSeconds(),
                                     pos.getLength().inSeconds(),
                                     tracks[t]->itemID.getRawID(),
-                                    pos.getOffset().inSeconds() });
+                                    pos.getOffset().inSeconds(),
+                                    wave->getMaximumLength().inSeconds() });
             }
         }
     }
@@ -718,6 +719,112 @@ bool EditSession::removeClip (ClipId clipId)
     clip->removeFromParent();
     impl->clearEngineUndoHistory();
     return true;
+}
+
+Result EditSession::insertAudioClipOnTrack (const juce::File& file, TrackId trackId, double startSeconds, ClipId& newClipId)
+{
+    if (auto r = checkAudioFile (file); r.failed())
+        return r;
+
+    if (! std::isfinite (startSeconds) || startSeconds < 0.0)
+        return Result::fail ("Clip start must be zero or later");
+
+    auto* track = findAudioTrack (*impl->edit, trackId);
+    if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
+        return Result::fail ("The track no longer exists");
+
+    const auto length = te::AudioFile (impl->engine, file).getLength();
+    const auto start = te::TimePosition::fromSeconds (startSeconds);
+    auto clip = track->insertWaveClip (file.getFileNameWithoutExtension(), file,
+                                       { { start, start + te::TimeDuration::fromSeconds (length) }, {} },
+                                       false);
+    impl->clearEngineUndoHistory();
+
+    if (clip == nullptr)
+        return Result::fail ("Could not add " + file.getFileName().toStdString() + " to the track");
+
+    newClipId = clip->itemID.getRawID();
+    return Result::ok();
+}
+
+namespace
+{
+    te::WaveAudioClip* findWaveClip (te::Edit& edit, ClipId id)
+    {
+        return id == 0 ? nullptr : dynamic_cast<te::WaveAudioClip*> (te::findClipForID (edit, te::EditItemID::fromRawID (id)));
+    }
+
+    bool isValidTime (double t)    { return std::isfinite (t) && t >= 0.0; }
+}
+
+Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSeconds)
+{
+    auto& edit = *impl->edit;
+    auto* clip = findWaveClip (edit, clipId);
+    if (clip == nullptr)
+        return Result::fail ("The clip no longer exists");
+
+    auto* track = findAudioTrack (edit, trackId);
+    if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
+        return Result::fail ("The track no longer exists");
+
+    if (! isValidTime (startSeconds))
+        return Result::fail ("Clip start must be zero or later");
+
+    te::Clip::Ptr keepAlive (clip);
+    if (clip->getClipTrack() != track && ! clip->moveTo (*track))
+        return Result::fail ("Could not move the clip to that track");
+
+    clip->setStart (te::TimePosition::fromSeconds (startSeconds), false, true);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::trimClip (ClipId clipId, double startSeconds, double lengthSeconds)
+{
+    auto* clip = findWaveClip (*impl->edit, clipId);
+    if (clip == nullptr)
+        return Result::fail ("The clip no longer exists");
+
+    if (! isValidTime (startSeconds) || ! std::isfinite (lengthSeconds) || lengthSeconds < minClipSeconds)
+        return Result::fail ("A clip must start at zero or later and be at least 10 ms long");
+
+    const auto pos = clip->getPosition();
+    const auto offset = pos.getOffset().inSeconds() + (startSeconds - pos.getStart().inSeconds());
+    const auto source = clip->getMaximumLength().inSeconds();
+    constexpr double tolerance = 1.0e-6;
+
+    if (offset < -tolerance || offset + lengthSeconds > source + tolerance)
+        return Result::fail ("A clip cannot be longer than its audio file");
+
+    const auto start = te::TimePosition::fromSeconds (startSeconds);
+    clip->setPosition ({ { start, start + te::TimeDuration::fromSeconds (lengthSeconds) },
+                         te::TimeDuration::fromSeconds (std::max (0.0, offset)) });
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::splitClip (ClipId clipId, double atSeconds, ClipId& rightClipId)
+{
+    auto* clip = findWaveClip (*impl->edit, clipId);
+    if (clip == nullptr)
+        return Result::fail ("The clip no longer exists");
+
+    const auto pos = clip->getPosition();
+    if (! std::isfinite (atSeconds)
+         || atSeconds < pos.getStart().inSeconds() + minClipSeconds
+         || atSeconds > pos.getEnd().inSeconds() - minClipSeconds)
+        return Result::fail ("The split point must be inside the clip");
+
+    auto* track = clip->getClipTrack();
+    auto* right = track != nullptr ? track->splitClip (*clip, te::TimePosition::fromSeconds (atSeconds)) : nullptr;
+    impl->clearEngineUndoHistory();
+
+    if (right == nullptr)
+        return Result::fail ("Could not split the clip");
+
+    rightClipId = right->itemID.getRawID();
+    return Result::ok();
 }
 
 Result EditSession::restoreClip (const EditItemSnapshot& snapshot)

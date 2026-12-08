@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace aurora::desktop
@@ -31,6 +32,7 @@ struct TimelineContent
         juce::String name;
         juce::File source;
         double startSeconds = 0.0, lengthSeconds = 0.0, offsetSeconds = 0.0;
+        double sourceSeconds = 0.0;   ///< offset + length may not exceed this (trim limit)
     };
 
     std::vector<Track> tracks;
@@ -65,14 +67,17 @@ private:
     std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
 };
 
-/** The multitrack timeline of the Arrange workspace (M2a): track headers with
+/** The multitrack timeline of the Arrange workspace: track headers with
     mute, solo and delete, a bar ruler, clips with their waveforms, the
-    playback position, zoom and scrolling.
+    playback position, zoom and scrolling (M2a); selecting, dragging, trimming
+    clips and dropping audio files (M2b). A drag only shows a preview; the
+    change is reported once, when the mouse is released, so it is one command.
 
     Pure view, like TransportBar: it shows the content it is given and reports
     what the user wants through the callbacks; AppController turns those into
     commands. */
 class ArrangeView final : public juce::Component,
+                          public juce::FileDragAndDropTarget,
                           private juce::ScrollBar::Listener,
                           private juce::ChangeListener
 {
@@ -84,8 +89,35 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
-    /** The user clicked the ruler or a lane at this time. */
+    /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
+    /** A clip was dragged to another time and/or track. */
+    std::function<void (juce::uint64 clipId, juce::uint64 trackId, double startSeconds)> onMoveClip;
+    /** A clip's left or right edge was dragged. */
+    std::function<void (juce::uint64 clipId, double startSeconds, double lengthSeconds)> onTrimClip;
+    /** Audio files were dropped: onto a track (trackId), or below the last one (trackId 0: new tracks). */
+    std::function<void (const juce::StringArray& files, juce::uint64 trackId, double startSeconds)> onFilesDropped;
+
+    /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
+    juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
+    void setSelectedClipId (juce::uint64);
+
+    /** Hold Alt while dragging to turn this off: clip edges snap to beats
+        within this many pixels. */
+    static constexpr float snapPixels = 8.0f;
+
+    /** Nearest beat to `seconds` if it is within snapPixels, else `seconds`. */
+    double snapToBeat (double seconds) const;
+
+    // FileDragAndDropTarget
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int x, int y) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+    /** Which track a y position in the lanes is over; -1 below the last track. */
+    int trackIndexAtLaneY (int y) const;
 
     void setContent (const TimelineContent&);
     const TimelineContent& getContent() const noexcept   { return content; }
@@ -145,6 +177,8 @@ private:
     double viewStartSeconds = 0.0;
     int scrollY = 0;
     double playheadSeconds = 0.0;
+    juce::uint64 selectedClipId = 0;
+    std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
     juce::TextButton addTrackButton { "+ Track" }, zoomOutButton { "-" }, zoomInButton { "+" };
     std::unique_ptr<Ruler> ruler;

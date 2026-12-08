@@ -45,6 +45,7 @@ struct AudioClipInfo
     double lengthSeconds = 0.0;
     TrackId trackId = 0;
     double offsetSeconds = 0.0;      ///< where in the source file the clip starts playing
+    double sourceSeconds = 0.0;      ///< playable length of the source: offset + length never exceeds it
 };
 
 /** A saved copy of one track (with its clips) or one clip, ids included, so
@@ -183,6 +184,10 @@ public:
         On success returns the clip's id; on failure nothing is changed. */
     core::Result insertAudioClip (const juce::File&, double startSeconds, ClipId& newClipId);
 
+    /** Adds a clip of the whole file to an existing track at startSeconds
+        (other clips on the track stay; overlapping clips both play). */
+    core::Result insertAudioClipOnTrack (const juce::File&, TrackId, double startSeconds, ClipId& newClipId);
+
     /** Removes the clip and, if it is then empty, the track it was on.
         Returns false if no such clip exists. */
     bool removeAudioClip (ClipId);
@@ -227,6 +232,26 @@ public:
 
     /** Removes one clip; its track stays, even if empty. Returns false if there is no such clip. */
     bool removeClip (ClipId);
+
+    //==============================================================================
+    // Clip editing (called by commands only, see AudioClipCommands.h). All
+    // fail without changing anything if the clip or track does not exist or
+    // the values are out of range.
+
+    /** Shortest clip a trim or split may leave. */
+    static constexpr double minClipSeconds = 0.01;
+
+    /** Moves the clip to startSeconds (>= 0) on the given track (may be its own). */
+    core::Result moveClip (ClipId, TrackId, double startSeconds);
+
+    /** Sets the clip's start and length; the audio stays where it is in time
+        (trimming the start moves the offset into the file along with it).
+        The result must lie inside the source: offset >= 0, offset + length <= sourceSeconds. */
+    core::Result trimClip (ClipId, double startSeconds, double lengthSeconds);
+
+    /** Splits the clip at atSeconds into two clips; the right part gets a new id.
+        atSeconds must leave at least minClipSeconds on both sides. */
+    core::Result splitClip (ClipId, double atSeconds, ClipId& rightClipId);
 
     /** Puts a clip from snapshotClip() back on its track, with the same id,
         replacing the clip with that id if it exists (e.g. after a move or
