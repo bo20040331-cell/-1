@@ -65,6 +65,10 @@ public:
         Calls `proceed` only if the user did not cancel (and saving worked). */
     void confirmDiscardChanges (std::function<void()> proceed);
 
+    /** First finishes a fader drag or a recording (the take is kept as an undo
+        step), then tells whether confirmDiscardChanges() would ask. */
+    bool needsDiscardConfirmation();
+
     bool isPlaying() const;
 
     /** Set by the smoke test so that no message box appears (errors still go to the status bar). */

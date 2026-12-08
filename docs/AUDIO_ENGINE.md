@@ -34,7 +34,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - Transport Bar 右側的 MASTER 推桿調整總音量（見上方 `SetMasterVolumeCommand`）；Undo/Redo、開檔後推桿會跟著更新。
 - File > Export WAV（Ctrl+E）：選檔名後呼叫 `AppController::exportWavFile`，取樣率用目前音訊裝置的設定（沒有裝置時 48 kHz），24 bit。空專案時這個選項是灰的。
 - File > Audio Settings 開啟 JUCE 的裝置選擇視窗（輸出與輸入）。開啟的每個輸入（或立體聲對）出現在 Transport > Recording Input。
-- Rec 按鈕／Transport > Record（R）開始與停止錄音；錄音中按空白鍵也會停止並保留。錄音中執行其他命令（Ctrl+S、Ctrl+Z、New、Open、關閉）會先停止錄音並加入錄好的片段。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
+- Rec 按鈕／Transport > Record（R）開始與停止錄音；錄音中按空白鍵也會停止並保留。錄音中執行其他命令（Ctrl+S、Ctrl+Z、New、Open、關閉）會先停止錄音並加入錄好的片段（一個 Undo 步驟）；所以錄音中按 Ctrl+Z 會移除剛錄的這段，錄音中關閉或 New／Open 會詢問是否存檔（`AppController::needsDiscardConfirmation`）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
 ## 測試
 

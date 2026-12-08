@@ -52,5 +52,5 @@
 ## M1d 交付紀錄
 
 - 已完成：Transport Bar 的 Rec 按鈕與 Transport > Record（R 鍵）；Transport > Recording Input 選擇輸入；File > Audio Settings 可開啟輸入（最多一組立體聲）。錄音時既有的軌道照常播放（疊錄），輸入監聽關閉（避免喇叭回授）。按 R 或空白鍵停止：錄好的檔案以 `ImportAudioClipCommand` 放在新音軌的錄音起點，整次錄音是一個 Undo 步驟（「Record」）。已存檔的專案直接錄進 `<專案>/audio/`，未存檔的錄進「文件/AURORA/Recordings」，存檔時複製進專案。錄音中按 Ctrl+S、Ctrl+Z、New、Open、關閉等，會先停止錄音並保留錄好的內容。
-- 驗證方式：雲端 Linux 編譯、64 個測試（M1c 的 62 個＋2 個錄音測試：用虛擬音效卡（Tracktion 的 HostedAudioDeviceInterface）輸入正弦波，確認錄出的檔案長度、能播出、能 Undo/Redo）、冒煙測試（以 UI 命令從頭到尾錄一段、錄音中不會在內容結尾自動停止、Undo/Redo、錄音中存檔會保留錄音）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（雲端沒有麥克風，能否真的錄到聲音只能實機確認）。
+- 驗證方式：雲端 Linux 編譯、64 個測試（M1c 的 62 個＋2 個錄音測試：用虛擬音效卡（Tracktion 的 HostedAudioDeviceInterface）輸入正弦波，確認錄出的檔案長度、能播出、能 Undo/Redo）、冒煙測試（以 UI 命令從頭到尾錄一段、錄音中不會在內容結尾自動停止、Undo/Redo、錄音中存檔會保留錄音；Codex 審查後補上：錄音中按 Ctrl+Z 會先加入這段錄音再由同一次 Undo 移除、錄音中關閉／New／Open 會先停止並保留錄音、關閉時因此會詢問是否存檔）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（雲端沒有麥克風，能否真的錄到聲音只能實機確認）。
 - 刻意未做：輸入監聽（耳機聽自己）、錄音電平表、Punch in/out、循環錄音、MIDI 錄音（M3）、選擇錄到哪一軌（M2 時間軸）。

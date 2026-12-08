@@ -327,6 +327,33 @@ private:
                 feed (0.5);
                 check (commands.invokeDirectly (AppController::saveProject, false) && ! controller->isRecording()
                          && editSession->getNumAudioTracks() == 2 && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+
+                // Ctrl+Z while recording: the take is added first, then that Undo removes it.
+                check (controller->toggleRecording().wasOk(), "record before Undo");
+                feed (0.5);
+                check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
+                         && editSession->getNumAudioTracks() == 2 && document->getCommandBus().canRedo(), "undo while recording removes the new take");
+                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 3, "redo the take");
+
+                // Quit/New/Open while recording: the take is kept, so the unsaved-changes question is asked.
+                check (document->save().wasOk() && ! document->hasUnsavedChanges(), "saved before quit test");
+                check (controller->toggleRecording().wasOk(), "record before quit");
+                feed (0.5);
+                check (controller->needsDiscardConfirmation() && ! controller->isRecording()
+                         && editSession->getNumAudioTracks() == 4, "quit while recording stops, keeps the take and asks to save");
+
+                // Open while recording (after the user chose not to save): recording stops, the project opens.
+                check (controller->toggleRecording().wasOk(), "record before Open");
+                feed (0.5);
+                check (controller->openProjectFolder (recProject).wasOk() && ! controller->isRecording()
+                         && editSession->getNumAudioTracks() == 3 && ! document->hasUnsavedChanges(), "Open while recording stops and opens the saved project");
+
+                // New while recording (after the user chose not to save): recording stops, the project is empty.
+                check (controller->toggleRecording().wasOk(), "record before New");
+                feed (0.5);
+                controller->startNewProject();
+                check (! controller->isRecording() && editSession->getNumAudioTracks() == 0
+                         && ! view.getTransportBar().isShowingRecording(), "New while recording stops and empties the project");
             }
             controller->startNewProject();
 

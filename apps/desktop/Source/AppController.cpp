@@ -527,11 +527,15 @@ void AppController::openAudioSettings()
 }
 
 //==============================================================================
+bool AppController::needsDiscardConfirmation()
+{
+    finishPendingEdit();   // quit/New/Open during a fader drag or a recording: count it as a change
+    return document.hasUnsavedChanges();
+}
+
 void AppController::confirmDiscardChanges (std::function<void()> proceed)
 {
-    finishPendingEdit();   // quit/New/Open during a fader drag: count the drag as a change
-
-    if (! document.hasUnsavedChanges())
+    if (! needsDiscardConfirmation())
     {
         proceed();
         return;
