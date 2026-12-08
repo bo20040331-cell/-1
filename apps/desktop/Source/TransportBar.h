@@ -8,7 +8,8 @@
 namespace aurora::desktop
 {
 
-/** Play/Stop, playback position, tempo (double-click to edit) and time signature.
+/** Play/Stop, playback position, tempo (double-click to edit), time signature
+    and the master volume fader.
 
     Pure view: it shows what it is told and reports user intent through
     the callbacks. It never changes the project itself. */
@@ -20,6 +21,19 @@ public:
     std::function<void()> onPlayStopClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
+
+    /** Master volume fader (dB). A drag is reported as start, values, end so the
+        controller can make it one undo step. Changes that are not drags (typing
+        into the box, double-click back to 0 dB, arrow keys) come as a value
+        without start/end. */
+    std::function<void()> onMasterVolumeDragStarted;
+    std::function<void (float db)> onMasterVolumeChanged;
+    std::function<void()> onMasterVolumeDragEnded;
+
+    /** Shows the level without reporting it as a change. */
+    void setMasterVolumeDb (float db);
+    float getMasterVolumeDb() const              { return (float) masterVolume.getValue(); }
+    juce::Slider& getMasterVolumeSlider() noexcept { return masterVolume; }
 
     void setPlaying (bool);
     void setTempoText (const juce::String& bpmText);
@@ -34,6 +48,8 @@ public:
 private:
     juce::TextButton playStopButton { "Play" };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
+    juce::Label masterCaption { {}, "MASTER" };
+    juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)
 };

@@ -1,4 +1,4 @@
-# 音訊引擎（M1b 現況）
+# 音訊引擎（M1c 現況）
 
 AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在 `cmake/AuroraDependencies.cmake`）。本文件說明 AURORA 如何包裝它。
 
@@ -10,6 +10,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 |---|---|
 | `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列、`getAudioDeviceManager()`（JUCE 型別）給音訊設定視窗與裝置變更通知；Tracktion Engine 本身只能經由私有的 `EngineHostAccess`（`src/EngineHostImpl.h`）取得。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
 | `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的 `insertAudioClip`／`removeAudioClip`。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
+| `SetMasterVolumeCommand` | 命令名稱 `set_master_volume`（`MixerCommands.h`）。驗證範圍 -60 到 +6 dB；`apply()` 記下原本的值再設定 Edit 的總音量；`revert()` 還原。推桿拖動時 `AppController` 開一個 CommandBus 交易，拖動中的每個值都是一個命令，放開時 commit，所以一次拖動只有一個 Undo 步驟。 |
 | `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除該片段與變空的音軌。 |
 
 ## 規則
@@ -20,6 +21,8 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **Tempo、拍號以 `ProjectSettings` 為準。** `AppController` 在專案每次變更（含 Undo/Redo）後呼叫 `applySettings`，把值複製到 Edit。
 - **開著的 Edit 一律使用絕對路徑；只有寫出去的 `edit.tracktionedit` 使用相對路徑。** 細節見 PROJECT_FORMAT.md。
 - **存檔與開檔（`ProjectContent`）**：`saveContent` 在 Edit 狀態的**副本**上改寫路徑、複製聲音（相同內容沿用）、原子寫入 `edit.tracktionedit`，開著的 Edit 完全不變，所以存檔不需要經過 CommandBus；`loadContent` 先讀成新的 Edit（相對路徑轉成絕對路徑），成功才停止並換掉舊的，失敗時舊的照常播放；`writeSnapshot` 寫自動存檔用的副本（絕對路徑、不複製、不改目前的 Edit）。
+- **總音量**：Tracktion Edit 的 master volume 外掛。新 Edit 從 0 dB 開始（`defaultMasterVolumedB = 0`）。值存在 `edit.tracktionedit` 裡，所以隨專案存檔、開檔。只由 `SetMasterVolumeCommand` 修改。
+- **輸出 WAV（`exportWav`）**：用 `tracktion::Renderer::renderToFile` 離線渲染 0 秒到最後一個片段結尾，`useMasterPlugins = true`（包含總音量，也就是聽到的聲音）。先寫成目標旁邊的暫存檔，成功才搬到目標檔名，失敗時不留下半個檔案、也不破壞原本的檔案。空專案、取樣率或位元深度不合法時拒絕。輸出不改變專案，所以不是命令。會停止播放；在 UI 執行緒同步完成（還沒有進度視窗）。
 - **`resolveImportFile`**：匯入命令的 Redo 若原始檔已被刪除，改用上次存檔時複製進專案的檔案。
 
 ## 播放（AppController）
@@ -27,6 +30,8 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - Play/Stop（空白鍵）呼叫 `EditSession::playFromStartIfAtEnd()`／`stop()`；從結尾或結尾之後按 Play 會從頭開始。
 - 每秒 30 次的 UI 計時器呼叫 `AppController::updateTransport()`：`EditSession::stopIfPastEnd()` 在播到最後一個片段結尾時自動停止，然後更新 Transport Bar 的位置。
 - Go to Start（Home）把位置移回 0。
+- Transport Bar 右側的 MASTER 推桿調整總音量（見上方 `SetMasterVolumeCommand`）；Undo/Redo、開檔後推桿會跟著更新。
+- File > Export WAV（Ctrl+E）：選檔名後呼叫 `AppController::exportWavFile`，取樣率用目前音訊裝置的設定（沒有裝置時 48 kHz），24 bit。空專案時這個選項是灰的。
 - File > Audio Settings 開啟 JUCE 的裝置選擇視窗（目前只有輸出；錄音輸入在 M1c）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
 ## 測試
@@ -34,6 +39,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
 
 - 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
+- **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。
@@ -41,5 +47,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 ## 限制
 
 - 雲端與 CI 都沒有音效卡：能否從喇叭聽到聲音，只能由開發者在 Windows 實機確認。
-- 錄音、輸出 WAV、總音量（M1c）尚未完成。
+- 錄音（M1d）尚未完成。
+- `measureOutputPeak` 量的是各軌混合後、套用總音量**之前**的聲音；要確認最後聽到的聲音請用 `exportWav`。
+- 輸出 WAV 沒有進度視窗也不能取消，長的專案輸出時介面會停住直到完成。
 - 存檔時複製大型聲音檔是在 UI 執行緒同步進行，介面會短暫停頓。

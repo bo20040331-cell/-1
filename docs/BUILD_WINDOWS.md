@@ -75,6 +75,14 @@ echo $LASTEXITCODE   # 0 表示成功
 5. 自動存檔：匯入一個檔案但**不要存檔**，等一分多鐘，然後用工作管理員「結束工作」強制關閉 AURORA。重新開啟時會問「Restore unsaved work?」，選 Yes，剛才的片段回來了，標題有 `*`；按 `Ctrl+S` 存檔。
 6. 正常關閉 AURORA 後再開啟，不應該出現還原提示。
 
+## M1c 驗收步驟
+
+1. 匯入一個聲音檔，按空白鍵播放。拖動 Transport Bar 右邊的 **MASTER** 推桿：往左聲音變小，往右變大，右邊數字顯示 dB。雙擊推桿回到 0 dB。
+2. 放開推桿後 `Ctrl+Z`：音量回到拖動前的位置（整個拖動只算一步）；`Ctrl+Y` 再回來。
+3. 把總音量調到例如 -10 dB，`Ctrl+S` 存檔，`Ctrl+N` 再 `Ctrl+O` 打開：推桿還在 -10 dB。
+4. `Ctrl+E`（File > Export WAV）選位置和檔名，狀態列顯示「Exported ...」。用 Windows 內建播放器打開這個 WAV：聽到的內容和 AURORA 播放的一樣，音量也反映總音量；長度從 0 秒到最後一個片段結尾。
+5. 開新的空專案時，File > Export WAV 是灰的（沒有東西可以輸出）。
+
 ## 常見問題
 
 - **找不到編譯器 / generator**：確認已安裝 Visual Studio 的 C++ 工作負載。

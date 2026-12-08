@@ -44,7 +44,8 @@ public:
         showAIStudio,
         importAudio,
         audioSettings,
-        goToStart
+        goToStart,
+        exportWav
     };
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
@@ -68,6 +69,14 @@ public:
     /** Imports an audio file as a clip on a new track through ImportAudioClipCommand
         (undoable). Used by File > Import Audio and by the smoke test. */
     core::Result importAudioFile (const juce::File&);
+
+    /** Sets the master volume through SetMasterVolumeCommand (undoable).
+        Used by the fader (outside a drag) and by the smoke test. */
+    core::Result setMasterVolume (float db);
+
+    /** Renders the project into a WAV file (File > Export WAV), at the audio
+        device's sample rate (48 kHz if none), 24 bit. Stops playback. */
+    core::Result exportWavFile (const juce::File&);
 
     /** New project without asking about unsaved changes (File > New asks first). */
     void startNewProject();
@@ -125,6 +134,9 @@ private:
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
     void togglePlayStop();
+    void exportWavWithChooser();
+    void beginMasterVolumeDrag();
+    void endMasterVolumeDrag();
 
     void createNewProject();
     void openProjectWithChooser();
@@ -138,6 +150,7 @@ private:
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::FileChooser> fileChooser;
     bool shownAsPlaying = false;
+    bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot

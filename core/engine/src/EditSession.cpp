@@ -54,6 +54,7 @@ namespace
         options.role = te::Edit::forEditing;
         options.numAudioTracks = 0;          // tracks are created by commands
         options.numUndoLevelsToStore = 1;    // undo is AURORA's CommandBus, not Tracktion's
+        options.defaultMasterVolumedB = 0.0f; // Tracktion's default is -3 dB; AURORA starts neutral
 
         auto edit = te::Edit::createEdit (std::move (options));
         if (edit != nullptr)
@@ -497,6 +498,80 @@ float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
                                                           te::TimePosition::fromSeconds (endSeconds) },
                                                         allTracks, 512, 44100.0);
     return stats.peak;
+}
+
+//==============================================================================
+float EditSession::getMasterVolumeDb() const
+{
+    auto vol = impl->edit->getMasterVolumePlugin();
+    return vol != nullptr ? vol->getVolumeDb() : 0.0f;
+}
+
+Result EditSession::setMasterVolumeDb (float db)
+{
+    if (! std::isfinite (db) || db < minMasterVolumeDb || db > maxMasterVolumeDb)
+        return Result::fail ("Master volume must be between " + std::to_string ((int) minMasterVolumeDb)
+                             + " dB and +" + std::to_string ((int) maxMasterVolumeDb) + " dB");
+
+    auto vol = impl->edit->getMasterVolumePlugin();
+    if (vol == nullptr)
+        return Result::fail ("The project has no master volume");
+
+    vol->setVolumeDb (db);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+//==============================================================================
+Result EditSession::exportWav (const juce::File& target, const ExportOptions& options)
+{
+    if (target == juce::File() || target.isDirectory())
+        return Result::fail ("Choose a file name to export to");
+
+    if (! (options.sampleRate >= 8000.0 && options.sampleRate <= 384000.0))
+        return Result::fail ("Unsupported sample rate for export");
+
+    if (options.bitDepth != 16 && options.bitDepth != 24 && options.bitDepth != 32)
+        return Result::fail ("Export bit depth must be 16, 24 or 32");
+
+    const auto end = getContentEndSeconds();
+    if (end <= 0.0)
+        return Result::fail ("The project is empty; import some audio before exporting");
+
+    if (! target.getParentDirectory().createDirectory())
+        return Result::fail ("Could not create the folder " + toUtf8 (target.getParentDirectory()));
+
+    auto& edit = *impl->edit;
+    const auto temp = target.getSiblingFile (target.getFileNameWithoutExtension() + ".aurora-export.tmp.wav");
+    temp.deleteFile();
+
+    te::Renderer::Parameters params (edit);
+    params.destFile = temp;
+    params.audioFormat = impl->engine.getAudioFileFormatManager().getWavFormat();
+    params.bitDepth = options.bitDepth;
+    params.sampleRateForAudio = options.sampleRate;
+    params.blockSizeForAudio = 512;
+    params.time = { te::TimePosition(), te::TimePosition::fromSeconds (end) };
+    params.tracksToDo.setRange (0, te::getAllTracks (edit).size(), true);
+    params.usePlugins = true;
+    params.useMasterPlugins = true;    // includes the master volume: export what you hear
+    params.checkNodesForAudio = false; // a silent project still exports (as silence)
+
+    const auto written = te::Renderer::renderToFile ("AURORA export", params);
+
+    if (written != temp || ! temp.existsAsFile())
+    {
+        temp.deleteFile();
+        return Result::fail ("Could not render the project to " + toUtf8 (target));
+    }
+
+    if (! temp.moveFileTo (target))
+    {
+        temp.deleteFile();
+        return Result::fail ("Could not write " + toUtf8 (target));
+    }
+
+    return Result::ok();
 }
 
 } // namespace aurora::engine

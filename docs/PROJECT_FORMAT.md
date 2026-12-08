@@ -17,6 +17,8 @@ MySong.aurora/
 
 - `project.json` 由 `core/project` 的 `ProjectFile` 讀寫；`edit.tracktionedit` 與 `audio/` 由 `core/engine` 的 `EditSession` 透過 `ProjectContent` 介面讀寫。`ProjectDocument` 先寫 Edit 再寫 `project.json`；開檔時兩者都讀取成功才取代目前的專案。
 - Tempo 與拍號以 `project.json` 為準，開檔後複製到 Edit。
+- 總音量（M1c）存在 `edit.tracktionedit` 裡（Tracktion 的 master volume），不在 `project.json`；不需要改格式版本。M1c 之前存的專案保留當時的總音量（Tracktion 預設 -3 dB），新專案從 0 dB 開始。
+- 輸出的 WAV 檔由使用者選擇位置，不放進專案資料夾。
 - 藍圖第 8 節中的 `midi/`、`plugins/`、`cache/`、`exports/` 等資料夾，在對應功能第一次需要時才建立，不預先建立空資料夾。
 
 ## 聲音檔與相對路徑

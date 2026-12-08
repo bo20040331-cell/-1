@@ -5,6 +5,7 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/MixerCommands.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectFile.h"
 
@@ -65,6 +66,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
+    transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
+    transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
+    transport.onMasterVolumeDragEnded = [this] { endMasterVolumeDrag(); };
 
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
     {
@@ -102,6 +106,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 AppController::~AppController()
 {
     stopTimer();
+    endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
     view.removeKeyListener (commandManager.getKeyMappings());
     commandManager.setFirstCommandTarget (nullptr);
@@ -126,6 +131,8 @@ void AppController::refreshViews()
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
     shownAsPlaying = session.isPlaying();
     transport.setPlaying (shownAsPlaying);
+    if (! masterDragOpen)
+        transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
     juce::StringArray clipLines;
     for (const auto& clip : session.getAudioClips())
@@ -168,6 +175,93 @@ void AppController::setTempoFromText (const juce::String& text)
         view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
 
     refreshViews();   // shows the current tempo again if the edit was rejected
+}
+
+core::Result AppController::setMasterVolume (float db)
+{
+    if (std::abs (db - session.getMasterVolumeDb()) < 0.01f)
+        return core::Result::ok();   // no change: no undo step
+
+    const auto result = document.execute (std::make_unique<engine::SetMasterVolumeCommand> (session, db));
+    if (result.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        if (! document.getCommandBus().isInTransaction())
+            masterDragOpen = false;   // the bus rolled the drag back and closed it
+    }
+
+    if (! masterDragOpen)
+        refreshViews();   // during a drag the fader already shows the value
+    return result;
+}
+
+void AppController::beginMasterVolumeDrag()
+{
+    auto& bus = document.getCommandBus();
+    if (masterDragOpen || bus.isInTransaction())
+        return;
+
+    masterDragOpen = bus.beginTransaction ("Set Master Volume").wasOk();
+}
+
+void AppController::endMasterVolumeDrag()
+{
+    if (! masterDragOpen)
+        return;
+
+    masterDragOpen = false;
+    // A drag that ended where it started applied nothing: commitTransaction
+    // then adds no undo step.
+    if (const auto r = document.getCommandBus().commitTransaction(); r.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+    else
+        view.showStatusMessage ("Master volume " + juce::String (session.getMasterVolumeDb(), 1) + " dB");
+
+    refreshViews();
+}
+
+core::Result AppController::exportWavFile (const juce::File& target)
+{
+    session.stop();
+
+    engine::ExportOptions options;
+    if (auto* device = session.getEngineHost().getAudioDeviceManager().getCurrentAudioDevice())
+        if (const auto rate = device->getCurrentSampleRate(); rate > 0.0)
+            options.sampleRate = rate;
+
+    view.showStatusMessage ("Exporting " + target.getFileName() + "...");
+    const auto result = session.exportWav (target, options);
+    refreshViews();
+    reportResult (result, "Exported " + target.getFileName() + " (" + juce::String (options.sampleRate / 1000.0, 1) + " kHz, 24 bit)");
+    return result;
+}
+
+void AppController::exportWavWithChooser()
+{
+    if (session.getContentEndSeconds() <= 0.0)
+    {
+        reportResult (core::Result::fail ("The project is empty; import some audio before exporting"), {});
+        return;
+    }
+
+    const auto suggested = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                               .getChildFile (juce::File::createLegalFileName (projectLabel (document)) + ".wav");
+
+    fileChooser = std::make_unique<juce::FileChooser> ("Export WAV", suggested, "*.wav");
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this] (const juce::FileChooser& chooser)
+    {
+        auto target = chooser.getResult();
+        if (target == juce::File())
+            return;   // cancelled
+
+        if (! target.hasFileExtension ("wav"))
+            target = target.withFileExtension ("wav");
+
+        (void) exportWavFile (target);   // reports its own result
+    });
 }
 
 void AppController::togglePlayStop()
@@ -499,7 +593,8 @@ void AppController::reportResult (const core::Result& result, const juce::String
 void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
-                         showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart });
+                         showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
+                         exportWav });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -554,6 +649,11 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
             info.addDefaultKeypress ('i', cmd);
             break;
+        case exportWav:
+            info.setInfo ("Export WAV...", "Render the whole project into a WAV file", "File", 0);
+            info.setActive (session.getContentEndSeconds() > 0.0);
+            info.addDefaultKeypress ('e', cmd);
+            break;
         case audioSettings:
             info.setInfo ("Audio Settings...", "Choose the output device, sample rate and buffer size", "File", 0);
             info.addDefaultKeypress (',', cmd);
@@ -604,6 +704,7 @@ bool AppController::perform (const InvocationInfo& info)
             refreshPosition();
             return true;
         case importAudio:   importAudioWithChooser(); return true;
+        case exportWav:     exportWavWithChooser(); return true;
         case audioSettings: openAudioSettings(); return true;
 
         case showArrange:
@@ -639,6 +740,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, saveProjectAs);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, importAudio);
+            menu.addCommandItem (&commandManager, exportWav);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, audioSettings);
            #if ! JUCE_MAC

@@ -32,6 +32,13 @@ struct AudioClipInfo
     double lengthSeconds = 0.0;
 };
 
+/** Format of an exported WAV file (EditSession::exportWav). */
+struct ExportOptions
+{
+    double sampleRate = 48000.0;   ///< 44100, 48000, 88200, 96000 ...
+    int bitDepth = 24;             ///< 16, 24 or 32 (float)
+};
+
 /** Wraps the Tracktion Edit of the open project (AGENTS.md §12).
 
     - The Edit is the engine-side model: audio tracks, clips, tempo and the
@@ -143,9 +150,36 @@ public:
     double getContentEndSeconds() const;
 
     /** Renders [start, end) of the Edit offline (no audio device needed) and
-        returns the peak sample magnitude, about 0 for silence. Blocks the
-        calling thread; never call it from the audio thread. */
+        returns the peak sample magnitude of the track mix, about 0 for
+        silence. The master volume is NOT applied (use exportWav() to hear the
+        final mix). Blocks the calling thread; never call it from the audio thread. */
     float measureOutputPeak (double startSeconds, double endSeconds);
+
+    //==============================================================================
+    // Master volume (set by SetMasterVolumeCommand only)
+
+    static constexpr float minMasterVolumeDb = -60.0f;
+    static constexpr float maxMasterVolumeDb = 6.0f;
+
+    /** The Edit's master volume in dB. New projects start at 0 dB. Saved with the
+        project (it is part of the Edit). */
+    float getMasterVolumeDb() const;
+
+    /** Fails, changing nothing, if db is not finite or outside
+        [minMasterVolumeDb, maxMasterVolumeDb]. */
+    core::Result setMasterVolumeDb (float db);
+
+    //==============================================================================
+    // Export
+
+    /** Renders the whole project (0 to the end of the last clip) offline, with
+        the master volume, into a WAV file. The file is written next to `target`
+        under a temporary name and only then moved over `target`, so a failed
+        export never leaves a half-written file or damages an existing one.
+        Fails on an empty project or invalid options. Stops playback. Blocks the
+        message thread until done (a progress window comes later). Changes
+        nothing in the project, so it is not a command. */
+    core::Result exportWav (const juce::File& target, const ExportOptions& = {});
 
 private:
     struct Impl;   // Tracktion Engine reference, the Edit, saved copies (EditSession.cpp)

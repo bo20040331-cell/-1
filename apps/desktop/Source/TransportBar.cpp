@@ -12,7 +12,7 @@ TransportBar::TransportBar()
     playStopButton.onClick = [this] { if (onPlayStopClicked) onPlayStopClicked(); };
     addAndMakeVisible (playStopButton);
 
-    for (auto* caption : { &tempoCaption, &timeSigCaption })
+    for (auto* caption : { &tempoCaption, &timeSigCaption, &masterCaption })
     {
         caption->setFont (juce::FontOptions (11.0f));
         caption->setColour (juce::Label::textColourId, theme::dimText);
@@ -35,6 +35,26 @@ TransportBar::TransportBar()
     positionValue.setTooltip ("Playback position (minutes:seconds)");
     positionValue.setText ("0:00.000", juce::dontSendNotification);
     addAndMakeVisible (positionValue);
+
+    // Range must match EditSession::minMasterVolumeDb / maxMasterVolumeDb.
+    masterVolume.setRange (-60.0, 6.0, 0.1);
+    masterVolume.setSkewFactorFromMidPoint (-12.0);   // more room near 0 dB
+    masterVolume.setDoubleClickReturnValue (true, 0.0);
+    masterVolume.setTextValueSuffix (" dB");
+    masterVolume.setNumDecimalPlacesToDisplay (1);
+    masterVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
+    masterVolume.setTooltip ("Master volume (double-click: back to 0 dB)");
+    masterVolume.setValue (0.0, juce::dontSendNotification);
+    masterVolume.setColour (juce::Slider::thumbColourId, theme::accent);
+    masterVolume.onDragStart = [this] { if (onMasterVolumeDragStarted) onMasterVolumeDragStarted(); };
+    masterVolume.onValueChange = [this] { if (onMasterVolumeChanged) onMasterVolumeChanged ((float) masterVolume.getValue()); };
+    masterVolume.onDragEnd = [this] { if (onMasterVolumeDragEnded) onMasterVolumeDragEnded(); };
+    addAndMakeVisible (masterVolume);
+}
+
+void TransportBar::setMasterVolumeDb (float db)
+{
+    masterVolume.setValue (db, juce::dontSendNotification);
 }
 
 void TransportBar::setPlaying (bool playing)
@@ -85,6 +105,10 @@ void TransportBar::resized()
 
     timeSigCaption.setBounds (area.removeFromLeft (44));
     timeSigValue.setBounds (area.removeFromLeft (60));
+    area.removeFromLeft (16);
+
+    masterCaption.setBounds (area.removeFromLeft (60));
+    masterVolume.setBounds (area.removeFromLeft (220));
 }
 
 } // namespace aurora::desktop
