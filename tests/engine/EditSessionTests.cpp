@@ -567,3 +567,27 @@ TEST_CASE ("Saving again after the original was deleted keeps using the project 
     REQUIRE (recovered.loadContent (toPath (snapshot), 2).wasOk());
     CHECK (recovered.getMissingAudioFiles().empty());
 }
+
+TEST_CASE ("Redo finds the audio after the original and the first project are deleted (Save As)", "[engine][project][commands]")
+{
+    TempFolder temp;
+    const auto wav = writeSineWav (temp.folder.getChildFile ("outside/hat.wav"), 0.5);
+    const auto first = temp.folder.getChildFile ("A.aurora");
+    const auto second = temp.folder.getChildFile ("B.aurora");
+
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    REQUIRE (session.saveContent (toPath (first)).wasOk());
+    REQUIRE (wav.deleteFile());
+
+    REQUIRE (session.saveContent (toPath (second)).wasOk());   // Save As: copies A's copy into B
+    REQUIRE (second.getChildFile ("audio/hat.wav").existsAsFile());
+    REQUIRE (first.deleteRecursively());
+
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.redo().wasOk());
+    REQUIRE (session.getAudioClips().size() == 1);
+    CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == second.getChildFile ("audio/hat.wav"));
+    CHECK (session.getMissingAudioFiles().empty());
+}

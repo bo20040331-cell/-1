@@ -28,9 +28,10 @@ struct EditSession::Impl
     te::Engine& engine;
     std::unique_ptr<te::Edit> edit;
 
-    /** Original file (full path) -> its copy inside the project, from the last
-        successful saves. Lets a Redo of an import find the audio after the
-        original was deleted. Cleared when the Edit is replaced. */
+    /** Source file (full path) -> the copy a successful save made of it. After a
+        Save As this chains (original -> copy in A -> copy in B), so a Redo of an
+        import finds the audio even after the original and project A are gone.
+        Cleared when the Edit is replaced. */
     std::map<juce::String, juce::File> savedCopies;
 
     void clearEngineUndoHistory()   { edit->getUndoManager().clearUndoHistory(); }
@@ -378,8 +379,19 @@ juce::File EditSession::resolveImportFile (const juce::File& original) const
     if (original.existsAsFile())
         return original;
 
-    if (auto it = impl->savedCopies.find (original.getFullPathName()); it != impl->savedCopies.end() && it->second.existsAsFile())
-        return it->second;
+    // Follow the chain of saves: original -> copy in project A -> copy in
+    // project B (Save As) ..., to the first copy that still exists.
+    auto current = original;
+    for (int hops = 0; hops < 32; ++hops)
+    {
+        const auto it = impl->savedCopies.find (current.getFullPathName());
+        if (it == impl->savedCopies.end())
+            break;
+
+        current = it->second;
+        if (current.existsAsFile())
+            return current;
+    }
 
     return original;
 }
