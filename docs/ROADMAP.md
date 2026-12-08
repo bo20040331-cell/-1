@@ -10,7 +10,8 @@
 | **M1b** | 把 Edit 與音訊存進 .aurora（格式 v2）、重新開啟、自動存檔與當機復原 | 完成，已合併（PR #4）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M1c** | 總音量（可 Undo、隨專案存檔）、輸出 WAV | 完成，已合併（PR #5）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M1d** | 錄音（輸入裝置、錄音軌、錄好的片段可 Undo） | 完成，已合併（PR #6）；尚未在開發者的 Windows 電腦上實機試用 |
-| M2 | Multitrack UI | 未開始 |
+| **M2a** | 多軌時間軸：新增／刪除音軌、Mute／Solo（可 Undo）、波形、縮放、播放線 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| M2b | 片段拖曳移動、修剪、分割、刪除；把檔案拖進時間軸 | 未開始 |
 | M3 | MIDI UI、內建音源 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
@@ -54,3 +55,10 @@
 - 已完成：Transport Bar 的 Rec 按鈕與 Transport > Record（R 鍵）；Transport > Recording Input 選擇輸入；File > Audio Settings 可開啟輸入（最多一組立體聲）。錄音時既有的軌道照常播放（疊錄），輸入監聽關閉（避免喇叭回授）。按 R 或空白鍵停止：錄好的檔案以 `ImportAudioClipCommand` 放在新音軌的錄音起點，整次錄音是一個 Undo 步驟（「Record」）。已存檔的專案直接錄進 `<專案>/audio/`，未存檔的錄進「文件/AURORA/Recordings」，存檔時複製進專案。錄音中按 Ctrl+S、Ctrl+Z、New、Open、關閉等，會先停止錄音並保留錄好的內容。
 - 驗證方式：雲端 Linux 編譯、64 個測試（M1c 的 62 個＋2 個錄音測試：用虛擬音效卡（Tracktion 的 HostedAudioDeviceInterface）輸入正弦波，確認錄出的檔案長度、能播出、能 Undo/Redo）、冒煙測試（以 UI 命令從頭到尾錄一段、錄音中不會在內容結尾自動停止、Undo/Redo、錄音中存檔會保留錄音；Codex 審查後補上：錄音中按 Ctrl+Z 會先加入這段錄音再由同一次 Undo 移除、錄音中關閉／New／Open 會先停止並保留錄音、關閉時因此會詢問是否存檔）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（雲端沒有麥克風，能否真的錄到聲音只能實機確認）。
 - 刻意未做：輸入監聽（耳機聽自己）、錄音電平表、Punch in/out、循環錄音、MIDI 錄音（M3）、選擇錄到哪一軌（M2 時間軸）。
+
+## M2a 交付紀錄
+
+- 已完成：Arrange 工作區換成真正的多軌時間軸（`ArrangeView`）：左側每條音軌的名稱、M（靜音）、S（獨奏）、X（刪除，右鍵選單也有）；上方以小節編號的尺規（依 Tempo 與拍號），點尺規或軌道移動播放位置；片段畫出名稱與波形（JUCE `AudioThumbnail`，在背景執行緒讀檔）；靜音或因別軌獨奏而聽不到的軌道片段變暗；播放時畫面跟著播放線翻頁；縮放（View > Zoom In／Out／Zoom to Fit，Ctrl+= ／Ctrl+- ／Ctrl+0、Ctrl+滾輪）、水平與垂直捲動。新命令 `add_track`（Edit > Add Track，Ctrl+T）、`delete_track`、`set_track_mute`、`set_track_solo`，都可 Undo/Redo，靜音與獨奏隨專案存檔。Undo／Redo 改為放回存下的音軌／片段副本（`EditItemSnapshot`），所以 id 不變，之後參照它們的命令在多次 Undo/Redo 後仍然有效（匯入也改成這樣）。AGENTS.md §15 改為每個 PR 由 Codex 在 GitHub 審查一輪，並加上「Review guidelines」。
+- 驗證方式：雲端 Linux 編譯、71 個測試（M1d 的 64 個＋7 個音軌測試：新增與插入位置、刪除後 Undo 放回原位且保留片段與靜音、靜音與獨奏以離線渲染確認聲音真的消失或只剩獨奏軌、匯入→靜音→兩次 Undo→兩次 Redo 後 id 不變、片段快照、靜音與獨奏存檔重開後保留）、冒煙測試（Ctrl+T 新增音軌、M／S／X 與 Undo、縮放、點時間軸移動位置、畫出時間軸）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做（M2b）：拖曳移動片段、修剪、分割、刪除單一片段、從檔案總管拖入檔案、選擇片段。也還沒做：音軌改名、調整軌道高度、對齊格線。
+

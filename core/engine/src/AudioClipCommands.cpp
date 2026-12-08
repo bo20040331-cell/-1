@@ -31,14 +31,23 @@ Result ImportAudioClipCommand::validate() const
 
 Result ImportAudioClipCommand::apply()
 {
-    // A Redo after the original was deleted uses the copy a save made of it.
-    return session.insertAudioClip (session.resolveImportFile (file), start, clipId);
+    // Redo: the same track and clip again. A Redo after the original was
+    // deleted uses the copy a save made of it (restoreTrack does that).
+    if (! imported.isEmpty())
+        return session.restoreTrack (imported);
+
+    if (auto r = session.insertAudioClip (session.resolveImportFile (file), start, clipId); r.failed())
+        return r;
+
+    const auto clip = session.findAudioClip (clipId);
+    trackId = clip ? clip->trackId : 0;
+    imported = session.snapshotTrack (trackId);
+    return Result::ok();
 }
 
 void ImportAudioClipCommand::revert()
 {
-    session.removeAudioClip (clipId);
-    clipId = 0;
+    session.removeTrack (trackId);
 }
 
 } // namespace aurora::engine

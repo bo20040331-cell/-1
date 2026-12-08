@@ -1,0 +1,628 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "ArrangeView.h"
+
+#include "Theme.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace aurora::desktop
+{
+
+bool TimelineContent::operator== (const TimelineContent& o) const
+{
+    auto sameTrack = [] (const Track& a, const Track& b)
+    {
+        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo;
+    };
+    auto sameClip = [] (const Clip& a, const Clip& b)
+    {
+        return a.clipId == b.clipId && a.trackIndex == b.trackIndex && a.name == b.name && a.source == b.source
+            && juce::exactlyEqual (a.startSeconds, b.startSeconds) && juce::exactlyEqual (a.lengthSeconds, b.lengthSeconds)
+            && juce::exactlyEqual (a.offsetSeconds, b.offsetSeconds);
+    };
+
+    return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
+        && std::equal (tracks.begin(), tracks.end(), o.tracks.begin(), o.tracks.end(), sameTrack)
+        && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip);
+}
+
+//==============================================================================
+WaveformCache::WaveformCache (juce::ChangeListener& l) : listener (l)
+{
+    formats.registerBasicFormats();   // WAV, AIFF, FLAC, Ogg: what File > Import Audio accepts
+}
+
+WaveformCache::~WaveformCache()
+{
+    for (auto& [path, thumb] : thumbnails)
+        thumb->removeChangeListener (&listener);
+}
+
+juce::AudioThumbnail& WaveformCache::get (const juce::File& file)
+{
+    auto& slot = thumbnails[file.getFullPathName()];
+    if (slot == nullptr)
+    {
+        // 512 samples per point: about 86 points per second at 44.1 kHz,
+        // enough for the zoom range; reading happens on the cache's thread.
+        slot = std::make_unique<juce::AudioThumbnail> (512, formats, cache);
+        slot->addChangeListener (&listener);
+        slot->setSource (new juce::FileInputSource (file));
+    }
+    return *slot;
+}
+
+void WaveformCache::keepOnly (const std::vector<juce::File>& files)
+{
+    for (auto it = thumbnails.begin(); it != thumbnails.end();)
+    {
+        const bool used = std::any_of (files.begin(), files.end(),
+                                       [&it] (const juce::File& f) { return f.getFullPathName() == it->first; });
+        if (used)
+        {
+            ++it;
+        }
+        else
+        {
+            it->second->removeChangeListener (&listener);
+            it = thumbnails.erase (it);
+        }
+    }
+}
+
+//==============================================================================
+namespace
+{
+    const juce::Colour clipColour   { 0xff2f6f68 };
+    const juce::Colour laneColour   { 0xff181b21 };
+    const juce::Colour laneAltColour { 0xff1b1e25 };
+    const juce::Colour playheadColour { 0xffffd166 };
+
+    double secondsPerBeat (const TimelineContent& c)
+    {
+        return (60.0 / std::max (1.0, c.tempoBpm)) * (4.0 / std::max (1, c.beatUnit));
+    }
+
+    double secondsPerBar (const TimelineContent& c)
+    {
+        return secondsPerBeat (c) * std::max (1, c.beatsPerBar);
+    }
+
+    /** Bars between labels so that labels are at least minPixels apart. */
+    int barLabelStep (double pixelsPerBar, double minPixels)
+    {
+        int step = 1;
+        while (pixelsPerBar * step < minPixels && step < (1 << 20))
+            step *= 2;
+        return step;
+    }
+
+    void setupButton (juce::TextButton& b)
+    {
+        b.setWantsKeyboardFocus (false);   // Space, Ctrl+Z ... stay with the main window
+    }
+}
+
+//==============================================================================
+/** Name, M (mute), S (solo) and X (delete) of one track. */
+class ArrangeView::TrackHeader final : public juce::Component
+{
+public:
+    explicit TrackHeader (ArrangeView& o) : owner (o)
+    {
+        for (auto* b : { &muteButton, &soloButton, &deleteButton })
+        {
+            setupButton (*b);
+            addAndMakeVisible (*b);
+        }
+
+        muteButton.setTooltip ("Mute this track");
+        soloButton.setTooltip ("Solo: play only soloed tracks");
+        deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
+        muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
+        soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc9b23c));
+
+        muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
+        soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
+        // Deleting rebuilds the headers, which may destroy this one: do it after the click has finished.
+        deleteButton.onClick = [this]
+        {
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ArrangeView> (&owner), id = track.trackId]
+            {
+                if (safe != nullptr && safe->onDeleteTrack)
+                    safe->onDeleteTrack (id);
+            });
+        };
+    }
+
+    void setTrack (const TimelineContent::Track& t)
+    {
+        track = t;
+        muteButton.setToggleState (t.muted, juce::dontSendNotification);
+        soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        repaint();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panel);
+        g.setColour (theme::outline);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+        g.fillRect (0, 0, 3, getHeight() - 1);
+
+        g.setColour (track.muted ? theme::dimText : theme::text);
+        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (10, 8);
+        nameArea = area.removeFromTop (22);
+        area.removeFromTop (6);
+        auto buttons = area.removeFromTop (26);
+        muteButton.setBounds (buttons.removeFromLeft (32));
+        buttons.removeFromLeft (6);
+        soloButton.setBounds (buttons.removeFromLeft (32));
+        deleteButton.setBounds (buttons.removeFromRight (28));
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            return;
+
+        juce::PopupMenu menu;
+        menu.addItem (1, "Delete Track");
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                            [safe = juce::Component::SafePointer<TrackHeader> (this)] (int result)
+        {
+            if (safe != nullptr && result == 1 && safe->owner.onDeleteTrack)
+                safe->owner.onDeleteTrack (safe->track.trackId);
+        });
+    }
+
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, deleteButton { "X" };
+
+private:
+    ArrangeView& owner;
+    TimelineContent::Track track;
+    juce::Rectangle<int> nameArea;
+};
+
+//==============================================================================
+/** Bar numbers; click or drag to move the playback position. */
+class ArrangeView::Ruler final : public juce::Component
+{
+public:
+    explicit Ruler (ArrangeView& o) : owner (o) { setWantsKeyboardFocus (false); }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panelRaised);
+
+        const auto& c = owner.content;
+        const auto barSeconds = secondsPerBar (c);
+        const auto pixelsPerBar = barSeconds * owner.pixelsPerSecond;
+        const int step = barLabelStep (pixelsPerBar, 56.0);
+        const auto beatSeconds = secondsPerBeat (c);
+        const bool showBeats = beatSeconds * owner.pixelsPerSecond >= 10.0;
+
+        const auto firstBar = (int) std::floor (owner.viewStartSeconds / barSeconds);
+        const auto lastBar = (int) std::ceil (owner.xToSeconds ((float) getWidth()) / barSeconds);
+
+        g.setFont (juce::FontOptions (12.0f));
+        for (int bar = std::max (0, firstBar); bar <= lastBar; ++bar)
+        {
+            const auto x = owner.secondsToX (bar * barSeconds);
+            if (bar % step == 0)
+            {
+                g.setColour (theme::dimText);
+                g.drawVerticalLine ((int) x, 12.0f, (float) getHeight());
+                g.setColour (theme::text);
+                g.drawText (juce::String (bar + 1), (int) x + 4, 2, 50, 14, juce::Justification::centredLeft, false);
+            }
+            else if (step <= 4)
+            {
+                g.setColour (theme::outline);
+                g.drawVerticalLine ((int) x, 18.0f, (float) getHeight());
+            }
+
+            if (showBeats)
+            {
+                g.setColour (theme::outline);
+                for (int beat = 1; beat < c.beatsPerBar; ++beat)
+                    g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds + beat * beatSeconds), 22.0f, (float) getHeight());
+            }
+        }
+
+        g.setColour (theme::outline);
+        g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+
+        const auto px = owner.secondsToX (owner.playheadSeconds);
+        juce::Path marker;
+        marker.addTriangle (px - 6.0f, 0.0f, px + 6.0f, 0.0f, px, 10.0f);
+        g.setColour (playheadColour);
+        g.fillPath (marker);
+        g.drawVerticalLine ((int) px, 0.0f, (float) getHeight());
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override  { report (e); }
+    void mouseDrag (const juce::MouseEvent& e) override  { report (e); }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        owner.handleWheel (e, w, false);
+    }
+
+private:
+    void report (const juce::MouseEvent& e)
+    {
+        if (owner.onPositionClicked)
+            owner.onPositionClicked (std::max (0.0, owner.xToSeconds ((float) e.x)));
+    }
+
+    ArrangeView& owner;
+};
+
+//==============================================================================
+/** The track lanes with clips and waveforms. */
+class ArrangeView::Lanes final : public juce::Component
+{
+public:
+    explicit Lanes (ArrangeView& o) : owner (o) { setWantsKeyboardFocus (false); }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto& c = owner.content;
+        g.fillAll (theme::background);
+
+        if (c.tracks.empty())
+        {
+            g.setColour (theme::dimText);
+            g.setFont (juce::FontOptions (15.0f));
+            g.drawText ("No tracks yet. Click \"+ Track\", or File > Import Audio (Ctrl+I) to add a clip on a new track.",
+                        getLocalBounds().reduced (20), juce::Justification::centred, true);
+            paintPlayhead (g);
+            return;
+        }
+
+        bool anySolo = false;
+        for (const auto& t : c.tracks)
+            anySolo = anySolo || t.solo;
+
+        for (size_t i = 0; i < c.tracks.size(); ++i)
+        {
+            const auto lane = laneBounds ((int) i);
+            if (! lane.intersects (g.getClipBounds()))
+                continue;
+            g.setColour (i % 2 == 0 ? laneColour : laneAltColour);
+            g.fillRect (lane);
+            g.setColour (theme::outline.withAlpha (0.6f));
+            g.drawHorizontalLine (lane.getBottom() - 1, 0.0f, (float) getWidth());
+        }
+
+        paintGrid (g);
+
+        for (const auto& clip : c.clips)
+        {
+            if (clip.trackIndex < 0 || clip.trackIndex >= (int) c.tracks.size())
+                continue;
+
+            const auto& track = c.tracks[(size_t) clip.trackIndex];
+            const bool silent = track.muted || (anySolo && ! track.solo);
+            paintClip (g, clip, silent);
+        }
+
+        paintPlayhead (g);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (owner.onPositionClicked)
+            owner.onPositionClicked (std::max (0.0, owner.xToSeconds ((float) e.x)));
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        owner.handleWheel (e, w, true);
+    }
+
+    juce::Rectangle<int> laneBounds (int trackIndex) const
+    {
+        return { 0, trackIndex * trackHeight - owner.scrollY, getWidth(), trackHeight };
+    }
+
+private:
+    void paintGrid (juce::Graphics& g)
+    {
+        const auto& c = owner.content;
+        const auto barSeconds = secondsPerBar (c);
+        const int step = barLabelStep (barSeconds * owner.pixelsPerSecond, 56.0);
+        const auto bottom = (float) std::min (getHeight(), (int) c.tracks.size() * trackHeight - owner.scrollY);
+
+        const auto firstBar = std::max (0, (int) std::floor (owner.viewStartSeconds / barSeconds));
+        const auto lastBar = (int) std::ceil (owner.xToSeconds ((float) getWidth()) / barSeconds);
+
+        for (int bar = firstBar; bar <= lastBar; ++bar)
+        {
+            if (bar % step != 0 && step > 4)
+                continue;
+            g.setColour (bar % step == 0 ? theme::outline : theme::outline.withAlpha (0.35f));
+            g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds), 0.0f, bottom);
+        }
+    }
+
+    void paintClip (juce::Graphics& g, const TimelineContent::Clip& clip, bool silent)
+    {
+        const auto lane = laneBounds (clip.trackIndex);
+        const auto x1 = owner.secondsToX (clip.startSeconds);
+        const auto x2 = owner.secondsToX (clip.startSeconds + clip.lengthSeconds);
+        if (x2 < 0.0f || x1 > (float) getWidth() || ! lane.intersects (g.getClipBounds()))
+            return;
+
+        auto box = juce::Rectangle<float> (x1, (float) lane.getY() + 3.0f, std::max (2.0f, x2 - x1), (float) trackHeight - 7.0f);
+        const auto alpha = silent ? 0.4f : 1.0f;
+
+        g.setColour (clipColour.withMultipliedAlpha (alpha));
+        g.fillRoundedRectangle (box, 4.0f);
+
+        // Waveform of the part of the source file the clip plays, only where visible.
+        const auto body = box.withTrimmedTop (16.0f).reduced (0.0f, 2.0f);
+        const auto visible = body.getIntersection (getLocalBounds().toFloat());
+        if (! visible.isEmpty() && clip.source != juce::File())
+        {
+            auto& thumb = owner.waveforms.get (clip.source);
+            if (thumb.getTotalLength() > 0.0)
+            {
+                const auto from = clip.offsetSeconds + owner.xToSeconds (visible.getX()) - clip.startSeconds;
+                const auto to = clip.offsetSeconds + owner.xToSeconds (visible.getRight()) - clip.startSeconds;
+                g.setColour (theme::accent.withMultipliedAlpha (alpha));
+                thumb.drawChannels (g, visible.toNearestInt(), from, to, 1.0f);
+            }
+        }
+
+        g.setColour (theme::accent.withMultipliedAlpha (0.8f * alpha));
+        g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
+
+        g.setColour (theme::text.withMultipliedAlpha (alpha));
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        const auto textX = std::max (box.getX(), 0.0f) + 6.0f;
+        g.drawText (clip.name, juce::Rectangle<float> (textX, box.getY() + 1.0f, std::max (0.0f, box.getRight() - textX - 4.0f), 15.0f),
+                    juce::Justification::centredLeft, true);
+    }
+
+    void paintPlayhead (juce::Graphics& g)
+    {
+        g.setColour (playheadColour);
+        g.drawVerticalLine ((int) owner.secondsToX (owner.playheadSeconds), 0.0f, (float) getHeight());
+    }
+
+    ArrangeView& owner;
+};
+
+//==============================================================================
+ArrangeView::ArrangeView()
+    : ruler (std::make_unique<Ruler> (*this)), lanes (std::make_unique<Lanes> (*this))
+{
+    for (auto* b : { &addTrackButton, &zoomOutButton, &zoomInButton })
+    {
+        setupButton (*b);
+        addAndMakeVisible (*b);
+    }
+
+    addTrackButton.setTooltip ("Add an empty audio track (Ctrl+T)");
+    zoomOutButton.setTooltip ("Zoom out (Ctrl+-)");
+    zoomInButton.setTooltip ("Zoom in (Ctrl+=)");
+    addTrackButton.onClick = [this] { if (onAddTrack) onAddTrack(); };
+    zoomOutButton.onClick = [this] { zoomOut(); };
+    zoomInButton.onClick = [this] { zoomIn(); };
+
+    headerArea.setInterceptsMouseClicks (false, true);
+    addAndMakeVisible (headerArea);
+    addAndMakeVisible (*ruler);
+    addAndMakeVisible (*lanes);
+
+    for (auto* s : { &hScroll, &vScroll })
+    {
+        s->setAutoHide (false);
+        s->addListener (this);
+        addAndMakeVisible (*s);
+    }
+}
+
+ArrangeView::~ArrangeView()
+{
+    hScroll.removeListener (this);
+    vScroll.removeListener (this);
+}
+
+void ArrangeView::setContent (const TimelineContent& newContent)
+{
+    if (newContent == content)
+        return;
+
+    content = newContent;
+
+    std::vector<juce::File> sources;
+    for (const auto& c : content.clips)
+        sources.push_back (c.source);
+    waveforms.keepOnly (sources);
+
+    while (headers.size() > content.tracks.size())
+        headers.pop_back();
+    while (headers.size() < content.tracks.size())
+    {
+        headers.push_back (std::make_unique<TrackHeader> (*this));
+        headerArea.addAndMakeVisible (*headers.back());
+    }
+    for (size_t i = 0; i < headers.size(); ++i)
+        headers[i]->setTrack (content.tracks[i]);
+
+    scrollY = juce::jlimit (0, std::max (0, getContentHeight() - lanes->getHeight()), scrollY);
+    layoutHeaders();
+    updateScrollBars();
+    repaint();
+}
+
+void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
+{
+    if (juce::exactlyEqual (seconds, playheadSeconds))
+        return;
+
+    const auto oldX = secondsToX (playheadSeconds);
+    playheadSeconds = seconds;
+
+    // While playing, page along so the playback line stays in view.
+    const auto visible = getVisibleSeconds();
+    if (playing && visible > 0.0 && (seconds > viewStartSeconds + visible || seconds < viewStartSeconds))
+    {
+        setViewStart (seconds - visible * 0.05);
+        return;   // repainted everything
+    }
+
+    const auto newX = secondsToX (playheadSeconds);
+    for (auto* c : { static_cast<juce::Component*> (lanes.get()), static_cast<juce::Component*> (ruler.get()) })
+    {
+        c->repaint ((int) oldX - 7, 0, 14, c->getHeight());
+        c->repaint ((int) newX - 7, 0, 14, c->getHeight());
+    }
+}
+
+//==============================================================================
+double ArrangeView::xToSeconds (float x) const       { return viewStartSeconds + x / pixelsPerSecond; }
+float ArrangeView::secondsToX (double seconds) const { return (float) ((seconds - viewStartSeconds) * pixelsPerSecond); }
+
+int ArrangeView::getLaneWidth() const        { return lanes->getWidth(); }
+int ArrangeView::getContentHeight() const    { return (int) content.tracks.size() * trackHeight; }
+double ArrangeView::getVisibleSeconds() const { return getLaneWidth() / pixelsPerSecond; }
+
+double ArrangeView::getTotalSeconds() const
+{
+    double end = 0.0;
+    for (const auto& c : content.clips)
+        end = std::max (end, c.startSeconds + c.lengthSeconds);
+
+    // Room to the right of the last clip, and never less than what is visible.
+    return std::max ({ end + 30.0, viewStartSeconds + getVisibleSeconds(), 60.0 });
+}
+
+void ArrangeView::setViewStart (double seconds)
+{
+    viewStartSeconds = std::max (0.0, seconds);
+    updateScrollBars();
+    ruler->repaint();
+    lanes->repaint();
+}
+
+void ArrangeView::zoomBy (double factor, int anchorX)
+{
+    const auto x = anchorX < 0 ? getLaneWidth() / 2 : anchorX;
+    const auto anchorSeconds = xToSeconds ((float) x);
+    pixelsPerSecond = juce::jlimit (minPixelsPerSecond, maxPixelsPerSecond, pixelsPerSecond * factor);
+    setViewStart (anchorSeconds - x / pixelsPerSecond);
+}
+
+void ArrangeView::zoomToFit()
+{
+    double end = 0.0;
+    for (const auto& c : content.clips)
+        end = std::max (end, c.startSeconds + c.lengthSeconds);
+
+    if (end <= 0.0 || getLaneWidth() <= 0)
+        end = 30.0;
+
+    pixelsPerSecond = juce::jlimit (minPixelsPerSecond, maxPixelsPerSecond, getLaneWidth() * 0.95 / end);
+    setViewStart (0.0);
+}
+
+void ArrangeView::handleWheel (const juce::MouseEvent& e, const juce::MouseWheelDetails& w, bool overLanes)
+{
+    if (e.mods.isCommandDown())
+    {
+        const auto delta = w.deltaY != 0.0f ? w.deltaY : w.deltaX;
+        zoomBy (std::pow (1.5, delta * 4.0), e.getEventRelativeTo (lanes.get()).x);
+        return;
+    }
+
+    const bool horizontal = e.mods.isShiftDown() || ! overLanes || std::abs (w.deltaX) > std::abs (w.deltaY);
+    if (horizontal)
+    {
+        const auto delta = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
+        setViewStart (viewStartSeconds - delta * getVisibleSeconds() * 0.5);
+    }
+    else
+    {
+        const auto maxY = std::max (0, getContentHeight() - lanes->getHeight());
+        scrollY = juce::jlimit (0, maxY, scrollY - (int) std::lround (w.deltaY * trackHeight * 3.0f));
+        layoutHeaders();
+        updateScrollBars();
+        lanes->repaint();
+    }
+}
+
+void ArrangeView::scrollBarMoved (juce::ScrollBar* bar, double start)
+{
+    if (bar == &hScroll)
+    {
+        if (! juce::approximatelyEqual (start, viewStartSeconds))
+            setViewStart (start);
+    }
+    else
+    {
+        scrollY = (int) std::lround (start);
+        layoutHeaders();
+        lanes->repaint();
+    }
+}
+
+void ArrangeView::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    lanes->repaint();   // a waveform has loaded further
+}
+
+void ArrangeView::updateScrollBars()
+{
+    hScroll.setRangeLimits (0.0, getTotalSeconds(), juce::dontSendNotification);
+    hScroll.setCurrentRange (viewStartSeconds, getVisibleSeconds(), juce::dontSendNotification);
+
+    vScroll.setRangeLimits (0.0, (double) std::max (getContentHeight(), lanes->getHeight()), juce::dontSendNotification);
+    vScroll.setCurrentRange ((double) scrollY, (double) lanes->getHeight(), juce::dontSendNotification);
+}
+
+void ArrangeView::layoutHeaders()
+{
+    for (size_t i = 0; i < headers.size(); ++i)
+        headers[i]->setBounds (0, (int) i * trackHeight - scrollY, headerWidth, trackHeight);
+}
+
+void ArrangeView::resized()
+{
+    auto area = getLocalBounds();
+    auto top = area.removeFromTop (rulerHeight);
+    auto corner = top.removeFromLeft (headerWidth).reduced (6, 3);
+    addTrackButton.setBounds (corner.removeFromLeft (80));
+    zoomInButton.setBounds (corner.removeFromRight (26));
+    corner.removeFromRight (4);
+    zoomOutButton.setBounds (corner.removeFromRight (26));
+    ruler->setBounds (top.withTrimmedRight (scrollBarSize));
+
+    hScroll.setBounds (area.removeFromBottom (scrollBarSize).withTrimmedLeft (headerWidth).withTrimmedRight (scrollBarSize));
+    vScroll.setBounds (area.removeFromRight (scrollBarSize));
+    headerArea.setBounds (area.removeFromLeft (headerWidth));
+    lanes->setBounds (area);
+
+    scrollY = juce::jlimit (0, std::max (0, getContentHeight() - lanes->getHeight()), scrollY);
+    layoutHeaders();
+    updateScrollBars();
+}
+
+void ArrangeView::paint (juce::Graphics& g)
+{
+    g.fillAll (theme::panel);
+    g.setColour (theme::outline);
+    g.drawVerticalLine (headerWidth - 1, 0.0f, (float) getHeight());
+}
+
+} // namespace aurora::desktop

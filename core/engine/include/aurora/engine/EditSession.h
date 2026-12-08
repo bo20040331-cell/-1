@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,18 @@ namespace aurora::engine
 
 /** Identifies a clip in the Edit (Tracktion's EditItemID as a plain number). 0 = none. */
 using ClipId = std::uint64_t;
+
+/** Identifies a track in the Edit (Tracktion's EditItemID as a plain number). 0 = none. */
+using TrackId = std::uint64_t;
+
+/** One audio track, top to bottom, as the UI and tests see it. */
+struct AudioTrackInfo
+{
+    TrackId trackId = 0;
+    std::string name;                ///< UTF-8
+    bool muted = false;
+    bool solo = false;
+};
 
 /** One audio clip in the Edit, as the UI and tests see it. */
 struct AudioClipInfo
@@ -30,6 +43,22 @@ struct AudioClipInfo
     int trackIndex = 0;              ///< 0-based position among the audio tracks
     double startSeconds = 0.0;
     double lengthSeconds = 0.0;
+    TrackId trackId = 0;
+    double offsetSeconds = 0.0;      ///< where in the source file the clip starts playing
+};
+
+/** A saved copy of one track (with its clips) or one clip, ids included, so
+    that an undo or redo can put it back exactly as it was. Commands keep
+    these; only EditSession can make or read them. Cheap to copy. */
+class EditItemSnapshot
+{
+public:
+    bool isEmpty() const noexcept    { return data == nullptr; }
+
+private:
+    friend class EditSession;
+    struct Data;   // EditSession.cpp
+    std::shared_ptr<const Data> data;
 };
 
 /** An audio input the engine can record from (one mono input or a stereo pair). */
@@ -58,9 +87,10 @@ struct ExportOptions
     - The Edit is the engine-side model: audio tracks, clips, tempo and the
       transport. AURORA code never reaches into Tracktion directly; it goes
       through this class.
-    - Content changes (insertAudioClip / removeAudioClip) are only called by
-      commands (see AudioClipCommands.h), so every change is validated and
-      undoable through the CommandBus. Tracktion's own undo history is not
+    - Content changes (tracks, clips, mute/solo) are only called by commands
+      (AudioClipCommands.h, TrackCommands.h), so every change is validated and
+      undoable through the CommandBus. Undo puts back saved copies of tracks
+      and clips (EditItemSnapshot), so ids stay the same through undo and redo. Tracktion's own undo history is not
       used and is cleared after each change.
     - Tempo and time signature stay owned by ProjectSettings; applySettings()
       copies them into the Edit whenever the project changes.
@@ -157,8 +187,51 @@ public:
         Returns false if no such clip exists. */
     bool removeAudioClip (ClipId);
 
+    /** Clips of all audio tracks, track by track (top to bottom). */
     std::vector<AudioClipInfo> getAudioClips() const;
+    std::optional<AudioClipInfo> findAudioClip (ClipId) const;
     int getNumAudioTracks() const;
+
+    //==============================================================================
+    // Tracks (called by commands only, see TrackCommands.h)
+
+    /** Audio tracks, top to bottom. */
+    std::vector<AudioTrackInfo> getAudioTracks() const;
+
+    /** Position among the audio tracks, -1 if there is no such track. */
+    int getTrackIndex (TrackId) const;
+
+    /** Inserts an empty audio track so that it becomes the audio track at
+        `index` (clamped to 0..number of tracks). Tracks without a name of
+        their own are shown as "Track <position>". */
+    core::Result insertAudioTrack (int index, TrackId& newTrackId);
+
+    /** A copy of the track and its clips, and its position. Empty if there is no such track. */
+    EditItemSnapshot snapshotTrack (TrackId) const;
+
+    /** Deletes the track and its clips. Returns false if there is no such track. */
+    bool removeTrack (TrackId);
+
+    /** Puts a track from snapshotTrack() back at its old position, with the same
+        id and clips. Fails if that track still exists. Clips whose original
+        audio file was deleted use the copy a save made of it (resolveImportFile). */
+    core::Result restoreTrack (const EditItemSnapshot&);
+
+    /** Fail if there is no such track. A soloed track silences every track
+        that is not soloed (Tracktion's solo). */
+    core::Result setTrackMute (TrackId, bool muted);
+    core::Result setTrackSolo (TrackId, bool solo);
+
+    /** A copy of the clip and the track it is on. Empty if there is no such clip. */
+    EditItemSnapshot snapshotClip (ClipId) const;
+
+    /** Removes one clip; its track stays, even if empty. Returns false if there is no such clip. */
+    bool removeClip (ClipId);
+
+    /** Puts a clip from snapshotClip() back on its track, with the same id,
+        replacing the clip with that id if it exists (e.g. after a move or
+        trim). Fails if the track no longer exists. */
+    core::Result restoreClip (const EditItemSnapshot&);
 
     /** End of the last clip in seconds, 0 for an empty Edit. */
     double getContentEndSeconds() const;

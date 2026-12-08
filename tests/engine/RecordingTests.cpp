@@ -114,6 +114,8 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     REQUIRE (bus.undo().wasOk());
     CHECK (session.getNumAudioTracks() == 0);
     CHECK (takes[0].file.existsAsFile());   // the file stays, so Redo works
-    REQUIRE (bus.redo().wasOk());
+    const auto redone = bus.redo();
+    INFO (redone.getError());
+    REQUIRE (redone.wasOk());
     CHECK (session.getAudioClips().size() == 1);
 }

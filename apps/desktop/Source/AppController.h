@@ -46,7 +46,11 @@ public:
         audioSettings,
         goToStart,
         exportWav,
-        recordToggle
+        recordToggle,
+        addTrackCommand,
+        zoomIn,
+        zoomOut,
+        zoomToFit
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -85,6 +89,13 @@ public:
     /** Renders the project into a WAV file (File > Export WAV), at the audio
         device's sample rate (48 kHz if none), 24 bit. Stops playback. */
     core::Result exportWavFile (const juce::File&);
+
+    /** Track changes from the Arrange timeline, each through its command
+        (undoable). Refused while recording (the recording adds a track itself). */
+    core::Result addTrack();
+    core::Result deleteTrack (engine::TrackId);
+    core::Result setTrackMute (engine::TrackId, bool muted);
+    core::Result setTrackSolo (engine::TrackId, bool solo);
 
     /** Starts recording from the chosen input, or stops it and adds what was
         recorded as clips on new tracks (one undo step, "Record"). */
@@ -160,6 +171,8 @@ private:
         perform(), confirmDiscardChanges() and the project/autosave actions.
         A running recording is stopped and its takes are added (one undo step). */
     void finishPendingEdit();
+    core::Result executeTrackCommand (std::unique_ptr<commands::Command>, const juce::String& successMessage);
+    TimelineContent makeTimelineContent() const;
     core::Result finishRecording();
     void updateRecordingFolder();
 

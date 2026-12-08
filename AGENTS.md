@@ -281,38 +281,23 @@ build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe --smo
 - CI proves that code builds and tests pass on a Windows runner. It does not prove that the UI looks or behaves right. Never write "verified on Windows" unless the developer did it on their machine.
 - macOS/iPadOS may only be described as "builds in CI" once a CI job does that. Never claim device testing.
 
-## 15. Workflow: One Implementer, Three Reviewers
+## 15. Workflow: One Implementer, One Codex Review
 
 - Implementer: Claude Code. One branch and one PR per task. A task fits in 1–2 weeks of ~10 h/week.
-- Reviewers, in order (a reviewer starts only after the previous one passes):
-  1. **Codex 1 – Correctness**: builds, tests pass, logic errors, edge cases, test coverage.
-  2. **Codex 2 – Architecture & real-time safety**: AGENTS.md rules; no allocation/I/O/locks on the audio thread; all changes through the Command API; undo consistency; module boundaries; Tracktion wrapper layer.
-  3. **Codex 3 – Integration & docs**: nothing existing broke; docs and ROADMAP updated; third-party licenses recorded; the PR report is truthful.
-- Each reviewer writes one PR comment in this format, and reads the previous reviewers' comments first without re-checking their confirmed items:
+- Reviewer: Codex, once per PR, on GitHub. The implementer opens the PR and comments `@codex review`; Codex follows the "Review guidelines" below.
+- The implementer reads Codex's comments and fixes what is valid (or replies why not). No second review round unless the developer asks for one.
+- The developer accepts each milestone by building, launching and using it on Windows, and says when to merge.
 
-```
-Reviewer: Codex <n> – <focus>
-Verdict: PASS | CHANGES REQUESTED
-Issues:
-- ...
-Confirmed:
-- ...
-```
+## Review guidelines
 
-- Reviewers report issues; they do not push code. On CHANGES REQUESTED, the implementer fixes and the relay restarts at that reviewer.
-- Small changes (docs, a single function) need only Codex 1. Milestone-closing PRs and anything touching the audio thread or the Command API need all three.
-- The developer accepts each milestone by building, launching and using it on Windows.
+Codex reads this section when it reviews a pull request (`@codex review`).
 
-## Code Review Rules
-
-These rules are for Codex code review on GitHub (`@codex review`). Run the relay as three separate comments, one per reviewer, each starting only after the previous review is posted with no blocking issue:
-
-1. `@codex review for correctness (Codex 1, AGENTS.md §15)`
-2. `@codex review for architecture and real-time safety (Codex 2, AGENTS.md §15)`
-3. `@codex review for integration and docs (Codex 3, AGENTS.md §15)`
-
-When reviewing:
-- Check only your relay focus from §15; do not repeat items earlier reviewers already confirmed.
-- Treat as blocking (P0/P1): build breaks, failing or missing tests for new logic, anything that allocates, locks, does I/O or waits on the audio thread, project changes that bypass the Command API, more than one `tracktion::Engine`, unpinned dependency versions, dependencies missing from docs/THIRD_PARTY_LICENSES.md or incompatible with AGPLv3, and any claim of Windows/macOS/iPadOS verification that §14 does not allow.
-- Do not ask for features from later milestones (see docs/ROADMAP.md).
-- Report in the §15 format (Reviewer / Verdict / Issues / Confirmed).
+- Write the review in Chinese (简体中文). Mark each finding P0 (must fix: crash, data loss, build break), P1 (must fix: wrong behaviour or broken rule below), P2 (should fix) or P3 (nice to have).
+- Correctness and edge cases: logic errors, empty or invalid input, undo/redo sequences, save/open round trips, failure paths that leave a half-changed state.
+- Tests: new logic has unit tests; tests check behaviour (e.g. rendered audio), not only that calls return OK.
+- Command API: every project change goes through a validated Command on the CommandBus and is undoable; UI and AI never change the Tracktion Edit directly.
+- Real-time safety: nothing on the audio thread allocates memory, takes a lock, does file or network I/O, or waits on another thread.
+- Module boundaries: only `core/engine` .cpp files include Tracktion; no Tracktion type appears in a header outside `core/engine/src`. Exactly one `tracktion::Engine` per process.
+- Dependencies: pinned versions (tag or full hash), listed in docs/THIRD_PARTY_LICENSES.md, AGPLv3-compatible.
+- Honesty (§14): no document or PR text may claim the app was tested on Windows, macOS or iPadOS hardware unless the developer did it; CI only proves it builds and tests pass.
+- Do not ask for features from later milestones (docs/ROADMAP.md).

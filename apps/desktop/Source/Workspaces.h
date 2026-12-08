@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "ArrangeView.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
@@ -17,8 +19,8 @@ inline constexpr std::array<Workspace, 4> allWorkspaces { Workspace::arrange, Wo
 
 juce::String getWorkspaceName (Workspace);
 
-/** Tabs for the four workspaces. Each tab shows what it is for and which
-    milestone fills it; real content arrives in M2–M6. */
+/** Tabs for the four workspaces. Arrange holds the multitrack timeline (M2);
+    the others show what they are for and which milestone fills them (M3–M6). */
 class WorkspaceTabs final : public juce::TabbedComponent
 {
 public:
@@ -29,15 +31,12 @@ public:
 
     std::function<void (Workspace)> onWorkspaceChanged;
 
-    /** One line per audio clip, shown in the Arrange workspace until the
-        real timeline arrives in M2 (e.g. "Track 1  drums  0:00.000 - 0:08.000"). */
-    void setArrangeClipLines (const juce::StringArray&);
-    const juce::StringArray& getArrangeClipLines() const noexcept { return arrangeClipLines; }
+    ArrangeView& getArrangeView() noexcept   { return *arrangeView; }
 
 private:
     void currentTabChanged (int newIndex, const juce::String&) override;
 
-    juce::StringArray arrangeClipLines;
+    ArrangeView* arrangeView = nullptr;   // owned by the tab
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceTabs)
 };

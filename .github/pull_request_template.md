@@ -8,7 +8,5 @@
 
 ## Not done / known limits
 
-## Review relay (see AGENTS.md §15)
-- [ ] Codex 1 – Correctness
-- [ ] Codex 2 – Architecture & real-time safety (required for milestone end / audio thread / Command API)
-- [ ] Codex 3 – Integration & docs (required for milestone end)
+## Review (see AGENTS.md §15)
+- [ ] `@codex review` commented; Codex findings fixed or answered
