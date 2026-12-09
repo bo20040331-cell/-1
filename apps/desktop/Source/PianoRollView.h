@@ -43,7 +43,12 @@ struct PianoRollContent
 
     - Click an empty spot inside the clip: add a note there (as long as the
       last note drawn). The darker area outside the clip is not played.
-    - Click a note: select it (Shift: add to the selection).
+    - Click a note: select it and hear it (Shift: add to the selection).
+      Drag on an empty spot: select the notes inside the rectangle.
+    - Velocity lane below the grid: drag a bar up or down to change how
+      loud that note is (all selected notes if it is selected).
+    - Quantize button (or Q): move the selected notes (all if none is
+      selected) to the grid.
     - Drag a note: move the selected notes in time and pitch. Drag its right
       edge: change their length. Times snap to the grid; hold Alt not to snap.
     - Double-click or right-click a note: delete it. Delete key: AppController
@@ -61,6 +66,11 @@ public:
     std::function<void (juce::uint64 clipId, PianoRollNote)> onAddNote;
     std::function<void (juce::uint64 clipId, std::vector<PianoRollNote> from, std::vector<PianoRollNote> to)> onChangeNotes;
     std::function<void (juce::uint64 clipId, std::vector<PianoRollNote>)> onDeleteNotes;
+    /** Quantize button: the selected notes (all notes if none is selected) to the grid. */
+    std::function<void (juce::uint64 clipId, std::vector<PianoRollNote> selected, double gridBeats)> onQuantize;
+    /** A note should sound while the mouse holds it (clicking, adding, dragging to another pitch). */
+    std::function<void (int pitch, int velocity)> onPreviewNote;
+    std::function<void()> onStopPreview;
 
     void setContent (const PianoRollContent&);
     const PianoRollContent& getContent() const noexcept         { return content; }
@@ -68,6 +78,7 @@ public:
     /** Selected notes (by value). Kept across content updates while they exist. */
     const std::vector<PianoRollNote>& getSelectedNotes() const noexcept   { return selected; }
     void setSelectedNotes (std::vector<PianoRollNote>);
+    void selectAll();
 
     /** Grid in beats (1 = quarter note). Default 1/4 beat (sixteenth notes). */
     double getGridBeats() const noexcept                        { return gridBeats; }
@@ -82,6 +93,7 @@ public:
     static constexpr int rowHeight = 14;
     static constexpr int scrollBarSize = 12;
     static constexpr int numRows = 128;
+    static constexpr int velocityHeight = 72;
 
     /** Grid area coordinates <-> beats and pitches. */
     double xToBeat (float x) const;
@@ -99,6 +111,7 @@ private:
     class Grid;
     class Keyboard;
     class Ruler;
+    class VelocityLane;
 
     void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
     void updateScrollBars();
@@ -114,13 +127,15 @@ private:
     int scrollY = 0;
     int pitchToCentre = 60;   ///< applied once the grid has a size
     bool centred = false;
+    juce::Rectangle<int> velocityLabelArea;
 
     juce::Label titleLabel;
     juce::ComboBox gridBox;
-    juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" };
+    juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, quantizeButton { "Quantize" };
     std::unique_ptr<Grid> grid;
     std::unique_ptr<Keyboard> keyboard;
     std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<VelocityLane> velocityLane;
     juce::ScrollBar hScroll { false }, vScroll { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PianoRollView)

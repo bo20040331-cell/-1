@@ -305,6 +305,22 @@ private:
                 check (pianoRoll.getContent().notes.at (0).pitch == 62, "move a note");
                 check (editSession->measureOutputPeak (0.3, 0.6) > 0.05f, "the notes make sound");
 
+                // M3b: velocity, quantize, select all, preview.
+                pianoRoll.onChangeNotes (clip, { { 67, 2.0, 2.0, 100 } }, { { 67, 2.0, 2.0, 40 } });
+                check (pianoRoll.getContent().notes.at (2).velocity == 40
+                         && document->getCommandBus().getUndoDescription() == "Change Velocity", "change velocity");
+                pianoRoll.setSelectedNotes ({ { 62, 0.5, 1.0, 100 } });
+                pianoRoll.setGridBeats (1.0);
+                check (commands.invokeDirectly (AppController::quantizeNotesCommand, false)
+                         && std::abs (pianoRoll.getContent().notes.at (0).startBeat - 1.0) < 1.0e-6, "quantize the selected note (Q)");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && std::abs (pianoRoll.getContent().notes.at (0).startBeat - 0.5) < 1.0e-6, "undo quantize");
+                check (commands.invokeDirectly (AppController::selectAllNotesCommand, false) && pianoRoll.getSelectedNotes().size() == 3,
+                       "select all notes (Ctrl+A)");
+                pianoRoll.setGridBeats (0.25);
+                pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
+                pianoRoll.onStopPreview();
+
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
@@ -337,8 +353,8 @@ private:
                     }
                 }
 
-                check (document->getCommandBus().getNumUndoSteps() == steps + 7, "each MIDI edit is one undo step");
-                for (int i = 0; i < 7; ++i)
+                check (document->getCommandBus().getNumUndoSteps() == steps + 8, "each MIDI edit is one undo step");
+                for (int i = 0; i < 8; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo MIDI edit");
                 check (editSession->getNumAudioTracks() == 0 && pianoRoll.getContent().clipId == 0, "undo back to an empty project");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");

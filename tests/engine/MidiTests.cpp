@@ -8,6 +8,7 @@
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectDocument.h"
+#include "aurora/engine/testing/HostedAudio.h"
 #include "EngineTestHost.h"
 #include "EngineTestUtils.h"
 
@@ -354,4 +355,83 @@ TEST_CASE ("A project with only MIDI exports to WAV with sound", "[engine][midi]
     juce::Range<float> levels[2];
     reader->readMaxLevels (0, reader->lengthInSamples, levels, 2);
     CHECK (levels[0].getEnd() > 0.05f);
+}
+
+//==============================================================================
+// M3b
+
+TEST_CASE ("Quantize moves note starts to the project grid; undo puts them back", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    // The clip starts at beat 0.5, off the grid: quantizing follows the project's beats.
+    const auto clip = createClip (session, bus, track, 0.5, 8.0);
+    const std::vector played { note (60, 0.1, 0.4), note (62, 1.3, 1.0, 70), note (64, 2.55, 0.5) };
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, played)).wasOk());
+
+    // Only the selected note.
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 1.0, std::vector { note (62, 1.3, 1.0, 70) })).wasOk());
+    auto notes = notesOf (session, clip);
+    CHECK (notes[1] == note (62, 1.5, 1.0, 70));   // project beat 1.8 -> 2.0 = content beat 1.5
+    CHECK (notes[0] == played[0]);
+    CHECK (notes[2] == played[2]);
+
+    // All notes, to 1/4 beat: lengths and velocities stay.
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.25)).wasOk());
+    CHECK (bus.getUndoDescription() == "Quantize Notes");
+    notes = notesOf (session, clip);
+    CHECK (notes[0] == note (60, 0.0, 0.4));          // 0.6 -> 0.5
+    CHECK (notes[1] == note (62, 1.5, 1.0, 70));
+    CHECK (notes[2] == note (64, 2.5, 0.5));          // 3.05 -> 3.0
+
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == played);
+
+    // Two notes of the same pitch landing on one start: refused, nothing changed.
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (60, 0.2, 0.1) })).wasOk());
+    const auto before = notesOf (session, clip);
+    CHECK (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 1.0)).failed());
+    CHECK (notesOf (session, clip) == before);
+    CHECK (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.0)).failed());
+}
+
+TEST_CASE ("Previewing a note plays it on the track's synth without changing the project", "[engine][midi][preview]")
+{
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto audioTrack = session.getAudioTracks()[0].trackId;
+    const auto track = addInstrumentTrack (session, bus);
+
+    auto runPeak = [&audio] (double seconds)
+    {
+        juce::AudioBuffer<float> buffer (2, audio.getBlockSize());
+        float peak = 0.0f;
+        for (int b = 0; b < (int) std::ceil (seconds * audio.getSampleRate() / audio.getBlockSize()); ++b)
+        {
+            buffer.clear();
+            audio.process (buffer);
+            peak = std::max (peak, buffer.getMagnitude (0, buffer.getNumSamples()));
+        }
+        return peak;
+    };
+
+    CHECK (session.startNotePreview (audioTrack, 60, 100).failed());
+    CHECK (session.startNotePreview (track, 128, 100).failed());
+    CHECK (session.startNotePreview (track, 60, 0).failed());
+
+    runPeak (0.2);   // the playback graph is running
+    CHECK (runPeak (0.2) < 0.001f);
+
+    REQUIRE (session.startNotePreview (track, 69, 110).wasOk());
+    CHECK (runPeak (0.3) > 0.05f);
+    session.stopNotePreview();
+    runPeak (0.5);   // release
+    CHECK (runPeak (0.2) < 0.001f);
+
+    CHECK (bus.getNumUndoSteps() == 2);   // nothing was added to the history
+    CHECK_FALSE (session.isPlaying());
 }
