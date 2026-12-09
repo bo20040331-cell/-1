@@ -52,7 +52,8 @@ public:
         zoomOut,
         zoomToFit,
         splitAtPlayheadCommand,
-        deleteClipCommand
+        deleteClipCommand,
+        addInstrumentTrackCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -98,6 +99,19 @@ public:
     core::Result deleteTrack (engine::TrackId);
     core::Result setTrackMute (engine::TrackId, bool muted);
     core::Result setTrackSolo (engine::TrackId, bool solo);
+
+    /** MIDI (M3a), each one undo step through its command. */
+    core::Result addInstrumentTrack();
+    /** A one-bar MIDI clip on an instrument track, starting at `seconds`; it becomes the clip the piano roll shows. */
+    core::Result createMidiClip (engine::TrackId, double seconds);
+    /** Shows the MIDI clip in the piano roll (Compose workspace). */
+    void openMidiClip (engine::ClipId);
+    engine::ClipId getOpenMidiClip() const noexcept   { return openMidiClipId; }
+    core::Result addNote (engine::ClipId, const PianoRollNote&);
+    core::Result changeNotes (engine::ClipId, const std::vector<PianoRollNote>& from, const std::vector<PianoRollNote>& to);
+    core::Result deleteNotes (engine::ClipId, const std::vector<PianoRollNote>&);
+    /** Delete key in the Compose workspace. */
+    core::Result deleteSelectedNotes();
 
     /** Clip changes from the Arrange timeline (M2b), each one undo step. */
     core::Result moveClip (engine::ClipId, engine::TrackId, double startSeconds);
@@ -204,6 +218,8 @@ private:
     bool shownAsRecording = false;
     int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
+    engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
+    PianoRollContent makePianoRollContent() const;
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot

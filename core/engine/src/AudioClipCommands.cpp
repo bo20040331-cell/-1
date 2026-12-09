@@ -2,6 +2,8 @@
 #include "aurora/engine/AudioClipCommands.h"
 
 #include <cmath>
+#include <tuple>
+#include <utility>
 
 namespace aurora::engine
 {
@@ -15,7 +17,8 @@ namespace
     {
         if (session.isRecording())
             return Result::fail ("Stop recording first");
-        return session.findAudioClip (id) ? Result::ok() : Result::fail ("The clip no longer exists");
+        return session.findAudioClip (id) || session.findMidiClip (id) ? Result::ok()
+                                                                        : Result::fail ("The clip no longer exists");
     }
 
     bool isValidTime (double t)    { return std::isfinite (t) && t >= 0.0; }
@@ -98,6 +101,8 @@ Result MoveClipCommand::validate() const
         return r;
     if (session.getTrackIndex (toTrack) < 0)
         return Result::fail ("The track no longer exists");
+    if (session.findMidiClip (clipId) && ! session.isInstrumentTrack (toTrack))
+        return Result::fail ("A MIDI clip can only go onto an instrument track");
     if (! isValidTime (newStart))
         return Result::fail ("Clip start must be zero or later");
     return Result::ok();
@@ -125,12 +130,13 @@ Result TrimClipCommand::validate() const
     if (session.isRecording())
         return Result::fail ("Stop recording first");
 
-    const auto clip = session.findAudioClip (clipId);
-    if (! clip)
-        return Result::fail ("The clip no longer exists");
-
     if (! isValidTime (newStart) || ! std::isfinite (newLength) || newLength < EditSession::minClipSeconds)
         return Result::fail ("A clip must start at zero or later and be at least 10 ms long");
+
+    const auto clip = session.findAudioClip (clipId);
+    if (! clip)
+        return session.findMidiClip (clipId) ? Result::ok()   // MIDI: no source length (start limit checked by trimClip)
+                                             : Result::fail ("The clip no longer exists");
 
     const auto offset = clip->offsetSeconds + (newStart - clip->startSeconds);
     if (offset < -1.0e-6 || offset + newLength > clip->sourceSeconds + 1.0e-6)
@@ -161,13 +167,17 @@ Result SplitClipCommand::validate() const
     if (session.isRecording())
         return Result::fail ("Stop recording first");
 
-    const auto clip = session.findAudioClip (clipId);
-    if (! clip)
+    double start = 0.0, length = 0.0;
+    if (const auto clip = session.findAudioClip (clipId))
+        std::tie (start, length) = std::pair (clip->startSeconds, clip->lengthSeconds);
+    else if (const auto midi = session.findMidiClip (clipId))
+        std::tie (start, length) = std::pair (midi->startSeconds, midi->lengthSeconds);
+    else
         return Result::fail ("The clip no longer exists");
 
     if (! std::isfinite (at)
-         || at < clip->startSeconds + EditSession::minClipSeconds
-         || at > clip->startSeconds + clip->lengthSeconds - EditSession::minClipSeconds)
+         || at < start + EditSession::minClipSeconds
+         || at > start + length - EditSession::minClipSeconds)
         return Result::fail ("The split point must be inside the clip");
 
     return Result::ok();
@@ -209,6 +219,8 @@ DeleteClipCommand::DeleteClipCommand (EditSession& s, ClipId c)
 {
     if (const auto clip = s.findAudioClip (c))
         clipName = clip->name;
+    else if (const auto midi = s.findMidiClip (c))
+        clipName = midi->name;
 }
 
 std::string DeleteClipCommand::getDescription() const

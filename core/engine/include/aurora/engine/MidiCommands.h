@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "aurora/commands/Command.h"
+#include "aurora/engine/EditSession.h"
+
+#include <vector>
+
+namespace aurora::engine
+{
+
+// MIDI commands (M3). Like every content change they are refused while
+// recording. Instrument tracks are added with AddTrackCommand (TrackKind::instrument);
+// MIDI clips are moved, trimmed, split and deleted with the clip commands in
+// AudioClipCommands.h, which work on audio and MIDI clips alike.
+
+/** Adds an empty MIDI clip on an instrument track. Command name: "create_midi_clip".
+    Beats are project beats (0 = start of the project). Redo puts back the
+    same clip (same id). */
+class CreateMidiClipCommand final : public commands::Command
+{
+public:
+    CreateMidiClipCommand (EditSession&, TrackId, double startBeat, double lengthBeats);
+
+    std::string getName() const override         { return "create_midi_clip"; }
+    std::string getDescription() const override  { return "Create MIDI Clip"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+    /** The clip created by the last successful apply(). */
+    ClipId getClipId() const noexcept { return clipId; }
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    double startBeat, lengthBeats;
+    ClipId clipId = 0;
+    EditItemSnapshot created;   ///< for redo
+};
+
+/** Base of the note commands. A note is identified by its value: no two
+    notes in a clip may have the same pitch and start, so (pitch, start) names
+    one note. Undo puts back the clip's notes exactly as they were; redo
+    applies the same change again. */
+class NoteEditCommand : public commands::Command
+{
+public:
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+    ClipId getClipId() const noexcept  { return clipId; }
+
+protected:
+    NoteEditCommand (EditSession&, ClipId);
+
+    /** Works out the clip's notes after the change from the current ones.
+        Fails (and nothing is changed) if a note to change is not there, a
+        result note is invalid, or two notes would share pitch and start. */
+    virtual core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const = 0;
+
+    EditSession& session;
+    ClipId clipId;
+
+private:
+    core::Result computeAfter (std::vector<MidiNoteInfo>& after) const;
+    std::vector<MidiNoteInfo> before;
+};
+
+/** Adds notes to a MIDI clip. Command name: "add_notes". */
+class AddNotesCommand final : public NoteEditCommand
+{
+public:
+    AddNotesCommand (EditSession&, ClipId, std::vector<MidiNoteInfo> notes);
+
+    std::string getName() const override         { return "add_notes"; }
+    std::string getDescription() const override  { return notes.size() == 1 ? "Add Note" : "Add Notes"; }
+
+private:
+    core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const override;
+    std::vector<MidiNoteInfo> notes;
+};
+
+/** Deletes notes from a MIDI clip. Command name: "delete_notes". */
+class DeleteNotesCommand final : public NoteEditCommand
+{
+public:
+    DeleteNotesCommand (EditSession&, ClipId, std::vector<MidiNoteInfo> notes);
+
+    std::string getName() const override         { return "delete_notes"; }
+    std::string getDescription() const override  { return notes.size() == 1 ? "Delete Note" : "Delete Notes"; }
+
+private:
+    core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const override;
+    std::vector<MidiNoteInfo> notes;
+};
+
+/** One note changed: its pitch, start, length and/or velocity. */
+struct NoteChange
+{
+    MidiNoteInfo from, to;
+};
+
+/** Changes notes of a MIDI clip (moving, resizing, velocity). All changes
+    happen together, so notes may swap places. Command name: "change_notes". */
+class ChangeNotesCommand final : public NoteEditCommand
+{
+public:
+    ChangeNotesCommand (EditSession&, ClipId, std::vector<NoteChange> changes, std::string description = "Edit Notes");
+
+    std::string getName() const override         { return "change_notes"; }
+    std::string getDescription() const override  { return description; }
+
+private:
+    core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const override;
+    std::vector<NoteChange> changes;
+    std::string description;
+};
+
+} // namespace aurora::engine

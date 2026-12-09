@@ -32,6 +32,39 @@ struct AudioTrackInfo
     std::string name;                ///< UTF-8
     bool muted = false;
     bool solo = false;
+    bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
+};
+
+/** One MIDI note. Times are in beats (quarter notes) from the start of the
+    clip's content, so notes follow the tempo. */
+struct MidiNoteInfo
+{
+    int pitch = 60;                  ///< MIDI note number 0-127 (60 = middle C)
+    double startBeat = 0.0;
+    double lengthBeats = 1.0;
+    int velocity = 100;              ///< 1-127
+
+    /** Same pitch, velocity and (within a millionth of a beat) times. */
+    bool operator== (const MidiNoteInfo&) const;
+};
+
+/** One MIDI clip on an instrument track, as the UI and tests see it. */
+struct MidiClipInfo
+{
+    ClipId clipId = 0;
+    std::string name;
+    int trackIndex = 0;              ///< 0-based position among the tracks
+    TrackId trackId = 0;
+    double startSeconds = 0.0;
+    double lengthSeconds = 0.0;
+    double startBeat = 0.0;          ///< where the clip starts in the project, in beats
+    double lengthBeats = 0.0;
+    /** The part of the content the clip plays: note beats from contentStartBeat
+        (at the clip's start) to contentEndBeat (at its end). Notes outside it are
+        kept but not heard. 0 and lengthBeats unless the start was trimmed. */
+    double contentStartBeat = 0.0;
+    double contentEndBeat = 0.0;
+    std::vector<MidiNoteInfo> notes; ///< sorted by start, then pitch
 };
 
 /** One audio clip in the Edit, as the UI and tests see it. */
@@ -192,7 +225,7 @@ public:
         Returns false if no such clip exists. */
     bool removeAudioClip (ClipId);
 
-    /** Clips of all audio tracks, track by track (top to bottom). */
+    /** Audio clips of all tracks, track by track (top to bottom). MIDI clips: getMidiClips(). */
     std::vector<AudioClipInfo> getAudioClips() const;
     std::optional<AudioClipInfo> findAudioClip (ClipId) const;
     int getNumAudioTracks() const;
@@ -200,7 +233,7 @@ public:
     //==============================================================================
     // Tracks (called by commands only, see TrackCommands.h)
 
-    /** Audio tracks, top to bottom. */
+    /** All tracks (audio and instrument tracks), top to bottom. */
     std::vector<AudioTrackInfo> getAudioTracks() const;
 
     /** Position among the audio tracks, -1 if there is no such track. */
@@ -234,12 +267,48 @@ public:
     bool removeClip (ClipId);
 
     //==============================================================================
+    // Instrument tracks and MIDI (M3, called by commands only, see MidiCommands.h)
+
+    /** Like insertAudioTrack(), with AURORA's built-in synth on it (Tracktion's
+        4OSC plugin, part of Tracktion Engine), so MIDI clips on it make sound. */
+    core::Result insertInstrumentTrack (int index, TrackId& newTrackId);
+
+    /** True if the track has the built-in synth. */
+    bool isInstrumentTrack (TrackId) const;
+
+    /** Shortest note and shortest MIDI clip, in beats. */
+    static constexpr double minNoteBeats = 1.0 / 64.0;
+    static constexpr double minMidiClipBeats = 1.0 / 16.0;
+
+    /** Checks pitch 0-127, velocity 1-127, start >= 0, length >= minNoteBeats. */
+    static core::Result checkMidiNote (const MidiNoteInfo&);
+
+    /** Adds an empty MIDI clip on an instrument track. Beats are project beats
+        (0 = the start of the project). */
+    core::Result insertMidiClip (TrackId, double startBeat, double lengthBeats, ClipId& newClipId);
+
+    /** MIDI clips of all tracks, track by track (top to bottom), with their notes. */
+    std::vector<MidiClipInfo> getMidiClips() const;
+    std::optional<MidiClipInfo> findMidiClip (ClipId) const;
+
+    /** Replaces all notes of the MIDI clip. Fails, changing nothing, if the clip
+        does not exist or a note is invalid (checkMidiNote). */
+    core::Result setMidiNotes (ClipId, const std::vector<MidiNoteInfo>&);
+
+    /** Project beats <-> seconds with the current tempo. */
+    double beatsToSeconds (double beats) const;
+    double secondsToBeats (double seconds) const;
+
+    //==============================================================================
     // Clip editing (called by commands only, see AudioClipCommands.h). All
     // fail without changing anything if the clip or track does not exist or
     // the values are out of range.
 
     /** Shortest clip a trim or split may leave. */
     static constexpr double minClipSeconds = 0.01;
+
+    /** These work on audio and MIDI clips alike. A MIDI clip can only go onto
+        an instrument track, and has no source length limit when trimmed. */
 
     /** Moves the clip to startSeconds (>= 0) on the given track (may be its own). */
     core::Result moveClip (ClipId, TrackId, double startSeconds);
@@ -258,7 +327,7 @@ public:
         trim). Fails if the track no longer exists. */
     core::Result restoreClip (const EditItemSnapshot&);
 
-    /** End of the last clip in seconds, 0 for an empty Edit. */
+    /** End of the last clip (audio or MIDI) in seconds, 0 for an empty Edit. */
     double getContentEndSeconds() const;
 
     /** Renders [start, end) of the Edit offline (no audio device needed) and

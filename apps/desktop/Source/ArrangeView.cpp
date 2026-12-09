@@ -9,17 +9,24 @@
 namespace aurora::desktop
 {
 
+bool TimelineContent::Note::operator== (const Note& o) const
+{
+    return pitch == o.pitch && juce::exactlyEqual (startBeat, o.startBeat) && juce::exactlyEqual (lengthBeats, o.lengthBeats);
+}
+
 bool TimelineContent::operator== (const TimelineContent& o) const
 {
     auto sameTrack = [] (const Track& a, const Track& b)
     {
-        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo;
+        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
+            && a.instrument == b.instrument;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
     {
         return a.clipId == b.clipId && a.trackIndex == b.trackIndex && a.name == b.name && a.source == b.source
             && juce::exactlyEqual (a.startSeconds, b.startSeconds) && juce::exactlyEqual (a.lengthSeconds, b.lengthSeconds)
-            && juce::exactlyEqual (a.offsetSeconds, b.offsetSeconds) && juce::exactlyEqual (a.sourceSeconds, b.sourceSeconds);
+            && juce::exactlyEqual (a.offsetSeconds, b.offsetSeconds) && juce::exactlyEqual (a.sourceSeconds, b.sourceSeconds)
+            && a.midi == b.midi && juce::exactlyEqual (a.contentStartBeat, b.contentStartBeat) && a.notes == b.notes;
     };
 
     return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
@@ -75,6 +82,8 @@ void WaveformCache::keepOnly (const std::vector<juce::File>& files)
 namespace
 {
     const juce::Colour clipColour   { 0xff2f6f68 };
+    const juce::Colour midiClipColour { 0xff4b4f86 };
+    const juce::Colour midiNoteColour { 0xffb9bdf5 };
     const juce::Colour laneColour   { 0xff181b21 };
     const juce::Colour laneAltColour { 0xff1b1e25 };
     const juce::Colour playheadColour { 0xffffd166 };
@@ -154,6 +163,13 @@ public:
         g.setColour (track.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
         g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
+
+        if (track.instrument)
+        {
+            g.setColour (midiNoteColour);
+            g.setFont (juce::FontOptions (11.0f));
+            g.drawText ("SYNTH", nameArea, juce::Justification::centredRight, false);
+        }
     }
 
     void resized() override
@@ -282,7 +298,7 @@ public:
         {
             g.setColour (theme::dimText);
             g.setFont (juce::FontOptions (15.0f));
-            g.drawText ("No tracks yet. Click \"+ Track\", or File > Import Audio (Ctrl+I) to add a clip on a new track.",
+            g.drawText ("No tracks yet. Click \"+ Audio\" or File > Import Audio (Ctrl+I) for audio, or \"+ Synth\" for an instrument track (MIDI).",
                         getLocalBounds().reduced (20), juce::Justification::centred, true);
             paintPlayhead (g);
             return;
@@ -388,6 +404,8 @@ public:
 
                 const auto index = owner.trackIndexAtLaneY (e.y);
                 p.trackIndex = index < 0 ? (int) owner.content.tracks.size() - 1 : index;
+                if (o.midi && ! owner.content.tracks[(size_t) p.trackIndex].instrument)
+                    p.trackIndex = o.trackIndex;   // MIDI clips only go onto instrument tracks
                 break;
             }
             case DragMode::trimStart:
@@ -443,6 +461,25 @@ public:
         {
             owner.onTrimClip (o.clipId, p.startSeconds, p.lengthSeconds);
         }
+    }
+
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (const auto [clip, mode] = hitTestClip (e.position); clip != nullptr)
+        {
+            if (clip->midi && owner.onOpenMidiClip)
+                owner.onOpenMidiClip (clip->clipId);
+            return;
+        }
+
+        const auto index = owner.trackIndexAtLaneY (e.y);
+        if (index < 0 || ! owner.content.tracks[(size_t) index].instrument || ! owner.onCreateMidiClip)
+            return;
+
+        // A one-bar clip starting at the bar under the mouse.
+        const auto barSeconds = secondsPerBar (owner.content);
+        const auto bar = std::floor (std::max (0.0, owner.xToSeconds ((float) e.x)) / barSeconds);
+        owner.onCreateMidiClip (owner.content.tracks[(size_t) index].trackId, bar * barSeconds);
     }
 
     bool isDragging() const noexcept   { return drag.has_value() && drag->moved; }
@@ -540,8 +577,11 @@ private:
 
         const auto alpha = silent ? 0.4f : 1.0f;
 
-        g.setColour (clipColour.withMultipliedAlpha (alpha));
+        g.setColour ((clip.midi ? midiClipColour : clipColour).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);
+
+        if (clip.midi)
+            paintMidiNotes (g, clip, box.withTrimmedTop (16.0f).reduced (0.0f, 3.0f), alpha);
 
         // Waveform of the part of the source file the clip plays, only where visible.
         const auto body = box.withTrimmedTop (16.0f).reduced (0.0f, 2.0f);
@@ -576,6 +616,37 @@ private:
                     juce::Justification::centredLeft, true);
     }
 
+    /** Small bars for the notes the clip plays, scaled to the clip's pitch range. */
+    void paintMidiNotes (juce::Graphics& g, const TimelineContent::Clip& clip, juce::Rectangle<float> area, float alpha)
+    {
+        if (clip.notes.empty() || area.getHeight() < 4.0f)
+            return;
+
+        int low = 127, high = 0;
+        for (const auto& n : clip.notes)
+        {
+            low = std::min (low, n.pitch);
+            high = std::max (high, n.pitch);
+        }
+        low = std::max (0, low - 2);
+        high = std::min (127, high + 2);
+        const auto rowH = area.getHeight() / (float) (high - low + 1);
+        const auto spb = secondsPerBeat (owner.content);
+
+        g.saveState();
+        g.reduceClipRegion (area.toNearestInt());
+        g.setColour (midiNoteColour.withMultipliedAlpha (alpha));
+        for (const auto& n : clip.notes)
+        {
+            const auto start = clip.startSeconds + (n.startBeat - clip.contentStartBeat) * spb;
+            const auto x1 = owner.secondsToX (start);
+            const auto x2 = owner.secondsToX (start + n.lengthBeats * spb);
+            const auto y = area.getBottom() - (float) (n.pitch - low + 1) * rowH;
+            g.fillRect (x1, y, std::max (1.5f, x2 - x1 - 1.0f), std::max (1.5f, rowH - 0.5f));
+        }
+        g.restoreState();
+    }
+
     void paintPlayhead (juce::Graphics& g)
     {
         g.setColour (playheadColour);
@@ -589,13 +660,15 @@ private:
 ArrangeView::ArrangeView()
     : ruler (std::make_unique<Ruler> (*this)), lanes (std::make_unique<Lanes> (*this))
 {
-    for (auto* b : { &addTrackButton, &zoomOutButton, &zoomInButton })
+    for (auto* b : { &addTrackButton, &addInstrumentButton, &zoomOutButton, &zoomInButton })
     {
         setupButton (*b);
         addAndMakeVisible (*b);
     }
 
     addTrackButton.setTooltip ("Add an empty audio track (Ctrl+T)");
+    addInstrumentButton.setTooltip ("Add an instrument track with the built-in synth, for MIDI (Ctrl+Shift+T)");
+    addInstrumentButton.onClick = [this] { if (onAddInstrumentTrack) onAddInstrumentTrack(); };
     zoomOutButton.setTooltip ("Zoom out (Ctrl+-)");
     zoomInButton.setTooltip ("Zoom in (Ctrl+=)");
     addTrackButton.onClick = [this] { if (onAddTrack) onAddTrack(); };
@@ -863,7 +936,9 @@ void ArrangeView::resized()
     auto area = getLocalBounds();
     auto top = area.removeFromTop (rulerHeight);
     auto corner = top.removeFromLeft (headerWidth).reduced (6, 3);
-    addTrackButton.setBounds (corner.removeFromLeft (80));
+    addTrackButton.setBounds (corner.removeFromLeft (58));
+    corner.removeFromLeft (4);
+    addInstrumentButton.setBounds (corner.removeFromLeft (62));
     zoomInButton.setBounds (corner.removeFromRight (26));
     corner.removeFromRight (4);
     zoomOutButton.setBounds (corner.removeFromRight (26));

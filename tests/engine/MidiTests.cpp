@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// M3a engine tests: instrument tracks with the built-in synth, MIDI clips and
+// note editing. Sound is checked by rendering the Edit offline.
+
+#include "aurora/commands/CommandBus.h"
+#include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/EditSession.h"
+#include "aurora/engine/MidiCommands.h"
+#include "aurora/engine/TrackCommands.h"
+#include "aurora/project/ProjectDocument.h"
+#include "EngineTestHost.h"
+#include "EngineTestUtils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+using namespace aurora;
+using Catch::Approx;
+using tests::TempFolder;
+using tests::toPath;
+
+namespace
+{
+    engine::EngineHost& getHost()   { return tests::getEngineHost(); }
+
+    engine::TrackId addInstrumentTrack (engine::EditSession& s, commands::CommandBus& bus)
+    {
+        auto command = std::make_unique<engine::AddTrackCommand> (s, -1, engine::TrackKind::instrument);
+        auto* raw = command.get();
+        REQUIRE (bus.execute (std::move (command)).wasOk());
+        return raw->getTrackId();
+    }
+
+    engine::ClipId createClip (engine::EditSession& s, commands::CommandBus& bus, engine::TrackId track,
+                               double startBeat, double lengthBeats)
+    {
+        auto command = std::make_unique<engine::CreateMidiClipCommand> (s, track, startBeat, lengthBeats);
+        auto* raw = command.get();
+        REQUIRE (bus.execute (std::move (command)).wasOk());
+        return raw->getClipId();
+    }
+
+    engine::MidiNoteInfo note (int pitch, double start, double length = 1.0, int velocity = 100)
+    {
+        return { pitch, start, length, velocity };
+    }
+
+    std::vector<engine::MidiNoteInfo> notesOf (const engine::EditSession& s, engine::ClipId id)
+    {
+        const auto clip = s.findMidiClip (id);
+        REQUIRE (clip);
+        return clip->notes;
+    }
+
+    /** Exports the project and returns the main frequency of [from, to) seconds
+        of the left channel, by counting zero crossings (the synth starts as a sine). */
+    double renderedFrequency (engine::EditSession& s, const juce::File& wavFile, double from, double to)
+    {
+        REQUIRE (s.exportWav (wavFile, { 44100.0, 24 }).wasOk());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (wavFile.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+
+        const auto first = (juce::int64) (from * reader->sampleRate);
+        const auto count = (int) ((to - from) * reader->sampleRate);
+        juce::AudioBuffer<float> buffer (2, count);
+        REQUIRE (reader->read (&buffer, 0, count, first, true, true));
+
+        int crossings = 0;
+        for (int i = 1; i < count; ++i)
+            if ((buffer.getSample (0, i - 1) < 0.0f) != (buffer.getSample (0, i) < 0.0f))
+                ++crossings;
+
+        return crossings / 2.0 / (to - from);
+    }
+}
+
+TEST_CASE ("Add Instrument Track adds a track with the built-in synth; undo and redo keep its id", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto instrument = addInstrumentTrack (session, bus);
+    CHECK (bus.getUndoDescription() == "Add Instrument Track");
+
+    const auto tracks = session.getAudioTracks();
+    REQUIRE (tracks.size() == 2);
+    CHECK_FALSE (tracks[0].instrument);
+    CHECK (tracks[1].instrument);
+    CHECK (tracks[1].trackId == instrument);
+    CHECK (session.isInstrumentTrack (instrument));
+    CHECK_FALSE (session.isInstrumentTrack (tracks[0].trackId));
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getNumAudioTracks() == 1);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.getTrackIndex (instrument) == 1);
+    CHECK (session.isInstrumentTrack (instrument));
+}
+
+TEST_CASE ("MIDI clips only go on instrument tracks, at valid beats", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto audioTrack = session.getAudioTracks()[0].trackId;
+    const auto instrument = addInstrumentTrack (session, bus);
+
+    CHECK (bus.execute (std::make_unique<engine::CreateMidiClipCommand> (session, audioTrack, 0.0, 4.0)).failed());
+    CHECK (bus.execute (std::make_unique<engine::CreateMidiClipCommand> (session, instrument, -1.0, 4.0)).failed());
+    CHECK (bus.execute (std::make_unique<engine::CreateMidiClipCommand> (session, instrument, 0.0, 0.0)).failed());
+    CHECK (bus.execute (std::make_unique<engine::CreateMidiClipCommand> (session, 12345, 0.0, 4.0)).failed());
+    CHECK (bus.getNumUndoSteps() == 2);
+
+    // At 120 BPM a beat is half a second.
+    const auto clip = createClip (session, bus, instrument, 4.0, 8.0);
+    const auto info = session.findMidiClip (clip);
+    REQUIRE (info);
+    CHECK (info->trackId == instrument);
+    CHECK (info->trackIndex == 1);
+    CHECK (info->startSeconds == Approx (2.0));
+    CHECK (info->lengthSeconds == Approx (4.0));
+    CHECK (info->startBeat == Approx (4.0));
+    CHECK (info->lengthBeats == Approx (8.0));
+    CHECK (info->contentStartBeat == Approx (0.0));
+    CHECK (info->contentEndBeat == Approx (8.0));
+    CHECK (info->notes.empty());
+    CHECK (session.getContentEndSeconds() == Approx (6.0));
+    CHECK (session.getAudioClips().empty());   // MIDI clips are not audio clips
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getMidiClips().empty());
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.findMidiClip (clip));   // the same id
+
+    // A MIDI clip cannot be moved onto an audio track.
+    CHECK (bus.execute (std::make_unique<engine::MoveClipCommand> (session, clip, audioTrack, 0.0)).failed());
+    CHECK (session.findMidiClip (clip)->trackId == instrument);
+}
+
+TEST_CASE ("Note commands add, change and delete notes; undo and redo restore them exactly", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip,
+                          std::vector { note (60, 0.0), note (64, 1.0, 0.5, 80), note (67, 2.0, 2.0, 127) })).wasOk());
+    CHECK (bus.getUndoDescription() == "Add Notes");
+    const auto added = notesOf (session, clip);
+    REQUIRE (added.size() == 3);
+    CHECK (added[1] == note (64, 1.0, 0.5, 80));
+
+    // Invalid notes and duplicates are refused without changing anything.
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (128, 0.0) })).failed());
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (61, 0.0, 1.0, 0) })).failed());
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (62, -0.5) })).failed());
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (62, 0.0, 0.0) })).failed());
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (60, 0.0, 3.0) })).failed());
+    CHECK (bus.execute (std::make_unique<engine::DeleteNotesCommand> (session, clip, std::vector { note (59, 0.0) })).failed());
+    CHECK (notesOf (session, clip) == added);
+    CHECK (bus.getNumUndoSteps() == 3);
+
+    // Move one note up and later, change another's velocity, in one step.
+    REQUIRE (bus.execute (std::make_unique<engine::ChangeNotesCommand> (session, clip, std::vector {
+        engine::NoteChange { note (60, 0.0), note (62, 3.0) },
+        engine::NoteChange { note (64, 1.0, 0.5, 80), note (64, 1.0, 0.5, 30) } }, "Move Notes")).wasOk());
+    CHECK (bus.getUndoDescription() == "Move Notes");
+    const auto changed = notesOf (session, clip);
+    REQUIRE (changed.size() == 3);
+    CHECK (changed[0] == note (64, 1.0, 0.5, 30));
+    CHECK (changed[1] == note (67, 2.0, 2.0, 127));
+    CHECK (changed[2] == note (62, 3.0));
+
+    // Two notes can swap places in one change.
+    REQUIRE (bus.execute (std::make_unique<engine::ChangeNotesCommand> (session, clip, std::vector {
+        engine::NoteChange { note (67, 2.0, 2.0, 127), note (62, 3.0, 2.0, 127) },
+        engine::NoteChange { note (62, 3.0), note (67, 2.0) } })).wasOk());
+    CHECK (notesOf (session, clip).size() == 3);
+
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteNotesCommand> (session, clip, std::vector { note (64, 1.0, 0.5, 30) })).wasOk());
+    CHECK (bus.getUndoDescription() == "Delete Note");
+    CHECK (notesOf (session, clip).size() == 2);
+
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == added);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip).empty());
+
+    for (int i = 0; i < 4; ++i)
+        REQUIRE (bus.redo().wasOk());
+    const auto redone = notesOf (session, clip);
+    REQUIRE (redone.size() == 2);
+    CHECK (redone[0] == note (67, 2.0));            // sorted by start
+    CHECK (redone[1] == note (62, 3.0, 2.0, 127));
+}
+
+TEST_CASE ("Notes on an instrument track make sound at their pitch, only while they play", "[engine][midi][render]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+
+    // An empty MIDI clip is silent.
+    CHECK (session.measureOutputPeak (0.0, 4.0) < 0.001f);
+
+    // A4 (440 Hz) for beats 2-4, i.e. 1 s to 2 s at 120 BPM.
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (69, 2.0, 2.0) })).wasOk());
+    CHECK (session.measureOutputPeak (1.2, 1.8) > 0.05f);
+    CHECK (session.measureOutputPeak (0.0, 0.9) < 0.001f);   // before the note
+    CHECK (session.measureOutputPeak (2.6, 3.8) < 0.001f);   // after it has faded out
+
+    CHECK (renderedFrequency (session, temp.folder.getChildFile ("a4.wav"), 1.2, 1.8) == Approx (440.0).epsilon (0.03));
+
+    // Moving it an octave up doubles the frequency.
+    REQUIRE (bus.execute (std::make_unique<engine::ChangeNotesCommand> (session, clip, std::vector {
+        engine::NoteChange { note (69, 2.0, 2.0), note (81, 2.0, 2.0) } })).wasOk());
+    CHECK (renderedFrequency (session, temp.folder.getChildFile ("a5.wav"), 1.2, 1.8) == Approx (880.0).epsilon (0.03));
+
+    // Mute silences it; undo of the note silences it too.
+    REQUIRE (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, track, engine::SetTrackFlagCommand::Flag::mute, true)).wasOk());
+    CHECK (session.measureOutputPeak (1.2, 1.8) < 0.001f);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.measureOutputPeak (1.2, 1.8) > 0.05f);
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip).empty());
+    CHECK (session.measureOutputPeak (1.2, 1.8) < 0.001f);
+}
+
+TEST_CASE ("MIDI clips move, trim, split and delete with the clip commands", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto other = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip,
+                          std::vector { note (69, 0.0, 1.0), note (69, 6.0, 1.0) })).wasOk());
+
+    // Move to the other track, 2 s later: the sound moves with it.
+    REQUIRE (bus.execute (std::make_unique<engine::MoveClipCommand> (session, clip, other, 2.0)).wasOk());
+    CHECK (session.findMidiClip (clip)->trackId == other);
+    CHECK (session.measureOutputPeak (0.0, 1.9) < 0.001f);
+    CHECK (session.measureOutputPeak (2.1, 2.4) > 0.05f);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.findMidiClip (clip)->trackId == track);
+    CHECK (session.findMidiClip (clip)->notes.size() == 2);
+
+    // Trim the end before the second note: it is kept but no longer heard.
+    REQUIRE (bus.execute (std::make_unique<engine::TrimClipCommand> (session, clip, 0.0, 2.0)).wasOk());
+    CHECK (session.findMidiClip (clip)->notes.size() == 2);
+    CHECK (session.findMidiClip (clip)->lengthBeats == Approx (4.0));
+    CHECK (session.measureOutputPeak (2.9, 3.4) < 0.001f);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.measureOutputPeak (3.1, 3.4) > 0.05f);
+
+    // Split at 2 s (beat 4): the right part plays the second note.
+    auto split = std::make_unique<engine::SplitClipCommand> (session, clip, 2.0);
+    auto* splitRaw = split.get();
+    REQUIRE (bus.execute (std::move (split)).wasOk());
+    const auto right = session.findMidiClip (splitRaw->getRightClipId());
+    REQUIRE (right);
+    CHECK (right->startBeat == Approx (4.0));
+    CHECK (right->contentStartBeat == Approx (4.0));
+    CHECK (session.measureOutputPeak (3.1, 3.4) > 0.05f);
+    CHECK (session.measureOutputPeak (0.1, 0.4) > 0.05f);
+
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteClipCommand> (session, right->clipId)).wasOk());
+    CHECK (session.measureOutputPeak (3.1, 3.4) < 0.001f);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.measureOutputPeak (3.1, 3.4) > 0.05f);
+    REQUIRE (bus.undo().wasOk());   // split
+    CHECK (session.getMidiClips().size() == 1);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.findMidiClip (splitRaw->getRightClipId()));
+}
+
+TEST_CASE ("Deleting an instrument track and undoing it brings back its synth and notes", "[engine][midi][tracks]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (60, 0.0, 2.0) })).wasOk());
+
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, track)).wasOk());
+    CHECK (session.getMidiClips().empty());
+    CHECK (session.measureOutputPeak (0.1, 0.8) < 0.001f);
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.isInstrumentTrack (track));
+    CHECK (notesOf (session, clip).size() == 1);
+    CHECK (session.measureOutputPeak (0.1, 0.8) > 0.05f);
+}
+
+TEST_CASE ("Instrument tracks, MIDI clips and notes are saved and reopened", "[engine][midi][project]")
+{
+    TempFolder temp;
+    const auto projectFolder = temp.folder.getChildFile ("Song.aurora");
+
+    engine::EditSession session (getHost());
+    project::ProjectDocument document;
+    document.setContent (&session);
+
+    auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+    auto* addRaw = add.get();
+    REQUIRE (document.execute (std::move (add)).wasOk());
+    auto create = std::make_unique<engine::CreateMidiClipCommand> (session, addRaw->getTrackId(), 2.0, 4.0);
+    auto* createRaw = create.get();
+    REQUIRE (document.execute (std::move (create)).wasOk());
+    const std::vector expected { note (60, 0.0, 0.5, 90), note (72, 1.5, 2.0, 40) };
+    REQUIRE (document.execute (std::make_unique<engine::AddNotesCommand> (session, createRaw->getClipId(), expected)).wasOk());
+    REQUIRE (document.saveAs (toPath (projectFolder)).wasOk());
+
+    document.createNew();
+    CHECK (session.getMidiClips().empty());
+
+    REQUIRE (document.open (toPath (projectFolder)).wasOk());
+    const auto clips = session.getMidiClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].startBeat == Approx (2.0));
+    CHECK (clips[0].lengthBeats == Approx (4.0));
+    CHECK (clips[0].notes == expected);
+    CHECK (session.isInstrumentTrack (clips[0].trackId));
+    CHECK (session.measureOutputPeak (1.05, 1.2) > 0.05f);
+
+    document.setContent (nullptr);
+}
+
+TEST_CASE ("A project with only MIDI exports to WAV with sound", "[engine][midi][export]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (57, 0.0, 2.0) })).wasOk());
+
+    const auto target = temp.folder.getChildFile ("midi.wav");
+    REQUIRE (session.exportWav (target).wasOk());
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (target.createInputStream().release(), true));
+    REQUIRE (reader != nullptr);
+    CHECK ((double) reader->lengthInSamples / reader->sampleRate == Approx (2.0).margin (0.02));   // to the end of the clip
+    juce::Range<float> levels[2];
+    reader->readMaxLevels (0, reader->lengthInSamples, levels, 2);
+    CHECK (levels[0].getEnd() > 0.05f);
+}

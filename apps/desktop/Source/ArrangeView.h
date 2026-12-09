@@ -23,6 +23,15 @@ struct TimelineContent
         juce::String name;
         bool muted = false;
         bool solo = false;
+        bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
+    };
+
+    /** A note drawn inside a MIDI clip (pitch, and beats from the content start). */
+    struct Note
+    {
+        int pitch = 60;
+        double startBeat = 0.0, lengthBeats = 1.0;
+        bool operator== (const Note&) const;
     };
 
     struct Clip
@@ -32,7 +41,10 @@ struct TimelineContent
         juce::String name;
         juce::File source;
         double startSeconds = 0.0, lengthSeconds = 0.0, offsetSeconds = 0.0;
-        double sourceSeconds = 0.0;   ///< offset + length may not exceed this (trim limit)
+        double sourceSeconds = 0.0;   ///< offset + length may not exceed this (trim limit); 0 = no limit (MIDI)
+        bool midi = false;            ///< a MIDI clip: no waveform, notes instead
+        double contentStartBeat = 0.0;   ///< MIDI: the content beat at the clip's start
+        std::vector<Note> notes;      ///< MIDI only
     };
 
     std::vector<Track> tracks;
@@ -86,6 +98,11 @@ public:
     ~ArrangeView() override;
 
     std::function<void()> onAddTrack;
+    std::function<void()> onAddInstrumentTrack;
+    /** Double-click on an empty part of an instrument track's lane, at this time. */
+    std::function<void (juce::uint64 trackId, double seconds)> onCreateMidiClip;
+    /** Double-click on a MIDI clip: open it in the piano roll. */
+    std::function<void (juce::uint64 clipId)> onOpenMidiClip;
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
@@ -180,7 +197,7 @@ private:
     juce::uint64 selectedClipId = 0;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
-    juce::TextButton addTrackButton { "+ Track" }, zoomOutButton { "-" }, zoomInButton { "+" };
+    juce::TextButton addTrackButton { "+ Audio" }, addInstrumentButton { "+ Synth" }, zoomOutButton { "-" }, zoomInButton { "+" };
     std::unique_ptr<Ruler> ruler;
     std::unique_ptr<Lanes> lanes;
     juce::Component headerArea;   // clips the headers

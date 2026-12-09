@@ -10,17 +10,25 @@ namespace aurora::engine
 // All track commands are refused while recording (EditSession::isRecording):
 // the recording adds its own track when it stops.
 
-/** Adds an empty audio track. Command name: "add_track".
+/** What kind of track AddTrackCommand adds. */
+enum class TrackKind
+{
+    audio,        ///< audio clips (imported or recorded)
+    instrument    ///< the built-in synth, for MIDI clips (M3)
+};
 
-    The track goes to position `index` among the audio tracks (-1 or past the
+/** Adds an empty track. Command name: "add_track" (audio) or
+    "add_instrument_track" (with the built-in synth, for MIDI clips).
+
+    The track goes to position `index` among the tracks (-1 or past the
     end: at the bottom). Redo puts back the same track (same id). */
 class AddTrackCommand final : public commands::Command
 {
 public:
-    explicit AddTrackCommand (EditSession&, int index = -1);
+    explicit AddTrackCommand (EditSession&, int index = -1, TrackKind = TrackKind::audio);
 
-    std::string getName() const override         { return "add_track"; }
-    std::string getDescription() const override  { return "Add Track"; }
+    std::string getName() const override         { return kind == TrackKind::instrument ? "add_instrument_track" : "add_track"; }
+    std::string getDescription() const override  { return kind == TrackKind::instrument ? "Add Instrument Track" : "Add Track"; }
     core::Result validate() const override;
     core::Result apply() override;
     void revert() override;
@@ -31,6 +39,7 @@ public:
 private:
     EditSession& session;
     int index;
+    TrackKind kind;
     TrackId trackId = 0;
     EditItemSnapshot added;   ///< for redo
 };

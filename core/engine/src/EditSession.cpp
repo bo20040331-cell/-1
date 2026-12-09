@@ -7,15 +7,25 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <tuple>
 
 namespace aurora::engine
 {
 
 namespace te = tracktion;
 using core::Result;
+
+bool MidiNoteInfo::operator== (const MidiNoteInfo& o) const
+{
+    constexpr double tolerance = 1.0e-6;
+    return pitch == o.pitch && velocity == o.velocity
+        && std::abs (startBeat - o.startBeat) < tolerance
+        && std::abs (lengthBeats - o.lengthBeats) < tolerance;
+}
 
 std::string toUtf8 (const juce::File& f)              { return f.getFullPathName().toStdString(); }
 juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce::String::fromUTF8 (utf8.c_str())); }
@@ -575,7 +585,8 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
 {
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
-        result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false) });
+        result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
+                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty() });
     return result;
 }
 
@@ -749,9 +760,17 @@ Result EditSession::insertAudioClipOnTrack (const juce::File& file, TrackId trac
 
 namespace
 {
-    te::WaveAudioClip* findWaveClip (te::Edit& edit, ClipId id)
+    /** An audio or MIDI clip on a track (the kinds of clip AURORA edits). */
+    te::Clip* findEditableClip (te::Edit& edit, ClipId id)
     {
-        return id == 0 ? nullptr : dynamic_cast<te::WaveAudioClip*> (te::findClipForID (edit, te::EditItemID::fromRawID (id)));
+        auto* clip = id == 0 ? nullptr : te::findClipForID (edit, te::EditItemID::fromRawID (id));
+        return dynamic_cast<te::WaveAudioClip*> (clip) != nullptr || dynamic_cast<te::MidiClip*> (clip) != nullptr
+                   ? clip : nullptr;
+    }
+
+    bool hasSynth (const te::AudioTrack& track)
+    {
+        return ! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty();
     }
 
     bool isValidTime (double t)    { return std::isfinite (t) && t >= 0.0; }
@@ -760,13 +779,16 @@ namespace
 Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSeconds)
 {
     auto& edit = *impl->edit;
-    auto* clip = findWaveClip (edit, clipId);
+    auto* clip = findEditableClip (edit, clipId);
     if (clip == nullptr)
         return Result::fail ("The clip no longer exists");
 
     auto* track = findAudioTrack (edit, trackId);
     if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
         return Result::fail ("The track no longer exists");
+
+    if (dynamic_cast<te::MidiClip*> (clip) != nullptr && ! hasSynth (*track))
+        return Result::fail ("A MIDI clip can only go onto an instrument track");
 
     if (! isValidTime (startSeconds))
         return Result::fail ("Clip start must be zero or later");
@@ -782,7 +804,7 @@ Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSecond
 
 Result EditSession::trimClip (ClipId clipId, double startSeconds, double lengthSeconds)
 {
-    auto* clip = findWaveClip (*impl->edit, clipId);
+    auto* clip = findEditableClip (*impl->edit, clipId);
     if (clip == nullptr)
         return Result::fail ("The clip no longer exists");
 
@@ -791,11 +813,14 @@ Result EditSession::trimClip (ClipId clipId, double startSeconds, double lengthS
 
     const auto pos = clip->getPosition();
     const auto offset = pos.getOffset().inSeconds() + (startSeconds - pos.getStart().inSeconds());
-    const auto source = clip->getMaximumLength().inSeconds();
     constexpr double tolerance = 1.0e-6;
 
-    if (offset < -tolerance || offset + lengthSeconds > source + tolerance)
-        return Result::fail ("A clip cannot be longer than its audio file");
+    if (offset < -tolerance)
+        return Result::fail ("A clip cannot start before its content");
+
+    if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+        if (offset + lengthSeconds > wave->getMaximumLength().inSeconds() + tolerance)
+            return Result::fail ("A clip cannot be longer than its audio file");
 
     const auto start = te::TimePosition::fromSeconds (startSeconds);
     clip->setPosition ({ { start, start + te::TimeDuration::fromSeconds (lengthSeconds) },
@@ -806,7 +831,7 @@ Result EditSession::trimClip (ClipId clipId, double startSeconds, double lengthS
 
 Result EditSession::splitClip (ClipId clipId, double atSeconds, ClipId& rightClipId)
 {
-    auto* clip = findWaveClip (*impl->edit, clipId);
+    auto* clip = findEditableClip (*impl->edit, clipId);
     if (clip == nullptr)
         return Result::fail ("The clip no longer exists");
 
@@ -886,10 +911,172 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
                ? Result::ok() : Result::fail ("Could not put the clip back");
 }
 
+//==============================================================================
+// Instrument tracks and MIDI (M3)
+
+Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
+{
+    auto& edit = *impl->edit;
+    auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
+
+    if (track == nullptr)
+    {
+        impl->clearEngineUndoHistory();
+        return Result::fail ("Could not add a track (too many tracks?)");
+    }
+
+    // The synth goes first, before Tracktion's volume and level meter plugins.
+    auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
+    if (synth != nullptr)
+        track->pluginList.insertPlugin (synth, 0, nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (synth == nullptr)
+    {
+        edit.deleteTrack (track.get());
+        impl->clearEngineUndoHistory();
+        return Result::fail ("Could not create the built-in synth");
+    }
+
+    newTrackId = track->itemID.getRawID();
+    return Result::ok();
+}
+
+bool EditSession::isInstrumentTrack (TrackId id) const
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    return track != nullptr && hasSynth (*track);
+}
+
+Result EditSession::checkMidiNote (const MidiNoteInfo& n)
+{
+    if (n.pitch < 0 || n.pitch > 127)
+        return Result::fail ("A note's pitch must be between 0 and 127");
+    if (n.velocity < 1 || n.velocity > 127)
+        return Result::fail ("A note's velocity must be between 1 and 127");
+    if (! isValidTime (n.startBeat))
+        return Result::fail ("A note must start at beat 0 or later");
+    if (! std::isfinite (n.lengthBeats) || n.lengthBeats < minNoteBeats - 1.0e-9)
+        return Result::fail ("A note must be at least 1/64 of a beat long");
+    return Result::ok();
+}
+
+Result EditSession::insertMidiClip (TrackId trackId, double startBeat, double lengthBeats, ClipId& newClipId)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, trackId);
+    if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
+        return Result::fail ("The track no longer exists");
+
+    if (! hasSynth (*track))
+        return Result::fail ("MIDI clips go on instrument tracks (Edit > Add Instrument Track)");
+
+    if (! isValidTime (startBeat) || ! std::isfinite (lengthBeats) || lengthBeats < minMidiClipBeats)
+        return Result::fail ("A MIDI clip must start at beat 0 or later and be at least 1/16 of a beat long");
+
+    if (track->getClips().size() >= impl->engine.getEngineBehaviour().getEditLimits().maxClipsInTrack)
+        return Result::fail ("The track is full");
+
+    const auto range = edit.tempoSequence.toTime (te::BeatRange (te::BeatPosition::fromBeats (startBeat),
+                                                                  te::BeatDuration::fromBeats (lengthBeats)));
+    auto clip = track->insertMIDIClip ("MIDI", range, nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (clip == nullptr)
+        return Result::fail ("Could not add a MIDI clip");
+
+    newClipId = clip->itemID.getRawID();
+    return Result::ok();
+}
+
+std::vector<MidiClipInfo> EditSession::getMidiClips() const
+{
+    std::vector<MidiClipInfo> result;
+    auto& edit = *impl->edit;
+    const auto tracks = te::getAudioTracks (edit);
+
+    for (int t = 0; t < tracks.size(); ++t)
+    {
+        for (auto* clip : tracks[t]->getClips())
+        {
+            auto* midi = dynamic_cast<te::MidiClip*> (clip);
+            if (midi == nullptr)
+                continue;
+
+            const auto pos = midi->getPosition();
+            MidiClipInfo info;
+            info.clipId = midi->itemID.getRawID();
+            info.name = midi->getName().toStdString();
+            info.trackIndex = t;
+            info.trackId = tracks[t]->itemID.getRawID();
+            info.startSeconds = pos.getStart().inSeconds();
+            info.lengthSeconds = pos.getLength().inSeconds();
+            const auto beats = edit.tempoSequence.toBeats (pos.time);
+            info.startBeat = beats.getStart().inBeats();
+            info.lengthBeats = beats.getLength().inBeats();
+            info.contentStartBeat = midi->getContentBeatAtTime (pos.getStart()).inBeats();
+            info.contentEndBeat = midi->getContentBeatAtTime (pos.getEnd()).inBeats();
+
+            for (auto* n : midi->getSequence().getNotes())
+                info.notes.push_back ({ n->getNoteNumber(), n->getStartBeat().inBeats(),
+                                        n->getLengthBeats().inBeats(), n->getVelocity() });
+
+            std::sort (info.notes.begin(), info.notes.end(), [] (const MidiNoteInfo& a, const MidiNoteInfo& b)
+            {
+                return std::tie (a.startBeat, a.pitch, a.lengthBeats) < std::tie (b.startBeat, b.pitch, b.lengthBeats);
+            });
+
+            result.push_back (std::move (info));
+        }
+    }
+    return result;
+}
+
+std::optional<MidiClipInfo> EditSession::findMidiClip (ClipId clipId) const
+{
+    for (auto& c : getMidiClips())
+        if (c.clipId == clipId)
+            return c;
+    return std::nullopt;
+}
+
+Result EditSession::setMidiNotes (ClipId clipId, const std::vector<MidiNoteInfo>& notes)
+{
+    auto* clip = clipId == 0 ? nullptr
+                             : dynamic_cast<te::MidiClip*> (te::findClipForID (*impl->edit, te::EditItemID::fromRawID (clipId)));
+    if (clip == nullptr)
+        return Result::fail ("The MIDI clip no longer exists");
+
+    for (const auto& n : notes)
+        if (auto r = checkMidiNote (n); r.failed())
+            return r;
+
+    auto& sequence = clip->getSequence();
+    sequence.removeAllNotes (nullptr);
+    for (const auto& n : notes)
+        sequence.addNote (n.pitch, te::BeatPosition::fromBeats (n.startBeat), te::BeatDuration::fromBeats (n.lengthBeats),
+                          n.velocity, 0, nullptr);
+
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+double EditSession::beatsToSeconds (double beats) const
+{
+    return impl->edit->tempoSequence.toTime (te::BeatPosition::fromBeats (beats)).inSeconds();
+}
+
+double EditSession::secondsToBeats (double seconds) const
+{
+    return impl->edit->tempoSequence.toBeats (te::TimePosition::fromSeconds (seconds)).inBeats();
+}
+
 double EditSession::getContentEndSeconds() const
 {
     double end = 0.0;
     for (const auto& c : getAudioClips())
+        end = std::max (end, c.startSeconds + c.lengthSeconds);
+    for (const auto& c : getMidiClips())
         end = std::max (end, c.startSeconds + c.lengthSeconds);
     return end;
 }
