@@ -15,7 +15,11 @@
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 進行中（等 M3a 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 進行中（等 M3b 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
-| M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
+| **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 進行中（等 M3 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
+| M4b | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 未開始 |
+| M4c | Automation | 未開始 |
+| M4d | VST3 掃描與載入 | 未開始 |
+| M4e | Bus 路由 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
@@ -87,4 +91,10 @@
 - 已完成：`MidiFileIO`（讀 type 0／1 MIDI 檔、輸出 type 1）；File > Import MIDI（Ctrl+Shift+I）與拖入 .mid：每軌一條新的樂器音軌與片段，整次一個 Undo 步驟；File > Export MIDI。
 - 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
+
+## M4a 交付紀錄
+
+- 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、96 個測試（M3c 的 93 個＋3 個混音測試：輸出 WAV 確認 -6 dB 時音量減半、完全向左時右聲道無聲、Undo 還原；存檔重開保留；用虛擬音效卡播放，確認播放中的音軌與總輸出電平表有數值、空音軌與靜音後沒有、刪除音軌後安全）、冒烟測試（Mix 工作區拖動推桿與旋鈕各為一個 Undo 步驟、靜音、截圖）。尚未在開發者的 Windows 電腦上實機試用（電平表的動態只能實機看）。
+- 刻意未做：效果器（M4b）、Automation（M4c）、VST3（M4d）、Bus（M4e）、通道改名與顏色。
 

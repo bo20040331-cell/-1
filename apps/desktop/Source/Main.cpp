@@ -373,6 +373,49 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
             }
 
+            // M4a: mixer strips; a fader or knob drag is one undo step.
+            {
+                auto& mix = view.getWorkspaces().getMixView();
+                check (controller->importAudioFile (wav).wasOk(), "import for the mixer");
+                check (commands.invokeDirectly (AppController::showMix, false) && mix.getContent().strips.size() == 1, "mixer strip per track");
+                const auto track = mix.getContent().strips.at (0).trackId;
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+
+                mix.onDragStarted (track, false);
+                mix.onVolumeChanged (track, -3.0f);
+                mix.onVolumeChanged (track, -6.0f);
+                mix.onDragEnded();
+                check (document->getCommandBus().getNumUndoSteps() == steps + 1
+                         && std::abs (editSession->getAudioTracks()[0].volumeDb + 6.0f) < 0.05f
+                         && std::abs (mix.getContent().strips[0].volumeDb + 6.0f) < 0.05f, "fader drag: one undo step");
+                mix.onDragStarted (track, true);
+                mix.onPanChanged (track, -0.5f);
+                mix.onDragEnded();
+                check (std::abs (editSession->getAudioTracks()[0].pan + 0.5f) < 0.01f
+                         && document->getCommandBus().getUndoDescription() == "Set Track Pan", "pan drag");
+                mix.onSetMute (track, true);
+                check (mix.getContent().strips[0].muted, "mute from the mixer");
+
+                const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
+                check (image.isValid() && mix.getWidth() > 300, "mixer painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-mix.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                for (int i = 0; i < 4; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo mixer change");
+                check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "mixer changes undone");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after Mix");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
