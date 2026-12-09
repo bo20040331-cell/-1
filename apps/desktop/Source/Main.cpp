@@ -234,6 +234,44 @@ private:
                     }
                 }
 
+                {
+                    // M2b: select, move to the other track, trim, split, delete, drop files; each undone again.
+                    const auto clipId = arrange.getContent().clips.at (0).clipId;
+                    const auto steps = document->getCommandBus().getNumUndoSteps();
+                    arrange.setSelectedClipId (clipId);
+                    arrange.onMoveClip (clipId, second, 2.0);
+                    auto clip = editSession->findAudioClip (clipId);
+                    check (clip && clip->trackId == second && std::abs (clip->startSeconds - 2.0) < 0.001, "move clip to Track 2 at 2 s");
+                    arrange.onTrimClip (clipId, 2.25, 0.5);
+                    clip = editSession->findAudioClip (clipId);
+                    check (clip && std::abs (clip->offsetSeconds - 0.25) < 0.001 && std::abs (clip->lengthSeconds - 0.5) < 0.001, "trim clip");
+                    editSession->setPositionSeconds (2.5);
+                    check (commands.invokeDirectly (AppController::splitAtPlayheadCommand, false)
+                             && arrange.getContent().clips.size() == 2, "split at playhead (S)");
+                    check (arrange.getSelectedClipId() == clipId
+                             && commands.invokeDirectly (AppController::deleteClipCommand, false)
+                             && arrange.getContent().clips.size() == 1 && arrange.getSelectedClipId() == 0, "delete selected clip");
+                    arrange.onFilesDropped (juce::StringArray { wav.getFullPathName(), wav.getFullPathName() }, first, 4.0);
+                    check (editSession->getAudioClips().size() == 3 && editSession->getNumAudioTracks() == 2, "drop two files onto Track 1");
+                    arrange.onFilesDropped (juce::StringArray { wav.getFullPathName() }, 0, 0.0);
+                    check (editSession->getNumAudioTracks() == 3, "drop below the tracks adds a track");
+                    check (document->getCommandBus().getNumUndoSteps() == steps + 6, "each edit and each drop is one undo step");
+                    {
+                        controller->suppressDialogs = true;   // the failure is reported in the status bar only
+                        const auto notAudio = smokeTestFolder.getChildFile ("not-audio.wav");
+                        notAudio.replaceWithText ("this is not audio");
+                        arrange.onFilesDropped (juce::StringArray { wav.getFullPathName(), notAudio.getFullPathName() }, first, 8.0);
+                        check (editSession->getAudioClips().size() == 4 && editSession->getNumAudioTracks() == 3
+                                 && document->getCommandBus().getNumUndoSteps() == steps + 6
+                                 && ! document->getCommandBus().isInTransaction(), "a failed drop adds nothing, not even the good file");
+                    }
+                    for (int i = 0; i < 6; ++i)
+                        check (commands.invokeDirectly (AppController::undo, false), "undo M2b edit");
+                    clip = editSession->findAudioClip (clipId);
+                    check (clip && clip->trackId == first && clip->startSeconds < 0.001 && editSession->getAudioClips().size() == 1
+                             && editSession->getNumAudioTracks() == 2, "undo brings the clip back where it was");
+                }
+
                 check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tracks.size() == 1, "undo Add Track");
             }
 

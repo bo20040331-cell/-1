@@ -77,6 +77,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
+    arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
+    arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::uint64 track, double start) { (void) importFiles (files, track, start); };
     arrange.onPositionClicked = [this] (double seconds)
     {
         if (session.isRecording())
@@ -170,7 +173,8 @@ TimelineContent AppController::makeTimelineContent() const
 
     for (const auto& c : session.getAudioClips())
         content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
-                                  engine::fileFromUtf8 (c.sourceFileUtf8), c.startSeconds, c.lengthSeconds, c.offsetSeconds });
+                                  engine::fileFromUtf8 (c.sourceFileUtf8), c.startSeconds, c.lengthSeconds, c.offsetSeconds,
+                                  c.sourceSeconds });
 
     const auto& s = document.getSettings();
     content.tempoBpm = s.tempoBpm;
@@ -182,7 +186,7 @@ TimelineContent AppController::makeTimelineContent() const
 //==============================================================================
 core::Result AppController::executeTrackCommand (std::unique_ptr<commands::Command> command, const juce::String& successMessage)
 {
-    if (session.isRecording())
+    if (session.isRecording() || command == nullptr)
     {
         const auto r = core::Result::fail ("Stop recording first (R or Space)");
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
@@ -219,6 +223,116 @@ core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
 {
     return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::solo, solo),
                                 solo ? "Track soloed" : "Solo off");
+}
+
+core::Result AppController::moveClip (engine::ClipId clip, engine::TrackId track, double start)
+{
+    return executeTrackCommand (std::make_unique<engine::MoveClipCommand> (session, clip, track, start), "Clip moved");
+}
+
+core::Result AppController::trimClip (engine::ClipId clip, double start, double length)
+{
+    return executeTrackCommand (std::make_unique<engine::TrimClipCommand> (session, clip, start, length), "Clip trimmed");
+}
+
+core::Result AppController::deleteSelectedClip()
+{
+    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
+    if (selected == 0)
+    {
+        const auto r = core::Result::fail ("Click a clip first to select it");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+    return executeTrackCommand (std::make_unique<engine::DeleteClipCommand> (session, selected), "Clip deleted (Ctrl+Z brings it back)");
+}
+
+core::Result AppController::splitAtPlayhead()
+{
+    const auto at = session.getPositionSeconds();
+    const auto inside = [at] (const engine::AudioClipInfo& c)
+    {
+        return at >= c.startSeconds + engine::EditSession::minClipSeconds
+            && at <= c.startSeconds + c.lengthSeconds - engine::EditSession::minClipSeconds;
+    };
+
+    std::vector<engine::ClipId> toSplit;
+    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
+    if (const auto clip = session.findAudioClip (selected); clip && inside (*clip))
+        toSplit.push_back (selected);
+    else
+        for (const auto& c : session.getAudioClips())
+            if (inside (c))
+                toSplit.push_back (c.clipId);
+
+    if (toSplit.empty())
+    {
+        const auto r = core::Result::fail ("No clip under the playback position to split");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+
+    if (toSplit.size() == 1)
+        return executeTrackCommand (std::make_unique<engine::SplitClipCommand> (session, toSplit.front(), at), "Clip split");
+
+    if (session.isRecording())
+        return executeTrackCommand ({}, {});   // reports "stop recording first"
+
+    endMasterVolumeDrag();
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction ("Split Clips");
+    for (auto id : toSplit)
+        if (result.wasOk())
+            result = document.execute (std::make_unique<engine::SplitClipCommand> (session, id, at));
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    refreshViews();
+    reportResult (result, juce::String ((int) toSplit.size()) + " clips split");
+    return result;
+}
+
+core::Result AppController::importFiles (const juce::StringArray& paths, engine::TrackId track, double start)
+{
+    if (paths.isEmpty())
+        return core::Result::ok();
+
+    if (session.isRecording())
+        return executeTrackCommand ({}, {});   // reports "stop recording first"
+
+    endMasterVolumeDrag();
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction (paths.size() == 1 ? "Import Audio \"" + juce::File (paths[0]).getFileName().toStdString() + "\""
+                                                          : std::string ("Import Audio"));
+    auto position = std::max (0.0, start);
+
+    for (const auto& path : paths)
+    {
+        if (result.failed())
+            break;
+
+        auto command = std::make_unique<engine::ImportAudioClipCommand> (session, juce::File (path), position, track);
+        auto* raw = command.get();
+        result = document.execute (std::move (command));
+
+        // On one track the files go one after another.
+        if (result.wasOk() && track != 0)
+            if (const auto clip = session.findAudioClip (raw->getClipId()))
+                position = clip->startSeconds + clip->lengthSeconds;
+    }
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    refreshViews();
+    reportResult (result, paths.size() == 1 ? "Imported " + juce::File (paths[0]).getFileName()
+                                            : "Imported " + juce::String (paths.size()) + " files");
+    return result;
 }
 
 //==============================================================================
@@ -774,7 +888,8 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
-                         exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit });
+                         exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
+                         splitAtPlayheadCommand, deleteClipCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -846,6 +961,16 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Add Track", "Add an empty audio track at the bottom", "Edit", 0);
             info.addDefaultKeypress ('t', cmd);
             break;
+        case splitAtPlayheadCommand:
+            info.setInfo ("Split at Playhead", "Cut the selected clip (or every clip) at the playback position", "Edit", 0);
+            info.addDefaultKeypress ('s', 0);
+            break;
+        case deleteClipCommand:
+            info.setInfo ("Delete Clip", "Delete the selected clip", "Edit", 0);
+            info.setActive (view.getWorkspaces().getArrangeView().getSelectedClipId() != 0);
+            info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
+            break;
         case zoomIn:
             info.setInfo ("Zoom In", "Show less time, in more detail", "View", 0);
             info.addDefaultKeypress ('=', cmd);
@@ -914,6 +1039,8 @@ bool AppController::perform (const InvocationInfo& info)
             return true;
         case importAudio:   importAudioWithChooser(); return true;
         case addTrackCommand: (void) addTrack(); return true;
+        case splitAtPlayheadCommand: (void) splitAtPlayhead(); return true;
+        case deleteClipCommand:      (void) deleteSelectedClip(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
@@ -966,6 +1093,9 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, redo);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, addTrackCommand);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
+            menu.addCommandItem (&commandManager, deleteClipCommand);
             break;
         case 2:
             for (auto id : { showArrange, showCompose, showMix, showAIStudio })

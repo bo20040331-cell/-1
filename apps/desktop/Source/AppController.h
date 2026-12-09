@@ -50,7 +50,9 @@ public:
         addTrackCommand,
         zoomIn,
         zoomOut,
-        zoomToFit
+        zoomToFit,
+        splitAtPlayheadCommand,
+        deleteClipCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -96,6 +98,17 @@ public:
     core::Result deleteTrack (engine::TrackId);
     core::Result setTrackMute (engine::TrackId, bool muted);
     core::Result setTrackSolo (engine::TrackId, bool solo);
+
+    /** Clip changes from the Arrange timeline (M2b), each one undo step. */
+    core::Result moveClip (engine::ClipId, engine::TrackId, double startSeconds);
+    core::Result trimClip (engine::ClipId, double startSeconds, double lengthSeconds);
+    /** Splits the selected clip at the playback position; if it is not under
+        the position (or nothing is selected), every clip under it. */
+    core::Result splitAtPlayhead();
+    core::Result deleteSelectedClip();
+    /** Dropped files: onto a track one after another from startSeconds, or
+        (trackId 0) each on a new track at startSeconds. One undo step. */
+    core::Result importFiles (const juce::StringArray& paths, engine::TrackId, double startSeconds);
 
     /** Starts recording from the chosen input, or stops it and adds what was
         recorded as clips on new tracks (one undo step, "Record"). */
