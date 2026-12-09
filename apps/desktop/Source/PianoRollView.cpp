@@ -229,6 +229,8 @@ public:
             n.pitch = juce::jlimit (0, 127, owner.yToPitch (e.position.y));
             n.startBeat = std::max (0.0, e.mods.isAltDown() ? owner.xToBeat (e.position.x) : owner.snapBeat (owner.xToBeat (e.position.x)));
             n.lengthBeats = owner.lastLengthBeats;
+            if (n.startBeat < owner.content.contentStartBeat - tolerance || n.startBeat >= owner.content.contentEndBeat - tolerance)
+                return;   // outside the part the clip plays: the note would not be heard
             owner.selected = { n };
             if (owner.onAddNote)
                 owner.onAddNote (clipId, n);

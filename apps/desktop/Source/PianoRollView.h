@@ -41,7 +41,8 @@ struct PianoRollContent
 /** The piano roll of the Compose workspace (M3a): a keyboard on the left, a
     beat grid, and the notes of one MIDI clip.
 
-    - Click an empty spot: add a note there (as long as the last note drawn).
+    - Click an empty spot inside the clip: add a note there (as long as the
+      last note drawn). The darker area outside the clip is not played.
     - Click a note: select it (Shift: add to the selection).
     - Drag a note: move the selected notes in time and pitch. Drag its right
       edge: change their length. Times snap to the grid; hold Alt not to snap.
