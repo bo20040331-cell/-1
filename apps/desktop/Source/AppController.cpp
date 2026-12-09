@@ -1258,7 +1258,8 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         {
             auto& roll = view.getWorkspaces().getPianoRoll();
             info.setInfo ("Quantize Notes", "Move the selected notes (all notes if none is selected) to the piano roll grid", "Edit", 0);
-            info.setActive (roll.getContent().clipId != 0 && ! roll.getContent().notes.empty());
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                            && roll.getContent().clipId != 0 && ! roll.getContent().notes.empty());
             info.addDefaultKeypress ('q', 0);
             break;
         }
