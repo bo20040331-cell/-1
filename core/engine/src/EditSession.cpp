@@ -736,13 +736,25 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
     if (existing == nullptr)
         existing = edit.clipCache.findItem (id);             // removed, but Tracktion still holds it
 
+    const bool needsInsert = existing == nullptr || ! existing->state.getParent().isValid() || existing->getClipTrack() != track;
+    if (needsInsert && track->getClips().size() >= impl->engine.getEngineBehaviour().getEditLimits().maxClipsInTrack)
+        return Result::fail ("The clip's track is full");   // checked first, so nothing is changed
+
     juce::ValueTree state;
+    te::ClipTrack* previousTrack = nullptr;
+    juce::ValueTree previousProperties;
+
     if (existing != nullptr)
     {
-        if (existing->getClipTrack() != track && existing->state.getParent().isValid())
-            existing->removeFromParent();   // on another track: put it back on its old one below
-
         state = existing->state;
+        previousProperties = state.createCopy();
+
+        if (existing->getClipTrack() != track && state.getParent().isValid())
+        {
+            previousTrack = existing->getClipTrack();
+            existing->removeFromParent();   // on another track: put it back on its old one below
+        }
+
         state.copyPropertiesFrom (snapshot.data->state, nullptr);
     }
     else
@@ -752,8 +764,13 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
 
     useSavedCopiesIn (*this, state);
 
-    if (! state.getParent().isValid())
-        track->insertClipWithState (state);
+    if (! state.getParent().isValid() && track->insertClipWithState (state) == nullptr && previousTrack != nullptr)
+    {
+        // Could not go back: leave the clip where it was, unchanged.
+        state.copyPropertiesFrom (previousProperties, nullptr);
+        if (! state.getParent().isValid())
+            previousTrack->insertClipWithState (state);
+    }
 
     impl->clearEngineUndoHistory();
 

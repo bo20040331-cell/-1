@@ -7,6 +7,9 @@
 namespace aurora::engine
 {
 
+// All track commands are refused while recording (EditSession::isRecording):
+// the recording adds its own track when it stops.
+
 /** Adds an empty audio track. Command name: "add_track".
 
     The track goes to position `index` among the audio tracks (-1 or past the

@@ -59,6 +59,6 @@
 ## M2a 交付紀錄
 
 - 已完成：Arrange 工作區換成真正的多軌時間軸（`ArrangeView`）：左側每條音軌的名稱、M（靜音）、S（獨奏）、X（刪除，右鍵選單也有）；上方以小節編號的尺規（依 Tempo 與拍號），點尺規或軌道移動播放位置；片段畫出名稱與波形（JUCE `AudioThumbnail`，在背景執行緒讀檔）；靜音或因別軌獨奏而聽不到的軌道片段變暗；播放時畫面跟著播放線翻頁；縮放（View > Zoom In／Out／Zoom to Fit，Ctrl+= ／Ctrl+- ／Ctrl+0、Ctrl+滾輪）、水平與垂直捲動。新命令 `add_track`（Edit > Add Track，Ctrl+T）、`delete_track`、`set_track_mute`、`set_track_solo`，都可 Undo/Redo，靜音與獨奏隨專案存檔。Undo／Redo 改為放回存下的音軌／片段副本（`EditItemSnapshot`），所以 id 不變，之後參照它們的命令在多次 Undo/Redo 後仍然有效（匯入也改成這樣）。AGENTS.md §15 改為每個 PR 由 Codex 在 GitHub 審查一輪，並加上「Review guidelines」。
-- 驗證方式：雲端 Linux 編譯、71 個測試（M1d 的 64 個＋7 個音軌測試：新增與插入位置、刪除後 Undo 放回原位且保留片段與靜音、靜音與獨奏以離線渲染確認聲音真的消失或只剩獨奏軌、匯入→靜音→兩次 Undo→兩次 Redo 後 id 不變、片段快照、靜音與獨奏存檔重開後保留）、冒煙測試（Ctrl+T 新增音軌、M／S／X 與 Undo、縮放、點時間軸移動位置、畫出時間軸）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
+- 驗證方式：雲端 Linux 編譯、72 個測試（M1d 的 64 個＋8 個音軌測試（含 Codex 審查後補上的：錄音中經由 CommandBus 執行音軌命令也會被拒絕）：新增與插入位置、刪除後 Undo 放回原位且保留片段與靜音、靜音與獨奏以離線渲染確認聲音真的消失或只剩獨奏軌、匯入→靜音→兩次 Undo→兩次 Redo 後 id 不變、片段快照、靜音與獨奏存檔重開後保留）、冒煙測試（Ctrl+T 新增音軌、M／S／X 與 Undo、縮放、點時間軸移動位置、畫出時間軸）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做（M2b）：拖曳移動片段、修剪、分割、刪除單一片段、從檔案總管拖入檔案、選擇片段。也還沒做：音軌改名、調整軌道高度、對齊格線。
 

@@ -8,6 +8,12 @@ using core::Result;
 
 namespace
 {
+    /** A recording adds its own track when it stops; tracks are not changed meanwhile. */
+    Result notWhileRecording (const EditSession& session)
+    {
+        return session.isRecording() ? Result::fail ("Stop recording first") : Result::ok();
+    }
+
     std::string nameOfTrack (const EditSession& session, TrackId id)
     {
         for (const auto& t : session.getAudioTracks())
@@ -22,7 +28,7 @@ AddTrackCommand::AddTrackCommand (EditSession& s, int i) : session (s), index (i
 
 Result AddTrackCommand::validate() const
 {
-    return Result::ok();   // any index is fine: it is clamped
+    return notWhileRecording (session);   // any index is fine: it is clamped
 }
 
 Result AddTrackCommand::apply()
@@ -56,6 +62,8 @@ std::string DeleteTrackCommand::getDescription() const
 
 Result DeleteTrackCommand::validate() const
 {
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
     if (session.getTrackIndex (trackId) < 0)
         return Result::fail ("The track no longer exists");
     return Result::ok();
@@ -94,6 +102,8 @@ std::string SetTrackFlagCommand::getDescription() const
 
 Result SetTrackFlagCommand::validate() const
 {
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
     if (session.getTrackIndex (trackId) < 0)
         return Result::fail ("The track no longer exists");
     return Result::ok();
