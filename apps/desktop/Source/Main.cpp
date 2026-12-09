@@ -256,6 +256,15 @@ private:
                     arrange.onFilesDropped (juce::StringArray { wav.getFullPathName() }, 0, 0.0);
                     check (editSession->getNumAudioTracks() == 3, "drop below the tracks adds a track");
                     check (document->getCommandBus().getNumUndoSteps() == steps + 6, "each edit and each drop is one undo step");
+                    {
+                        controller->suppressDialogs = true;   // the failure is reported in the status bar only
+                        const auto notAudio = smokeTestFolder.getChildFile ("not-audio.wav");
+                        notAudio.replaceWithText ("this is not audio");
+                        arrange.onFilesDropped (juce::StringArray { wav.getFullPathName(), notAudio.getFullPathName() }, first, 8.0);
+                        check (editSession->getAudioClips().size() == 4 && editSession->getNumAudioTracks() == 3
+                                 && document->getCommandBus().getNumUndoSteps() == steps + 6
+                                 && ! document->getCommandBus().isInTransaction(), "a failed drop adds nothing, not even the good file");
+                    }
                     for (int i = 0; i < 6; ++i)
                         check (commands.invokeDirectly (AppController::undo, false), "undo M2b edit");
                     clip = editSession->findAudioClip (clipId);

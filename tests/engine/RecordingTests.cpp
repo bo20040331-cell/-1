@@ -152,6 +152,8 @@ TEST_CASE ("Track and clip commands are refused while recording, even through th
     CHECK (bus.execute (std::make_unique<engine::TrimClipCommand> (session, clip, 0.0, 1.0)).failed());
     CHECK (bus.execute (std::make_unique<engine::SplitClipCommand> (session, clip, 0.5)).failed());
     CHECK (bus.execute (std::make_unique<engine::DeleteClipCommand> (session, clip)).failed());
+    CHECK (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav, 2.0)).failed());             // new track
+    CHECK (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav, 2.0, existing)).failed());   // existing track
 
     const auto tracksAfter = session.getAudioTracks();
     REQUIRE (tracksAfter.size() == tracksBefore.size());

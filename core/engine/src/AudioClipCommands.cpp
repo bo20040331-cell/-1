@@ -34,6 +34,10 @@ std::string ImportAudioClipCommand::getDescription() const
 
 Result ImportAudioClipCommand::validate() const
 {
+    // A recording's takes are imported only after it has stopped (AppController::finishRecording).
+    if (session.isRecording())
+        return Result::fail ("Stop recording first");
+
     if (auto r = session.checkAudioFile (session.resolveImportFile (file)); r.failed())
         return r;
 

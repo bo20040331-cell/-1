@@ -279,3 +279,27 @@ TEST_CASE ("Putting a moved clip back onto a full track fails and changes nothin
     CHECK (clip->startSeconds == Approx (1.0));
 }
 
+TEST_CASE ("A batch of imports in one transaction is undone completely when one file fails", "[engine][clips][commands]")
+{
+    // What AppController::importFiles does for dropped files.
+    OneClip f;
+    const auto good = writeSineWav (f.temp.folder.getChildFile ("good.wav"), 0.5);
+    const auto bad = f.temp.folder.getChildFile ("not-audio.wav");
+    REQUIRE (bad.replaceWithText ("this is not audio"));
+
+    for (const engine::TrackId target : { f.track, engine::TrackId (0) })
+    {
+        const auto steps = f.bus.getNumUndoSteps();
+        REQUIRE (f.bus.beginTransaction ("Import Audio").wasOk());
+        REQUIRE (f.bus.execute (std::make_unique<engine::ImportAudioClipCommand> (f.session, good, 3.0, target)).wasOk());
+        CHECK (f.session.getAudioClips().size() == 2);   // the first file is in ...
+        CHECK (f.bus.execute (std::make_unique<engine::ImportAudioClipCommand> (f.session, bad, 4.0, target)).failed());
+
+        CHECK_FALSE (f.bus.isInTransaction());           // ... the failure rolled the whole batch back
+        CHECK (f.bus.getNumUndoSteps() == steps);
+        CHECK (onlyClip (f.session).clipId == f.clip);
+        CHECK (f.session.getNumAudioTracks() == 1);
+        CHECK (silent (f.session, 3.0, 3.5));
+    }
+}
+
