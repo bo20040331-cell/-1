@@ -1,4 +1,4 @@
-# MIDI 引擎（M3b 現況）
+# MIDI 引擎（M3c 現況）
 
 MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURORA 只在 `core/engine` 包一層，介面不出現 Tracktion 型別（AGENTS.md §12）。
 
@@ -31,6 +31,13 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 `EditSession::startNotePreview (trackId, pitch, velocity)`／`stopNotePreview()`：透過 Tracktion 的 `AudioTrack::injectLiveMidiMessage` 把 note-on／note-off 送進樂器音軌的合成器，不論是否在播放都聽得到。不是命令，專案不會改變。訊息由 Tracktion 的即時 MIDI 節點交給音訊執行緒，AURORA 不在音訊執行緒做任何事。
 
+## MIDI 檔（M3c）
+
+`MidiFileIO.h`（只用 JUCE，不改專案）：
+- `readMidiFile`：讀 Standard MIDI File（type 0／1）。每個有音符的軌（type 0 的檔案則每個 MIDI 通道）變成一個 `MidiFileTrack`；tick 依檔案解析度換成拍，所以不論專案 Tempo，音符都留在小節中的同一位置。檔案裡的 Tempo 變化與控制器目前忽略；SMPTE 時間格式、不是 MIDI 的檔案、沒有音符的檔案都會被拒絕。
+- `writeMidiFile`：輸出 type 1 檔：第一軌是 Tempo 與拍號，之後每個有音符的樂器音軌一軌（軌名＝音軌名），只輸出片段實際播放的部分，位置是專案拍子。先寫暫存檔再取代目標。
+- 匯入走一般命令：File > Import MIDI（Ctrl+Shift+I）或把一個 .mid 拖進時間軸，每一軌變成新的樂器音軌加一個 MIDI 片段（從放開的小節開始，長度取整到小節），整次匯入是一個 Undo 步驟「Import MIDI」。File > Export MIDI 輸出。
+
 ## 介面（apps/desktop）
 
 - Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭顯示「SYNTH」。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
@@ -39,8 +46,8 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 ## 測試
 
-`tests/engine/MidiTests.cpp`：新增樂器音軌與 Undo/Redo、MIDI 片段只能放在樂器音軌、音符命令與驗證、Undo/Redo 精確還原；以離線渲染確認音符真的有聲音、只在音符時間內有聲音，並用過零次數確認 A4 是 440 Hz、移高八度變 880 Hz；靜音後無聲；片段移動、修剪、分割、刪除後聲音跟著變；刪除樂器音軌再 Undo 仍有聲音；存檔重開後音符完全相同；只有 MIDI 的專案能輸出有聲音的 WAV。M3b 加上：量化（選取的音符、全部、片段不在格線上、會重疊時拒絕、Undo）；用虛擬音效卡確認試聽真的發聲、停止後無聲、不在 Undo 歷史裡。冒烟測試在 UI 上走一遍：新增樂器音軌、雙擊建立片段、開啟鋼琴卷簾、加音符、移動、Delete 刪除、改力度、Q 量化與 Undo、Ctrl+A 全選，每一步一個 Undo。
+`tests/engine/MidiTests.cpp`：新增樂器音軌與 Undo/Redo、MIDI 片段只能放在樂器音軌、音符命令與驗證、Undo/Redo 精確還原；以離線渲染確認音符真的有聲音、只在音符時間內有聲音，並用過零次數確認 A4 是 440 Hz、移高八度變 880 Hz；靜音後無聲；片段移動、修剪、分割、刪除後聲音跟著變；刪除樂器音軌再 Undo 仍有聲音；存檔重開後音符完全相同；只有 MIDI 的專案能輸出有聲音的 WAV。M3c 加上：讀取自己產生的兩軌 MIDI 檔（解析度 480）並確認音高、力度、位置、長度；拒絕非 MIDI 檔；輸出後讀回，確認只含樂器音軌、位置換成專案拍子、片段結尾被裁切、讀回新專案後發聲。M3b 加上：量化（選取的音符、全部、片段不在格線上、會重疊時拒絕、Undo）；用虛擬音效卡確認試聽真的發聲、停止後無聲、不在 Undo 歷史裡。冒烟測試在 UI 上走一遍：新增樂器音軌、雙擊建立片段、開啟鋼琴卷簾、加音符、移動、Delete 刪除、改力度、Q 量化與 Undo、Ctrl+A 全選，每一步一個 Undo。
 
 ## 尚未做
 
-複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出與 Tempo 變化（M3c）、音色選擇、量化音符長度與「強度」。
+複製貼上、MIDI 鍵盤輸入與錄音、Tempo 變化（目前整個專案一個 Tempo）、匯入時採用檔案的 Tempo、音色選擇、量化音符長度與「強度」。

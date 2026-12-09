@@ -6,6 +6,7 @@
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/MidiCommands.h"
+#include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectDocument.h"
 #include "aurora/engine/testing/HostedAudio.h"
@@ -434,4 +435,96 @@ TEST_CASE ("Previewing a note plays it on the track's synth without changing the
 
     CHECK (bus.getNumUndoSteps() == 2);   // nothing was added to the history
     CHECK_FALSE (session.isPlaying());
+}
+
+//==============================================================================
+// M3c: MIDI files
+
+TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][file]")
+{
+    TempFolder temp;
+    const auto file = temp.folder.getChildFile ("song.mid");
+
+    // Two tracks at 480 ticks per quarter: a melody and a bass line.
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (480);
+    juce::MidiMessageSequence melody, bass, empty;
+    melody.addEvent (juce::MidiMessage::textMetaEvent (3, "Melody"), 0);
+    melody.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 90), 0);
+    melody.addEvent (juce::MidiMessage::noteOff (1, 72), 240);
+    melody.addEvent (juce::MidiMessage::noteOn (1, 74, (juce::uint8) 64), 480);
+    melody.addEvent (juce::MidiMessage::noteOff (1, 74), 1440);
+    bass.addEvent (juce::MidiMessage::noteOn (2, 36, (juce::uint8) 127), 960);
+    bass.addEvent (juce::MidiMessage::noteOff (2, 36), 2880);
+    midi.addTrack (empty);   // a conductor track without notes is skipped
+    midi.addTrack (melody);
+    midi.addTrack (bass);
+    {
+        juce::FileOutputStream out (file);
+        REQUIRE (out.openedOk());
+        REQUIRE (midi.writeTo (out, 1));
+    }
+
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (file, tracks).wasOk());
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].name == "Melody");
+    REQUIRE (tracks[0].notes.size() == 2);
+    CHECK (tracks[0].notes[0] == note (72, 0.0, 0.5, 90));
+    CHECK (tracks[0].notes[1] == note (74, 1.0, 2.0, 64));
+    REQUIRE (tracks[1].notes.size() == 1);
+    CHECK (tracks[1].notes[0] == note (36, 2.0, 4.0, 127));
+
+    // Not a MIDI file, or no notes: refused.
+    const auto text = temp.folder.getChildFile ("notes.mid");
+    REQUIRE (text.replaceWithText ("hello"));
+    CHECK (engine::readMidiFile (text, tracks).failed());
+    CHECK (engine::readMidiFile (temp.folder.getChildFile ("missing.mid"), tracks).failed());
+}
+
+TEST_CASE ("Exported MIDI has each instrument track's played notes at their project positions", "[engine][midi][file]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto lead = addInstrumentTrack (session, bus);
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());   // audio track: not exported
+    const auto pad = addInstrumentTrack (session, bus);
+
+    const auto leadClip = createClip (session, bus, lead, 4.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, leadClip,
+                          std::vector { note (60, 0.0, 1.0, 80), note (64, 3.5, 2.0, 70), note (67, 5.0, 1.0) })).wasOk());
+    const auto padClip = createClip (session, bus, pad, 0.0, 2.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, padClip, std::vector { note (48, 0.5, 1.0, 50) })).wasOk());
+
+    const auto target = temp.folder.getChildFile ("out.mid");
+    CHECK (engine::writeMidiFile (session, target, 0.0, 4, 4).failed());
+    REQUIRE (engine::writeMidiFile (session, target, 120.0, 4, 4).wasOk());
+    CHECK_FALSE (target.getSiblingFile ("out.mid.tmp").exists());
+
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (target, tracks).wasOk());
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].name == "Track 1");
+    REQUIRE (tracks[0].notes.size() == 2);                    // the note after the clip's end is not played
+    CHECK (tracks[0].notes[0] == note (60, 4.0, 1.0, 80));    // clip at beat 4
+    CHECK (tracks[0].notes[1] == note (64, 7.5, 0.5, 70));    // cut at the clip's end (beat 8)
+    CHECK (tracks[1].name == "Track 3");
+    CHECK (tracks[1].notes == std::vector { note (48, 0.5, 1.0, 50) });
+
+    // Read back into a new project through the normal commands: it sounds the same.
+    engine::EditSession other (getHost());
+    commands::CommandBus otherBus;
+    for (const auto& t : tracks)
+    {
+        const auto track = addInstrumentTrack (other, otherBus);
+        const auto clip = createClip (other, otherBus, track, 0.0, 8.0);
+        REQUIRE (otherBus.execute (std::make_unique<engine::AddNotesCommand> (other, clip, t.notes)).wasOk());
+    }
+    CHECK (other.measureOutputPeak (2.05, 2.4) > 0.05f);   // beat 4.1-4.8: the C
+    CHECK (other.measureOutputPeak (0.3, 0.7) > 0.05f);    // the pad note
+
+    // Nothing to export.
+    engine::EditSession empty (getHost());
+    CHECK (engine::writeMidiFile (empty, target, 120.0, 4, 4).failed());
 }
