@@ -21,6 +21,15 @@ std::string toUtf8 (const juce::File& f)              { return f.getFullPathName
 juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce::String::fromUTF8 (utf8.c_str())); }
 
 //==============================================================================
+struct EditItemSnapshot::Data
+{
+    juce::ValueTree state;     ///< copy of the TRACK or AUDIOCLIP state, id included
+    bool isTrack = false;
+    int trackIndex = 0;        ///< track: its position among the audio tracks
+    te::EditItemID trackId;    ///< clip: the track it was on
+};
+
+//==============================================================================
 struct EditSession::Impl
 {
     explicit Impl (te::Engine& e) : engine (e) {}
@@ -119,6 +128,17 @@ namespace
     juce::String relativePath (const juce::File& file, const juce::File& folder)
     {
         return file.getRelativePathFrom (folder).replaceCharacter ('\\', '/');   // portable between Windows and macOS
+    }
+
+    /** Points clips whose audio file was deleted at the copy a save made of it. */
+    void useSavedCopiesIn (const EditSession& session, juce::ValueTree& state)
+    {
+        forEachAudioClipState (state, [&session] (juce::ValueTree& clip)
+        {
+            const auto source = sourceOf (clip);
+            if (const auto resolved = session.resolveImportFile (source); resolved != source)
+                clip.setProperty (te::IDs::source, resolved.getFullPathName(), nullptr);
+        });
     }
 
     /** Writes the state as XML to target through a temporary file. */
@@ -236,12 +256,7 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     impl->edit->flushState();
     auto state = impl->edit->state.createCopy();
 
-    forEachAudioClipState (state, [this] (juce::ValueTree& clip)
-    {
-        const auto source = sourceOf (clip);
-        if (const auto resolved = resolveImportFile (source); resolved != source)
-            clip.setProperty (te::IDs::source, resolved.getFullPathName(), nullptr);
-    });
+    useSavedCopiesIn (*this, state);
 
     const auto target = folder.getChildFile (editFileName);
     if (! writeStateAtomically (state, target))
@@ -484,7 +499,9 @@ std::vector<AudioClipInfo> EditSession::getAudioClips() const
                                     toUtf8 (wave->getSourceFileReference().getFile()),
                                     t,
                                     pos.getStart().inSeconds(),
-                                    pos.getLength().inSeconds() });
+                                    pos.getLength().inSeconds(),
+                                    tracks[t]->itemID.getRawID(),
+                                    pos.getOffset().inSeconds() });
             }
         }
     }
@@ -494,6 +511,272 @@ std::vector<AudioClipInfo> EditSession::getAudioClips() const
 int EditSession::getNumAudioTracks() const
 {
     return te::getAudioTracks (*impl->edit).size();
+}
+
+std::optional<AudioClipInfo> EditSession::findAudioClip (ClipId clipId) const
+{
+    for (auto& c : getAudioClips())
+        if (c.clipId == clipId)
+            return c;
+    return std::nullopt;
+}
+
+//==============================================================================
+// Tracks, and putting tracks and clips back for undo/redo
+//
+// Tracktion reuses the object of a deleted track or clip while something
+// (e.g. the playback graph) still holds it, and that object keeps its own
+// state tree. So a restore must put back that very tree, brought up to the
+// snapshot; inserting a copy would leave the object editing a tree that is
+// no longer in the Edit. restoreTrack/restoreClip check this at the end.
+
+namespace
+{
+    te::AudioTrack* findAudioTrack (te::Edit& edit, TrackId id)
+    {
+        return id == 0 ? nullptr : dynamic_cast<te::AudioTrack*> (te::findTrackForID (edit, te::EditItemID::fromRawID (id)));
+    }
+
+    /** Where a track must go to become the audio track at `index`. */
+    te::TrackInsertPoint insertPointForAudioTrack (te::Edit& edit, int index)
+    {
+        const auto tracks = te::getAudioTracks (edit);
+        if (index >= 0 && index < tracks.size())
+            return te::TrackInsertPoint (*tracks[index], true);
+
+        return te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast());
+    }
+
+    /** For each clip in a track state about to be put back: if Tracktion still
+        holds that clip's object outside the Edit, use the object's own state
+        tree (with the saved properties). */
+    void useLiveClipStates (te::Edit& edit, juce::ValueTree& trackState)
+    {
+        for (int i = 0; i < trackState.getNumChildren(); ++i)
+        {
+            auto child = trackState.getChild (i);
+            if (! te::Clip::isClipState (child))
+                continue;
+
+            auto live = edit.clipCache.findItem (te::EditItemID::fromID (child));
+            if (live == nullptr || live->state == child || live->state.getParent().isValid())
+                continue;
+
+            auto liveState = live->state;
+            liveState.copyPropertiesFrom (child, nullptr);
+            trackState.removeChild (i, nullptr);
+            trackState.addChild (liveState, i, nullptr);
+        }
+    }
+}
+
+std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
+{
+    std::vector<AudioTrackInfo> result;
+    for (auto* t : te::getAudioTracks (*impl->edit))
+        result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false) });
+    return result;
+}
+
+int EditSession::getTrackIndex (TrackId id) const
+{
+    const auto tracks = te::getAudioTracks (*impl->edit);
+    for (int i = 0; i < tracks.size(); ++i)
+        if (tracks[i]->itemID.getRawID() == id)
+            return i;
+    return -1;
+}
+
+Result EditSession::insertAudioTrack (int index, TrackId& newTrackId)
+{
+    auto& edit = *impl->edit;
+    auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (track == nullptr)
+        return Result::fail ("Could not add a track (too many tracks?)");
+
+    newTrackId = track->itemID.getRawID();
+    return Result::ok();
+}
+
+EditItemSnapshot EditSession::snapshotTrack (TrackId id) const
+{
+    EditItemSnapshot snapshot;
+    if (auto* track = findAudioTrack (*impl->edit, id))
+    {
+        impl->edit->flushState();
+        auto data = std::make_shared<EditItemSnapshot::Data>();
+        data->state = track->state.createCopy();
+        data->isTrack = true;
+        data->trackIndex = getTrackIndex (id);
+        snapshot.data = std::move (data);
+    }
+    return snapshot;
+}
+
+bool EditSession::removeTrack (TrackId id)
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    if (track == nullptr || te::EditItemID::fromRawID (id) == impl->recordTrackId)
+        return false;
+
+    impl->edit->deleteTrack (track);
+    impl->clearEngineUndoHistory();
+    return true;
+}
+
+Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
+{
+    if (snapshot.isEmpty() || ! snapshot.data->isTrack)
+        return Result::fail ("Nothing to restore");
+
+    auto& edit = *impl->edit;
+    const auto id = te::EditItemID::fromID (snapshot.data->state);
+    if (te::findTrackForID (edit, id) != nullptr)
+        return Result::fail ("The track already exists");
+
+    juce::ValueTree state;
+    if (auto cached = edit.trackCache.findItem (id); cached != nullptr && ! cached->state.getParent().isValid())
+    {
+        state = cached->state;   // its clips are the snapshot's: the history is linear
+        state.copyPropertiesFrom (snapshot.data->state, nullptr);
+    }
+    else
+    {
+        state = snapshot.data->state.createCopy();
+    }
+
+    useLiveClipStates (edit, state);
+    useSavedCopiesIn (*this, state);
+
+    auto track = edit.insertTrack (insertPointForAudioTrack (edit, snapshot.data->trackIndex), state, nullptr);
+    edit.updateMuteSoloStatuses();   // a track put back muted or soloed: Tracktion does not do this on insert
+    impl->clearEngineUndoHistory();
+
+    auto* restored = te::findTrackForID (edit, id);
+    bool ok = track != nullptr && restored != nullptr && restored->state == state;
+
+    if (auto* clipTrack = dynamic_cast<te::ClipTrack*> (restored))
+        for (auto* clip : clipTrack->getClips())
+            ok = ok && clip->state.getParent() == state;
+
+    return ok ? Result::ok() : Result::fail ("Could not put the track back");
+}
+
+Result EditSession::setTrackMute (TrackId id, bool muted)
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+
+    track->setMute (muted);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::setTrackSolo (TrackId id, bool solo)
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+
+    track->setSolo (solo);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+EditItemSnapshot EditSession::snapshotClip (ClipId clipId) const
+{
+    EditItemSnapshot snapshot;
+    if (clipId == 0)
+        return snapshot;
+
+    if (auto* clip = te::findClipForID (*impl->edit, te::EditItemID::fromRawID (clipId)))
+    {
+        if (auto* track = clip->getClipTrack())
+        {
+            impl->edit->flushState();
+            auto data = std::make_shared<EditItemSnapshot::Data>();
+            data->state = clip->state.createCopy();
+            data->trackId = track->itemID;
+            snapshot.data = std::move (data);
+        }
+    }
+    return snapshot;
+}
+
+bool EditSession::removeClip (ClipId clipId)
+{
+    if (clipId == 0)
+        return false;
+
+    auto* clip = te::findClipForID (*impl->edit, te::EditItemID::fromRawID (clipId));
+    if (clip == nullptr)
+        return false;
+
+    clip->removeFromParent();
+    impl->clearEngineUndoHistory();
+    return true;
+}
+
+Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
+{
+    if (snapshot.isEmpty() || snapshot.data->isTrack)
+        return Result::fail ("Nothing to restore");
+
+    auto& edit = *impl->edit;
+    auto* track = dynamic_cast<te::ClipTrack*> (te::findTrackForID (edit, snapshot.data->trackId));
+    if (track == nullptr)
+        return Result::fail ("The clip's track no longer exists");
+
+    const auto id = te::EditItemID::fromID (snapshot.data->state);
+
+    te::Clip::Ptr existing = te::findClipForID (edit, id);   // in the Edit (e.g. moved or trimmed since)
+    if (existing == nullptr)
+        existing = edit.clipCache.findItem (id);             // removed, but Tracktion still holds it
+
+    const bool needsInsert = existing == nullptr || ! existing->state.getParent().isValid() || existing->getClipTrack() != track;
+    if (needsInsert && track->getClips().size() >= impl->engine.getEngineBehaviour().getEditLimits().maxClipsInTrack)
+        return Result::fail ("The clip's track is full");   // checked first, so nothing is changed
+
+    juce::ValueTree state;
+    te::ClipTrack* previousTrack = nullptr;
+    juce::ValueTree previousProperties;
+
+    if (existing != nullptr)
+    {
+        state = existing->state;
+        previousProperties = state.createCopy();
+
+        if (existing->getClipTrack() != track && state.getParent().isValid())
+        {
+            previousTrack = existing->getClipTrack();
+            existing->removeFromParent();   // on another track: put it back on its old one below
+        }
+
+        state.copyPropertiesFrom (snapshot.data->state, nullptr);
+    }
+    else
+    {
+        state = snapshot.data->state.createCopy();
+    }
+
+    useSavedCopiesIn (*this, state);
+
+    if (! state.getParent().isValid() && track->insertClipWithState (state) == nullptr && previousTrack != nullptr)
+    {
+        // Could not go back: leave the clip where it was, unchanged.
+        state.copyPropertiesFrom (previousProperties, nullptr);
+        if (! state.getParent().isValid())
+            previousTrack->insertClipWithState (state);
+    }
+
+    impl->clearEngineUndoHistory();
+
+    auto* restored = te::findClipForID (edit, id);
+    return restored != nullptr && restored->state == state && restored->getClipTrack() == track
+               ? Result::ok() : Result::fail ("Could not put the clip back");
 }
 
 double EditSession::getContentEndSeconds() const

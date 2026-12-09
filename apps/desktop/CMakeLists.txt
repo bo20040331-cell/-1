@@ -16,6 +16,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/TransportBar.cpp
     Source/Workspaces.h
     Source/Workspaces.cpp
+    Source/ArrangeView.h
+    Source/ArrangeView.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h

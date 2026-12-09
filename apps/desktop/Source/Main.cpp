@@ -172,7 +172,8 @@ private:
             check (wav.existsAsFile(), "write test WAV");
             check (controller->importAudioFile (wav).wasOk(), "import audio");
             check (editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 1, "one track, one clip");
-            check (view.getWorkspaces().getArrangeClipLines().size() == 1, "clip listed in Arrange");
+            check (view.getWorkspaces().getArrangeView().getContent().clips.size() == 1
+                     && view.getWorkspaces().getArrangeView().getContent().tracks.size() == 1, "clip shown in Arrange");
             check (editSession->getContentEndSeconds() > 0.9, "clip length");
 
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play");
@@ -189,6 +190,53 @@ private:
                      && editSession->getPositionSeconds() < 0.5, "play from end restarts at 0");
             check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop again");
 
+            {
+                // M2a: tracks, mute/solo and the timeline, through the same paths as clicks.
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                check (commands.invokeDirectly (AppController::showArrange, false), "show Arrange");
+                check (commands.invokeDirectly (AppController::addTrackCommand, false) && arrange.getContent().tracks.size() == 2, "Add Track (Ctrl+T)");
+                check (arrange.getContent().tracks[1].name == "Track 2", "new track named Track 2");
+                const auto first = arrange.getContent().tracks[0].trackId;
+                const auto second = arrange.getContent().tracks[1].trackId;
+
+                arrange.onSetMute (first, true);
+                check (arrange.getContent().tracks[0].muted && editSession->getAudioTracks()[0].muted, "mute shown");
+                arrange.onSetSolo (second, true);
+                check (arrange.getContent().tracks[1].solo, "solo shown");
+                check (commands.invokeDirectly (AppController::undo, false) && ! arrange.getContent().tracks[1].solo, "undo solo");
+                check (commands.invokeDirectly (AppController::undo, false) && ! arrange.getContent().tracks[0].muted, "undo mute");
+
+                arrange.onDeleteTrack (first);
+                check (arrange.getContent().tracks.size() == 1 && arrange.getContent().clips.empty(), "delete track with its clip");
+                check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().clips.size() == 1
+                         && arrange.getContent().tracks[0].trackId == first, "undo delete track");
+
+                const auto zoom = arrange.getPixelsPerSecond();
+                check (commands.invokeDirectly (AppController::zoomIn, false) && arrange.getPixelsPerSecond() > zoom, "zoom in");
+                check (commands.invokeDirectly (AppController::zoomOut, false)
+                         && std::abs (arrange.getPixelsPerSecond() - zoom) < 0.001, "zoom out");
+                arrange.onPositionClicked (0.5);
+                check (std::abs (editSession->getPositionSeconds() - 0.5) < 0.01, "click on the timeline moves the position");
+
+                // Paint the timeline once (waveforms may still be loading), so drawing runs in the test.
+                const auto image = arrange.createComponentSnapshot (arrange.getLocalBounds());
+                check (image.isValid() && arrange.getWidth() > 300 && arrange.getHeight() > 200, "timeline painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    juce::Thread::sleep (500);   // the waveform is read on a background thread
+                    juce::PNGImageFormat png;
+                    juce::FileOutputStream out { juce::File (shot) };
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        png.writeImageToStream (mainWindow->createComponentSnapshot (mainWindow->getLocalBounds()), out);
+                    }
+                }
+
+                check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tracks.size() == 1, "undo Add Track");
+            }
+
             check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo import");
             check (! document->hasUnsavedChanges(), "clean after undoing import");
 
@@ -197,7 +245,7 @@ private:
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
             controller->startNewProject();
             check (editSession->getNumAudioTracks() == 0 && ! controller->isPlaying()
-                     && view.getWorkspaces().getArrangeClipLines().isEmpty(), "New empties Edit and stops");
+                     && view.getWorkspaces().getArrangeView().getContent().tracks.empty(), "New empties Edit and stops");
             check (! document->getCommandBus().canUndo(), "New clears history");
 
             // Save with a clip, open it again: the clip comes back from the project's own audio folder.
@@ -231,7 +279,7 @@ private:
             check (editSession->getNumAudioTracks() == 0, "New before Open");
             check (controller->openProjectFolder (projectFolder).wasOk(), "open project");
             check (editSession->getNumAudioTracks() == 1 && editSession->getMissingAudioFiles().empty()
-                     && view.getWorkspaces().getArrangeClipLines().size() == 1, "Open restores the clip");
+                     && view.getWorkspaces().getArrangeView().getContent().clips.size() == 1, "Open restores the clip");
             check (juce::exactlyEqual (editSession->getTempoBpm(), 90.0), "Open applies tempo");
             check (std::abs (editSession->getMasterVolumeDb() + 6.0f) < 0.05f
                      && std::abs (view.getTransportBar().getMasterVolumeDb() + 6.0f) < 0.05f, "Open restores master volume");

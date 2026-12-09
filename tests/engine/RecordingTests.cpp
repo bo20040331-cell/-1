@@ -6,6 +6,7 @@
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/TrackCommands.h"
 #include "aurora/engine/testing/HostedAudio.h"
 #include "EngineTestHost.h"
 
@@ -114,6 +115,46 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     REQUIRE (bus.undo().wasOk());
     CHECK (session.getNumAudioTracks() == 0);
     CHECK (takes[0].file.existsAsFile());   // the file stays, so Redo works
-    REQUIRE (bus.redo().wasOk());
+    const auto redone = bus.redo();
+    INFO (redone.getError());
+    REQUIRE (redone.wasOk());
     CHECK (session.getAudioClips().size() == 1);
 }
+
+TEST_CASE ("Track commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    commands::CommandBus bus;
+
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto existing = session.getAudioTracks().at (0).trackId;
+
+    double phase = 0.0;
+    feedSine (audio, 2, 0.2, phase);
+    REQUIRE (session.startRecording (0).wasOk());
+
+    using Flag = engine::SetTrackFlagCommand::Flag;
+    const auto tracksBefore = session.getAudioTracks();   // includes the recording's temporary track
+    const auto steps = bus.getNumUndoSteps();
+
+    CHECK (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).failed());
+    CHECK (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, existing)).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::mute, true)).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::solo, true)).failed());
+
+    const auto tracksAfter = session.getAudioTracks();
+    REQUIRE (tracksAfter.size() == tracksBefore.size());
+    CHECK_FALSE (tracksAfter[0].muted);
+    CHECK_FALSE (tracksAfter[0].solo);
+    CHECK (bus.getNumUndoSteps() == steps);
+    CHECK (session.isRecording());
+
+    feedSine (audio, 2, 0.3, phase);
+    (void) session.stopRecording();
+    CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::mute, true)).wasOk());   // allowed again
+}
+

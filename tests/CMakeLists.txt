@@ -30,7 +30,9 @@ if(AURORA_BUILD_APP)
         engine/EngineTestHost.h
         engine/EditSessionTests.cpp
         engine/ExportAndVolumeTests.cpp
-        engine/RecordingTests.cpp)
+        engine/RecordingTests.cpp
+        engine/TrackTests.cpp
+        engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE

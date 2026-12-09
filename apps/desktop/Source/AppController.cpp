@@ -6,6 +6,7 @@
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/MixerCommands.h"
+#include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectFile.h"
 
@@ -70,6 +71,19 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
     transport.onMasterVolumeDragEnded = [this] { endMasterVolumeDrag(); };
+
+    auto& arrange = view.getWorkspaces().getArrangeView();
+    arrange.onAddTrack = [this] { (void) addTrack(); };
+    arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
+    arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
+    arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    arrange.onPositionClicked = [this] (double seconds)
+    {
+        if (session.isRecording())
+            return;   // the recording keeps its own position
+        session.setPositionSeconds (seconds);
+        refreshPosition();
+    };
 
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
     {
@@ -138,13 +152,7 @@ void AppController::refreshViews()
     if (! masterDragOpen)
         transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
-    juce::StringArray clipLines;
-    for (const auto& clip : session.getAudioClips())
-        clipLines.add ("Track " + juce::String (clip.trackIndex + 1) + "   "
-                       + juce::String::fromUTF8 (clip.name.c_str()) + "   "
-                       + formatPosition (clip.startSeconds) + " - "
-                       + formatPosition (clip.startSeconds + clip.lengthSeconds));
-    view.getWorkspaces().setArrangeClipLines (clipLines);
+    view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -152,6 +160,65 @@ void AppController::refreshViews()
 
     if (onTitleChanged)
         onTitleChanged (getWindowTitle());
+}
+
+TimelineContent AppController::makeTimelineContent() const
+{
+    TimelineContent content;
+    for (const auto& t : session.getAudioTracks())
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo });
+
+    for (const auto& c : session.getAudioClips())
+        content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
+                                  engine::fileFromUtf8 (c.sourceFileUtf8), c.startSeconds, c.lengthSeconds, c.offsetSeconds });
+
+    const auto& s = document.getSettings();
+    content.tempoBpm = s.tempoBpm;
+    content.beatsPerBar = s.timeSignature.numerator;
+    content.beatUnit = s.timeSignature.denominator;
+    return content;
+}
+
+//==============================================================================
+core::Result AppController::executeTrackCommand (std::unique_ptr<commands::Command> command, const juce::String& successMessage)
+{
+    if (session.isRecording())
+    {
+        const auto r = core::Result::fail ("Stop recording first (R or Space)");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+
+    endMasterVolumeDrag();
+    const auto result = document.execute (std::move (command));
+    refreshViews();
+    if (result.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+    else
+        view.showStatusMessage (successMessage);
+    return result;
+}
+
+core::Result AppController::addTrack()
+{
+    return executeTrackCommand (std::make_unique<engine::AddTrackCommand> (session), "Track added");
+}
+
+core::Result AppController::deleteTrack (engine::TrackId id)
+{
+    return executeTrackCommand (std::make_unique<engine::DeleteTrackCommand> (session, id), "Track deleted (Ctrl+Z brings it back)");
+}
+
+core::Result AppController::setTrackMute (engine::TrackId id, bool muted)
+{
+    return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::mute, muted),
+                                muted ? "Track muted" : "Track unmuted");
+}
+
+core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
+{
+    return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::solo, solo),
+                                solo ? "Track soloed" : "Solo off");
 }
 
 //==============================================================================
@@ -378,7 +445,9 @@ void AppController::togglePlayStop()
 
 void AppController::refreshPosition()
 {
-    view.getTransportBar().setPositionText (formatPosition (session.getPositionSeconds()));
+    const auto position = session.getPositionSeconds();
+    view.getTransportBar().setPositionText (formatPosition (position));
+    view.getWorkspaces().getArrangeView().setPlayheadSeconds (position, session.isPlaying());
 }
 
 void AppController::timerCallback()
@@ -705,7 +774,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
 {
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
-                         exportWav, recordToggle });
+                         exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -773,6 +842,23 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Audio Settings...", "Choose the output device, sample rate and buffer size", "File", 0);
             info.addDefaultKeypress (',', cmd);
             break;
+        case addTrackCommand:
+            info.setInfo ("Add Track", "Add an empty audio track at the bottom", "Edit", 0);
+            info.addDefaultKeypress ('t', cmd);
+            break;
+        case zoomIn:
+            info.setInfo ("Zoom In", "Show less time, in more detail", "View", 0);
+            info.addDefaultKeypress ('=', cmd);
+            info.addDefaultKeypress ('+', cmd);
+            break;
+        case zoomOut:
+            info.setInfo ("Zoom Out", "Show more time", "View", 0);
+            info.addDefaultKeypress ('-', cmd);
+            break;
+        case zoomToFit:
+            info.setInfo ("Zoom to Fit", "Show the whole project", "View", 0);
+            info.addDefaultKeypress ('0', cmd);
+            break;
         case showArrange:
         case showCompose:
         case showMix:
@@ -827,6 +913,10 @@ bool AppController::perform (const InvocationInfo& info)
             refreshPosition();
             return true;
         case importAudio:   importAudioWithChooser(); return true;
+        case addTrackCommand: (void) addTrack(); return true;
+        case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
+        case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
+        case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
         case exportWav:     exportWavWithChooser(); return true;
         case audioSettings: openAudioSettings(); return true;
 
@@ -874,9 +964,14 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
         case 1:
             menu.addCommandItem (&commandManager, undo);
             menu.addCommandItem (&commandManager, redo);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, addTrackCommand);
             break;
         case 2:
             for (auto id : { showArrange, showCompose, showMix, showAIStudio })
+                menu.addCommandItem (&commandManager, id);
+            menu.addSeparator();
+            for (auto id : { zoomIn, zoomOut, zoomToFit })
                 menu.addCommandItem (&commandManager, id);
             break;
         case 3:

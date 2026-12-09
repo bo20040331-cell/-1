@@ -9,8 +9,9 @@ namespace aurora::engine
 
 /** Imports an audio file as a clip on a new audio track. Command name: "import_audio".
 
-    apply() adds the track and clip; revert() removes them again. A redo
-    re-imports the file, so the clip gets a new id each time. */
+    apply() adds the track and clip; revert() removes them again. A redo puts
+    back the same track and clip (same ids), so later commands that refer to
+    them still work after undo and redo. */
 class ImportAudioClipCommand final : public commands::Command
 {
 public:
@@ -30,6 +31,8 @@ private:
     juce::File file;
     double start;
     ClipId clipId = 0;
+    TrackId trackId = 0;
+    EditItemSnapshot imported;   ///< the new track with its clip, for redo
 };
 
 } // namespace aurora::engine

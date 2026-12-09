@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "aurora/engine/TrackCommands.h"
+
+namespace aurora::engine
+{
+
+using core::Result;
+
+namespace
+{
+    /** A recording adds its own track when it stops; tracks are not changed meanwhile. */
+    Result notWhileRecording (const EditSession& session)
+    {
+        return session.isRecording() ? Result::fail ("Stop recording first") : Result::ok();
+    }
+
+    std::string nameOfTrack (const EditSession& session, TrackId id)
+    {
+        for (const auto& t : session.getAudioTracks())
+            if (t.trackId == id)
+                return t.name;
+        return {};
+    }
+}
+
+//==============================================================================
+AddTrackCommand::AddTrackCommand (EditSession& s, int i) : session (s), index (i) {}
+
+Result AddTrackCommand::validate() const
+{
+    return notWhileRecording (session);   // any index is fine: it is clamped
+}
+
+Result AddTrackCommand::apply()
+{
+    if (! added.isEmpty())
+        return session.restoreTrack (added);   // redo: the same track
+
+    const auto position = index < 0 ? session.getNumAudioTracks() : index;
+    if (auto r = session.insertAudioTrack (position, trackId); r.failed())
+        return r;
+
+    added = session.snapshotTrack (trackId);
+    return Result::ok();
+}
+
+void AddTrackCommand::revert()
+{
+    session.removeTrack (trackId);
+}
+
+//==============================================================================
+DeleteTrackCommand::DeleteTrackCommand (EditSession& s, TrackId id)
+    : session (s), trackId (id), trackName (nameOfTrack (s, id))
+{
+}
+
+std::string DeleteTrackCommand::getDescription() const
+{
+    return trackName.empty() ? "Delete Track" : "Delete Track \"" + trackName + "\"";
+}
+
+Result DeleteTrackCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (session.getTrackIndex (trackId) < 0)
+        return Result::fail ("The track no longer exists");
+    return Result::ok();
+}
+
+Result DeleteTrackCommand::apply()
+{
+    deleted = session.snapshotTrack (trackId);
+    if (deleted.isEmpty() || ! session.removeTrack (trackId))
+        return Result::fail ("Could not delete the track");
+    return Result::ok();
+}
+
+void DeleteTrackCommand::revert()
+{
+    (void) session.restoreTrack (deleted);
+}
+
+//==============================================================================
+SetTrackFlagCommand::SetTrackFlagCommand (EditSession& s, TrackId id, Flag f, bool value)
+    : session (s), trackId (id), flag (f), on (value)
+{
+}
+
+std::string SetTrackFlagCommand::getName() const
+{
+    return flag == Flag::mute ? "set_track_mute" : "set_track_solo";
+}
+
+std::string SetTrackFlagCommand::getDescription() const
+{
+    const auto name = nameOfTrack (session, trackId);
+    return std::string (flag == Flag::mute ? (on ? "Mute" : "Unmute") : (on ? "Solo" : "Unsolo"))
+         + (name.empty() ? std::string() : " \"" + name + "\"");
+}
+
+Result SetTrackFlagCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (session.getTrackIndex (trackId) < 0)
+        return Result::fail ("The track no longer exists");
+    return Result::ok();
+}
+
+bool SetTrackFlagCommand::get() const
+{
+    for (const auto& t : session.getAudioTracks())
+        if (t.trackId == trackId)
+            return flag == Flag::mute ? t.muted : t.solo;
+    return false;
+}
+
+Result SetTrackFlagCommand::set (bool value) const
+{
+    return flag == Flag::mute ? session.setTrackMute (trackId, value)
+                              : session.setTrackSolo (trackId, value);
+}
+
+Result SetTrackFlagCommand::apply()
+{
+    wasOn = get();
+    return set (on);
+}
+
+void SetTrackFlagCommand::revert()
+{
+    (void) set (wasOn);
+}
+
+} // namespace aurora::engine

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <vector>
+
+namespace aurora::desktop
+{
+
+/** What the Arrange timeline shows. Built by AppController from the
+    EditSession; the view never reads the engine itself. */
+struct TimelineContent
+{
+    struct Track
+    {
+        juce::uint64 trackId = 0;
+        juce::String name;
+        bool muted = false;
+        bool solo = false;
+    };
+
+    struct Clip
+    {
+        juce::uint64 clipId = 0;
+        int trackIndex = 0;
+        juce::String name;
+        juce::File source;
+        double startSeconds = 0.0, lengthSeconds = 0.0, offsetSeconds = 0.0;
+    };
+
+    std::vector<Track> tracks;
+    std::vector<Clip> clips;
+    double tempoBpm = 120.0;
+    int beatsPerBar = 4, beatUnit = 4;
+
+    bool operator== (const TimelineContent&) const;
+};
+
+/** Waveform overviews of audio files, one per file, shared by all clips that
+    play it. JUCE's AudioThumbnail reads the file on its own background thread
+    and calls the listener when more of it is ready; drawing never waits. */
+class WaveformCache
+{
+public:
+    explicit WaveformCache (juce::ChangeListener&);
+    ~WaveformCache();
+
+    /** The thumbnail of a file, created (and loading in the background) on first use. */
+    juce::AudioThumbnail& get (const juce::File&);
+
+    /** Forgets thumbnails of files no longer in the list. */
+    void keepOnly (const std::vector<juce::File>&);
+
+    size_t size() const noexcept    { return thumbnails.size(); }
+
+private:
+    juce::ChangeListener& listener;
+    juce::AudioFormatManager formats;
+    juce::AudioThumbnailCache cache { 64 };
+    std::map<juce::String, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
+};
+
+/** The multitrack timeline of the Arrange workspace (M2a): track headers with
+    mute, solo and delete, a bar ruler, clips with their waveforms, the
+    playback position, zoom and scrolling.
+
+    Pure view, like TransportBar: it shows the content it is given and reports
+    what the user wants through the callbacks; AppController turns those into
+    commands. */
+class ArrangeView final : public juce::Component,
+                          private juce::ScrollBar::Listener,
+                          private juce::ChangeListener
+{
+public:
+    ArrangeView();
+    ~ArrangeView() override;
+
+    std::function<void()> onAddTrack;
+    std::function<void (juce::uint64 trackId)> onDeleteTrack;
+    std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
+    std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    /** The user clicked the ruler or a lane at this time. */
+    std::function<void (double seconds)> onPositionClicked;
+
+    void setContent (const TimelineContent&);
+    const TimelineContent& getContent() const noexcept   { return content; }
+
+    /** Moves the playback line. While playing, the view scrolls to keep it visible. */
+    void setPlayheadSeconds (double seconds, bool playing);
+
+    //==============================================================================
+    // Zoom (horizontal) and scrolling
+
+    static constexpr double minPixelsPerSecond = 2.0;
+    static constexpr double maxPixelsPerSecond = 2000.0;
+
+    double getPixelsPerSecond() const noexcept   { return pixelsPerSecond; }
+    double getViewStartSeconds() const noexcept  { return viewStartSeconds; }
+
+    /** Zooms by `factor` keeping the time under x (in lane coordinates) in place. */
+    void zoomBy (double factor, int anchorX);
+    void zoomIn()                                { zoomBy (1.5, -1); }
+    void zoomOut()                               { zoomBy (1.0 / 1.5, -1); }
+    /** Shows the whole project. */
+    void zoomToFit();
+
+    /** Lane x <-> project time, for the current zoom and scroll. */
+    double xToSeconds (float x) const;
+    float secondsToX (double seconds) const;
+
+    static constexpr int headerWidth = 200;
+    static constexpr int rulerHeight = 28;
+    static constexpr int trackHeight = 76;
+    static constexpr int scrollBarSize = 12;
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+private:
+    class TrackHeader;
+    class Ruler;
+    class Lanes;
+
+    void scrollBarMoved (juce::ScrollBar*, double newRangeStart) override;
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;   // a waveform loaded more
+
+    void updateScrollBars();
+    void layoutHeaders();
+    void setViewStart (double seconds);
+    double getVisibleSeconds() const;
+    double getTotalSeconds() const;
+    int getLaneWidth() const;
+    int getContentHeight() const;
+    void handleWheel (const juce::MouseEvent&, const juce::MouseWheelDetails&, bool overLanes);
+
+    TimelineContent content;
+    WaveformCache waveforms { *this };
+
+    double pixelsPerSecond = 40.0;
+    double viewStartSeconds = 0.0;
+    int scrollY = 0;
+    double playheadSeconds = 0.0;
+
+    juce::TextButton addTrackButton { "+ Track" }, zoomOutButton { "-" }, zoomInButton { "+" };
+    std::unique_ptr<Ruler> ruler;
+    std::unique_ptr<Lanes> lanes;
+    juce::Component headerArea;   // clips the headers
+    std::vector<std::unique_ptr<TrackHeader>> headers;
+    juce::ScrollBar hScroll { false }, vScroll { true };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)
+};
+
+} // namespace aurora::desktop
