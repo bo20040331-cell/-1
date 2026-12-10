@@ -101,7 +101,7 @@
 ## M4b 交付紀錄
 
 - 已完成：每條音軌的效果器插入鏈（EQ、Compressor、Reverb、Delay，Tracktion 自帶插件）；`add_effect`、`remove_effect`、`set_effect_parameter`、`set_effect_enabled`（可 Undo、存檔）；Mix 工作區的「+ FX」、效果器按鈕與設定面板。詳見 docs/AUDIO_ENGINE.md。
-- 驗證方式：雲端 Linux 編譯、101 個測試（含 4 個效果器測試：離線渲染確認 Reverb 與 Bypass、Delay 長度真的改變延遲時間；播放中改 Delay 長度；存檔重開；刪除音軌再 Undo）、冒烟測試（Mix 工作區新增 EQ 與 Reverb、用滑鼠轉 Room Size 旋鈕是一個 Undo 步驟、Bypass、Remove 與 Undo、截圖）。尚未在開發者的 Windows 電腦上實機試用（聲音好不好聽只能實機聽）。
+- 驗證方式：雲端 Linux 編譯、102 個測試（含 5 個效果器測試：離線渲染確認 Reverb 與 Bypass、Delay 長度真的改變延遲時間；播放中改 Delay 長度；存檔重開；刪除音軌再 Undo）、冒烟測試（Mix 工作區新增 EQ 與 Reverb、用滑鼠轉 Room Size 旋鈕是一個 Undo 步驟、Bypass、Remove 與 Undo、截圖）。尚未在開發者的 Windows 電腦上實機試用（聲音好不好聽只能實機聽）。
 - 刻意未做：拖曳調整效果器順序、預設集（presets）、效果器的圖形介面（EQ 曲線等）、總輸出上的效果器、外部插件（M4d）。
 
 ## M4c 交付紀錄

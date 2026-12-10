@@ -96,14 +96,20 @@ TEST_CASE ("Effects are added, ordered, removed and put back by undo and redo", 
         }
     }
 
-    // Remove the middle one; undo puts it back in place with the same id.
+    // Change a setting, remove the middle one; undo puts it back in place with
+    // the same id and the changed setting (not the default).
+    set (bus, session, track, comp, "attack", 20.0f);
     REQUIRE (bus.execute (std::make_unique<engine::RemoveEffectCommand> (session, track, comp)).wasOk());
     CHECK (ids (session, track) == std::vector { eq, reverb });
     REQUIRE (bus.undo().wasOk());
     CHECK (ids (session, track) == std::vector { eq, comp, reverb });
+    CHECK (parameter (session, track, comp, "attack") == Approx (20.0f).margin (0.01f));
     REQUIRE (bus.redo().wasOk());
     CHECK (ids (session, track) == std::vector { eq, reverb });
     REQUIRE (bus.undo().wasOk());
+    CHECK (parameter (session, track, comp, "attack") == Approx (20.0f).margin (0.01f));
+    REQUIRE (bus.undo().wasOk());   // the attack change
+    CHECK (parameter (session, track, comp, "attack") == Approx (100.0f).margin (0.01f));
 
     // Undo the adds, then redo them: same ids, same order.
     REQUIRE (bus.undo().wasOk());
@@ -172,18 +178,75 @@ TEST_CASE ("Effect settings and bypass change the rendered sound", "[engine][eff
     CHECK (bus.execute (std::make_unique<engine::SetEffectParameterCommand> (session, track, delay, "length", 5000.0f)).failed());
 }
 
-TEST_CASE ("Changing the delay length while playing keeps playing", "[engine][effects][realtime]")
+TEST_CASE ("Compressor settings change the rendered sound", "[engine][effects][render]")
 {
     TempFolder temp;
-    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 2.0, 0.5f);
+    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 1.0, 0.5f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    const auto track = session.getAudioTracks()[0].trackId;
+    const auto dryPeak = session.measureOutputPeak (0.3, 0.9);
+    REQUIRE (dryPeak > 0.4f);
+
+    const auto comp = addEffect (bus, session, track, engine::EffectKind::compressor);
+    set (bus, session, track, comp, "threshold", 1.0f);   // 0 dB: the tone stays below it
+    CHECK (session.measureOutputPeak (0.3, 0.9) == Approx (dryPeak).margin (0.03f));
+
+    // Output gain -6 dB: half the level.
+    set (bus, session, track, comp, "output gain", -6.0f);
+    CHECK (session.measureOutputPeak (0.3, 0.9) == Approx (dryPeak * 0.5f).margin (0.03f));
+    REQUIRE (bus.undo().wasOk());
+
+    // Threshold -20 dB, ratio 20:1, fast attack: the -6 dB tone is pressed far down.
+    set (bus, session, track, comp, "attack", 0.3f);
+    set (bus, session, track, comp, "threshold", 0.1f);
+    set (bus, session, track, comp, "ratio", 0.05f);
+    const auto compressed = session.measureOutputPeak (0.3, 0.9);
+    CHECK (compressed < dryPeak * 0.5f);
+    CHECK (compressed > 0.01f);
+
+    // Undo the three changes: the sound is back.
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.measureOutputPeak (0.3, 0.9) == Approx (dryPeak).margin (0.03f));
+}
+
+TEST_CASE ("Changing the delay length while playing keeps playing from the same place", "[engine][effects][realtime]")
+{
+    // Tone 0..0.3 s, silence 0.3..0.8 s, tone 0.8..1.5 s: what is heard tells where playback is.
+    TempFolder temp;
+    const auto wav = temp.folder.getChildFile ("gap.wav");
+    {
+        constexpr double rate = 44100.0;
+        juce::AudioBuffer<float> b (2, (int) (rate * 1.5));
+        b.clear();
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const auto t = i / rate;
+            if (t < 0.3 || t >= 0.8)
+                for (int c = 0; c < 2; ++c)
+                    b.setSample (c, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * t));
+        }
+        juce::WavAudioFormat format;
+        auto stream = wav.createOutputStream();
+        REQUIRE (stream != nullptr);
+        std::unique_ptr<juce::AudioFormatWriter> writer (format.createWriterFor (stream.get(), rate, 2, 16, {}, 0));
+        REQUIRE (writer != nullptr);
+        stream.release();
+        writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+
     engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
     engine::EditSession session (getHost());
     commands::CommandBus bus;
     REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
     const auto track = session.getAudioTracks()[0].trackId;
     const auto delay = addEffect (bus, session, track, engine::EffectKind::delay);
+    set (bus, session, track, delay, "mix proportion", 0.0f);   // dry only: no echoes
 
-    auto run = [&audio] (int blocks)
+    auto run = [&audio] (int blocks)   // 512 samples = 11.6 ms each
     {
         juce::AudioBuffer<float> buffer (2, audio.getBlockSize());
         float peak = 0.0f;
@@ -197,10 +260,12 @@ TEST_CASE ("Changing the delay length while playing keeps playing", "[engine][ef
     };
 
     session.play();
-    CHECK (run (10) > 0.1f);
+    CHECK (run (26) > 0.1f);      // 0 .. 0.30 s: the first tone
+    CHECK (run (14) < 0.01f);     // 0.30 .. 0.46 s: the gap
     set (bus, session, track, delay, "length", 1500.0f);
     CHECK (session.isPlaying());
-    CHECK (run (10) > 0.1f);
+    CHECK (run (12) < 0.01f);     // still in the gap: playback did not jump back to the start
+    CHECK (run (40) > 0.1f);      // .. 1.06 s: the second tone, so it kept going forward
     REQUIRE (bus.undo().wasOk());
     CHECK (session.isPlaying());
     CHECK (run (10) > 0.1f);
