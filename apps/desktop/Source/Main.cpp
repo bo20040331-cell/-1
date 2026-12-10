@@ -169,7 +169,7 @@ private:
         {
             auto& commands = controller->getCommandManager();
             juce::StringArray failures;
-            auto check = [&failures] (bool ok, const char* what) { if (! ok) failures.add (what); };
+            auto check = [&failures] (bool ok, const juce::String& what) { if (! ok) failures.add (what); };
 
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
@@ -697,9 +697,14 @@ private:
                     for (const auto& p : editSession->getTrackEffects (track).at (0).parameters)
                         if (p.id == gainId.toStdString())
                             after = p.value;
-                    check (after < before - 0.05f && document->getCommandBus().getNumUndoSteps() == steps + 2
+                    check (after < before - 0.05f,
+                           "turn the plug-in's Gain down with the mouse (knob " + juce::String (before) + " -> "
+                             + juce::String (knob->getValue()) + ", plug-in " + juce::String (after) + ")");
+                    check (document->getCommandBus().getNumUndoSteps() == steps + 2
                              && document->getCommandBus().getUndoDescription() == "Change Effect Setting",
-                           "turn the plug-in's Gain down with the mouse: one undo step");
+                           "the Gain drag is one undo step (steps " + juce::String ((int) document->getCommandBus().getNumUndoSteps())
+                             + ", expected " + juce::String ((int) steps + 2) + ", last \""
+                             + juce::String (document->getCommandBus().getUndoDescription()) + "\")");
                 }
 
                 // Its own window opens, and closes when the plug-in is removed.
