@@ -53,7 +53,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - 每條音軌一條插入鏈（最多 8 個），位置在合成器（樂器音軌）之後、音軌推桿與聲像之前，所以推桿控制的是加過效果的聲音。效果器存在 Edit 裡，隨專案存檔。
 - 引擎介面（`EditSession`）：`getTrackEffects`（每個效果器的 id、種類、是否啟用、每個參數的 id／名稱／數值／範圍／預設值／顯示文字）、`insertEffect`、`snapshotEffect`／`removeEffect`／`restoreEffect`（Undo 放回同一個 id、同一個位置、同樣的設定）、`setEffectParameter`、`setEffectEnabled`。參數就是 Tracktion 插件的可自動化參數（之後 M4c 的 Automation 會用同一組 id），Delay 另加「length」（毫秒）。
 - 命令（`EffectCommands.h`）：`add_effect`、`remove_effect`、`set_effect_parameter`、`set_effect_enabled`，全部可 Undo，錄音中拒絕。旋鈕的一次拖動是一個 Undo 步驟（CommandBus 交易）。
-- 即時安全：一般參數由 Tracktion 的參數機制傳到音訊執行緒（不分配記憶體）。Delay 的長度變長時需要更大的緩衝區，Tracktion 會在音訊執行緒裡配置；為了避免，改長度時先釋放播放圖（音訊執行緒不再使用該插件）、改值、再重建並從原位置繼續播放，所以播放中改長度會有很短的中斷。介面上 Delay 長度旋鈕放開時才送出。
+- 即時安全：一般參數由 Tracktion 的參數機制傳到音訊執行緒（不分配記憶體）。Delay 的長度變長時需要更大的緩衝區，Tracktion 會在音訊執行緒裡配置；為了避免，改長度時先記下播放頭的準確位置、釋放播放圖（音訊執行緒不再使用該插件）、改值、再重建並從記下的位置繼續播放，所以播放中改長度會有很短的中斷。介面上 Delay 長度旋鈕放開時才送出。
 - Mix 工作區：每條通道在推桿上方列出效果器，「+ FX」新增；點效果器在下方面板顯示它的設定（每個參數一個旋鈕，雙擊回到預設值）、On／Bypassed、Remove；右鍵選單有 Bypass 與 Remove。
 
 ## 測試
@@ -65,7 +65,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **片段編輯**（`ClipEditTests.cpp`，M2b）：移動（含換音軌）後以離線渲染確認聲音跟著走、修剪後剪掉的部分無聲、超出檔案範圍被拒絕、分割後聲音不缺且 Redo 保持 id、刪除與 Undo、拖入到指定音軌、存檔重開後位置與檔案內起點不變、放回已滿的音軌失敗且不改任何東西。
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。
-- **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、移除與 Undo/Redo 後 id 與順序不變、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；用虛擬音效卡播放時改 Delay 長度，播放不中斷、仍有聲音；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
+- **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、改過設定再移除，Undo 後 id、順序與改過的設定都回來、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；Compressor 的輸出增益 -6 dB 時音量減半、低門檻高壓縮比時聲音被壓低、Undo 後恢復；用虛擬音效卡播放「聲音—靜音—聲音」的檔案，在靜音段改 Delay 長度，之後仍是靜音、接著聽到第二段聲音（證明從原位置繼續播放，沒有跳回開頭）；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。

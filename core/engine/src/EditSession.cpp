@@ -1423,6 +1423,11 @@ Result EditSession::setEffectParameter (TrackId trackId, EffectId effectId, cons
         // plugin) and rebuilt by the next play(); playback resumes from here.
         auto& transport = impl->edit->getTransport();
         const auto wasPlaying = transport.isPlaying();
+        // The transport's own position follows the playhead only on a timer;
+        // the playback context knows exactly where playback is.
+        auto position = transport.getPosition();
+        if (auto* context = transport.getCurrentPlaybackContext(); context != nullptr && wasPlaying)
+            position = context->getPosition();
         stopNotePreview();
         if (wasPlaying)
             transport.stop (false, false);
@@ -1432,7 +1437,10 @@ Result EditSession::setEffectParameter (TrackId trackId, EffectId effectId, cons
         impl->clearEngineUndoHistory();
 
         if (wasPlaying)
+        {
+            transport.setPosition (position);
             play();
+        }
         return Result::ok();
     }
 
