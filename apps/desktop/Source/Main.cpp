@@ -548,6 +548,8 @@ private:
             }
 
             // M4c: the automation editor below Arrange; every mouse gesture is one undo step.
+            // The gestures are synthetic mouse events sent straight to the curve
+            // component (no OS input, no hit-testing by JUCE's event dispatch).
             {
                 auto& arrange = view.getWorkspaces().getArrangeView();
                 check (controller->importAudioFile (wav).wasOk(), "import for automation");
@@ -598,6 +600,13 @@ private:
                          && document->getCommandBus().getUndoDescription() == "Move Automation Point",
                        "drag a point: one undo step");
 
+                // Dragging a point far past its neighbour: it stops at the neighbour (order kept).
+                const auto firstNow = juce::Point<float> (lane.timeToXForTest (volume()[0].seconds), lane.valueToY (volume()[0].value));
+                click (firstNow, left, 1, juce::Point<float> ((float) curve.getWidth() - 5.0f, firstNow.y), 8);
+                check (volume().size() == 2 && volume()[0].seconds <= volume()[1].seconds + 1.0e-6
+                         && document->getCommandBus().getNumUndoSteps() == steps + 4,
+                       "a dragged point does not pass its neighbour");
+
                 // Double-click the second point: deleted.
                 click (second, left, 2, second, 0);
                 check (volume().size() == 1 && document->getCommandBus().getUndoDescription() == "Delete Automation Point",
@@ -628,7 +637,7 @@ private:
 
                 lane.onClose();
                 check (! lane.isVisible(), "close the automation editor");
-                for (int i = 0; i < 5; ++i)
+                for (int i = 0; i < 6; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo automation change");
                 check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "automation changes undone");
             }
