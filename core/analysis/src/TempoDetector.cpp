@@ -217,7 +217,7 @@ TempoEstimate estimateTempo (std::span<const float> samples, double sampleRate, 
     for (int k = beatMultiples; k >= 1; --k)
     {
         const auto centre = static_cast<std::size_t> (std::lround (period * k));
-        if (centre < 2 || centre + 1 > maxLag)
+        if (centre < 3 || centre + 2 > maxLag)
             continue;
 
         // Local maximum within +-2 frames of the expected peak.
