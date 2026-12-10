@@ -398,6 +398,28 @@ TEST_CASE ("Quantize moves note starts to the project grid; undo puts them back"
     CHECK (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.0)).failed());
 }
 
+TEST_CASE ("Quantize never moves a note before the clip's content; redo repeats it", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    // Clip at project beat 3.1: the nearest whole beat to a note at 0.1 (project
+    // 3.2) is 3.0, before the clip. The note goes to the next grid line, 4.0.
+    const auto clip = createClip (session, bus, track, 3.1, 4.0);
+    const std::vector played { note (60, 0.1, 0.5), note (64, 1.5, 0.5) };
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, played)).wasOk());
+
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 1.0)).wasOk());
+    const auto quantized = notesOf (session, clip);
+    CHECK (quantized[0] == note (60, 0.9, 0.5));   // project 4.0
+    CHECK (quantized[1] == note (64, 1.9, 0.5));   // project 4.6 -> 5.0
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == played);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (notesOf (session, clip) == quantized);
+}
+
 TEST_CASE ("Previewing a note plays it on the track's synth without changing the project", "[engine][midi][preview]")
 {
     engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
@@ -435,6 +457,15 @@ TEST_CASE ("Previewing a note plays it on the track's synth without changing the
 
     CHECK (bus.getNumUndoSteps() == 2);   // nothing was added to the history
     CHECK_FALSE (session.isPlaying());
+
+    // Deleting the track while a note is held stops the note: after undo the
+    // track is back, silent.
+    REQUIRE (session.startNotePreview (track, 69, 110).wasOk());
+    CHECK (runPeak (0.2) > 0.05f);
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, track)).wasOk());
+    REQUIRE (bus.undo().wasOk());
+    runPeak (0.5);   // release
+    CHECK (runPeak (0.2) < 0.001f);
 }
 
 //==============================================================================
