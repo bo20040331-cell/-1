@@ -216,8 +216,13 @@ Result QuantizeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::
         if (! notes.empty() && std::none_of (notes.begin(), notes.end(), [&n] (const MidiNoteInfo& x) { return samePlace (x, n); }))
             continue;
 
+        // Nearest grid line; if that is before the content start (the clip
+        // starts off the grid), the first grid line inside the content.
         const auto projectBeat = origin + n.startBeat;
-        n.startBeat = std::max (0.0, std::round (projectBeat / gridBeats) * gridBeats - origin);
+        auto line = std::round (projectBeat / gridBeats);
+        if (line * gridBeats - origin < -1.0e-9)
+            line = std::ceil ((origin - 1.0e-9) / gridBeats);
+        n.startBeat = std::max (0.0, line * gridBeats - origin);
     }
 
     after = std::move (current);

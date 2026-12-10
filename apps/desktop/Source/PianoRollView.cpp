@@ -751,6 +751,9 @@ float PianoRollView::beatToX (double beat) const   { return (float) ((beat - vie
 int PianoRollView::yToPitch (float y) const       { return 127 - (int) std::floor ((y + (float) scrollY) / rowHeight); }
 float PianoRollView::pitchToY (int pitch) const    { return (float) ((127 - pitch) * rowHeight - scrollY); }
 
+juce::Component& PianoRollView::getGridComponent() noexcept      { return *grid; }
+juce::Component& PianoRollView::getVelocityComponent() noexcept  { return *velocityLane; }
+
 void PianoRollView::centreOnPitch (int pitch)
 {
     pitchToCentre = pitch;
