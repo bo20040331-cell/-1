@@ -18,7 +18,7 @@
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
-| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除） | M7a 進行中；尚未在開發者的 Windows 電腦上實機試用 |
+| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI） | M7a、M7b 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
 
@@ -81,3 +81,9 @@
 - 已完成：Windows 安裝程式（Inno Setup 6.7.1，腳本 `packaging/windows/AURORA.iss`），以 CMake 目標 `aurora_installer` 產生 `build/windows-msvc/installer/AURORA-Setup-<版本>-x64.exe`。預設只裝給目前使用者、不需要管理員權限（安裝第一頁可改成所有使用者）；開始選單捷徑、可選的桌面捷徑、完成後可直接啟動；安裝 `LICENSE.txt`、`THIRD_PARTY_LICENSES.md` 與 `SOURCE.txt`（這個版本對應的原始碼網址與 commit，AGPL-3.0 第 6 條）；可從「設定 > 應用程式」移除，移除時不動使用者資料（`%APPDATA%\AURORA`、文件裡的專案與錄音）。新版本以相同 AppId 直接覆蓋舊版。Windows CI 每次都會產生安裝程式，並以 `packaging/windows/test-installer.ps1` 靜默安裝到暫存資料夾、執行安裝後的 `AURORA.exe --smoke-test`、靜默移除並確認檔案與捷徑都被刪掉；安裝程式作為 CI 成品上傳。
 - 驗證方式：雲端 Linux 確認設定不受影響（安裝程式只在 Windows 建立）；安裝、啟動、移除的實際結果以 PR 頁面的 Windows CI 為準。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：程式碼簽章（沒有憑證，Windows SmartScreen 會顯示「未知的發行者」）、程式圖示、自動更新、.aurora 檔案關聯（.aurora 是資料夾，不是單一檔案）、安裝程式中文介面。
+
+## M7b 交付紀錄
+
+- 已完成：macOS CI 加上冒煙測試（啟動 `AURORA.app`、跑完與 Windows 相同的自動操作後自己結束）與磁碟映像：CMake 目標 `aurora_macos_dmg`（`packaging/macos/make-dmg.sh`）產生 `AURORA-<版本>-macOS-arm64.dmg`，內含臨時簽章（ad-hoc）的 `AURORA.app`、Applications 捷徑、授權文件與 `SOURCE.txt`；CI 掛載後檢查內容與簽章並上傳。
+- 驗證方式：只在 GitHub Actions 的 macOS runner 上，結果以 PR 頁面的 macOS CI 為準。專案沒有 Mac，**沒有人在 Mac 上看過或操作過 AURORA**；冒煙測試只證明能啟動與結束，不能證明畫面或聲音正確。
+- 刻意未做：Apple 開發者簽章與公證（需要付費帳號）、Intel Mac 版本、Audio Unit 插件宿主。
