@@ -1,0 +1,23 @@
+# aurora_agent: the AI agent core (M6). Tool registry, plans, the
+# approve-then-run flow over the CommandBus and the offline rule-based
+# parser. Plain C++20 + nlohmann/json, no JUCE, so it is fast to test.
+# The tools that touch a real project live in daw/ (aurora::agent_daw).
+
+add_library(aurora_agent STATIC
+    include/aurora/agent/ToolRegistry.h
+    include/aurora/agent/Plan.h
+    include/aurora/agent/Agent.h
+    include/aurora/agent/RuleBasedIntentParser.h
+    src/ToolRegistry.cpp
+    src/Plan.cpp
+    src/Agent.cpp
+    src/RuleBasedIntentParser.cpp)
+add_library(aurora::agent ALIAS aurora_agent)
+
+target_include_directories(aurora_agent PUBLIC include)
+target_link_libraries(aurora_agent PUBLIC
+    aurora::commands
+    nlohmann_json::nlohmann_json)
+target_compile_features(aurora_agent PUBLIC cxx_std_20)
+aurora_set_warnings(aurora_agent)
+set_target_properties(aurora_agent PROPERTIES FOLDER "core")

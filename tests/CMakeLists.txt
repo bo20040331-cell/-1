@@ -5,12 +5,15 @@ add_executable(aurora_tests
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
     project/ProjectFileTests.cpp
-    project/AutosaveTests.cpp)
+    project/AutosaveTests.cpp
+    agent/AgentTests.cpp
+    agent/IntentParserTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
     aurora::commands
     aurora::project
+    aurora::agent
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
@@ -34,11 +37,13 @@ if(AURORA_BUILD_APP)
         engine/TrackTests.cpp
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp
+        engine/AgentDawToolsTests.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
+        aurora::agent_daw
         Catch2::Catch2)
 
     aurora_set_warnings(aurora_engine_tests)

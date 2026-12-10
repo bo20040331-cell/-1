@@ -17,7 +17,7 @@
 | M3c | MIDI 檔匯入匯出、Tempo 變化 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
-| M6 | AI Agent（不在 MVP） | 未開始 |
+| M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（讓 Claude Desktop 等用戶端透過同一套工具操作 AURORA）；M4 合併後補上音軌音量與效果器工具。詳見 docs/AI_AGENT.md | M6a 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。

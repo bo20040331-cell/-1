@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "aurora/agent/DawTools.h"
+
+#include "aurora/engine/MixerCommands.h"
+#include "aurora/engine/TrackCommands.h"
+#include "aurora/project/ProjectCommands.h"
+
+#include <algorithm>
+#include <map>
+
+namespace aurora::agent
+{
+
+using core::Result;
+
+namespace
+{
+    std::string lowerAscii (std::string s)
+    {
+        for (auto& c : s)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char> (c - 'A' + 'a');
+        return s;
+    }
+
+    ToolParameter trackNumberParameter()
+    {
+        return { "track", ParameterType::integer, "Track number, 1 = the top track", false, 1.0, std::nullopt, {} };
+    }
+
+    ToolParameter trackNameParameter()
+    {
+        return { "track_name", ParameterType::string, "Track name (case-insensitive), instead of the number", false, std::nullopt, std::nullopt, {} };
+    }
+
+    const std::vector<std::vector<std::string>> trackOneOf { { "track" }, { "track_name" } };
+
+    /** "value" or the current value plus "change", as the arguments say. Relative
+        changes are clamped to [lo, hi] ("louder" at the top stays at the top). */
+    double absoluteOrChange (const Json& args, const char* absoluteKey, const char* changeKey, double current, double lo, double hi)
+    {
+        if (args.contains (absoluteKey) && ! args.at (absoluteKey).is_null())
+            return args.at (absoluteKey).get<double>();
+
+        return std::clamp (current + args.at (changeKey).get<double>(), lo, hi);
+    }
+}
+
+Result resolveTrack (const engine::EditSession& session, const Json& args, engine::TrackId& out)
+{
+    const auto tracks = session.getAudioTracks();
+
+    if (args.contains ("track") && ! args.at ("track").is_null())
+    {
+        const auto n = args.at ("track").get<double>();
+
+        if (tracks.empty())
+            return Result::fail ("The project has no tracks");
+        if (n < 1.0 || n > static_cast<double> (tracks.size()))
+            return Result::fail ("There is no track " + std::to_string (static_cast<long long> (n))
+                                 + " (the project has " + std::to_string (tracks.size()) + ")");
+
+        out = tracks[static_cast<std::size_t> (n) - 1].trackId;
+        return Result::ok();
+    }
+
+    if (args.contains ("track_name") && args.at ("track_name").is_string())
+    {
+        const auto wanted = lowerAscii (args.at ("track_name").get<std::string>());
+        engine::TrackId found = 0;
+        int matches = 0;
+
+        for (const auto& t : tracks)
+            if (lowerAscii (t.name) == wanted)
+            {
+                found = t.trackId;
+                ++matches;
+            }
+
+        if (matches == 0)
+            return Result::fail ("There is no track called \"" + args.at ("track_name").get<std::string>() + "\"");
+        if (matches > 1)
+            return Result::fail ("Several tracks are called \"" + args.at ("track_name").get<std::string>() + "\"; use the track number");
+
+        out = found;
+        return Result::ok();
+    }
+
+    return Result::fail ("No track given");
+}
+
+Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document)
+{
+    std::vector<Tool> tools;
+
+    //==============================================================================
+    {
+        Tool t;
+        t.spec.name = "get_project";
+        t.spec.description = "Read the open project: name, tempo, time signature, master volume and the tracks (top to bottom).";
+        t.spec.modifiesProject = false;
+        t.read = [&session, &document] (const Json&, Json& answer)
+        {
+            const auto& settings = document.getSettings();
+
+            std::map<engine::TrackId, int> audioClips, midiClips;
+            for (const auto& c : session.getAudioClips())
+                ++audioClips[c.trackId];
+            for (const auto& c : session.getMidiClips())
+                ++midiClips[c.trackId];
+
+            Json tracks = Json::array();
+            int number = 0;
+
+            for (const auto& track : session.getAudioTracks())
+                tracks.push_back ({ { "track", ++number },
+                                    { "name", track.name },
+                                    { "kind", track.instrument ? "instrument" : "audio" },
+                                    { "muted", track.muted },
+                                    { "solo", track.solo },
+                                    { "audio_clips", audioClips[track.trackId] },
+                                    { "midi_clips", midiClips[track.trackId] } });
+
+            answer = { { "name", settings.name },
+                       { "tempo_bpm", settings.tempoBpm },
+                       { "time_signature", project::formatTimeSignature (settings.timeSignature) },
+                       { "master_volume_db", session.getMasterVolumeDb() },
+                       { "length_seconds", session.getContentEndSeconds() },
+                       { "tracks", std::move (tracks) } };
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    {
+        Tool t;
+        t.spec.name = "set_tempo";
+        t.spec.description = "Set the project tempo in BPM, or change it by a number of BPM.";
+        t.spec.parameters = { { "bpm", ParameterType::number, "New tempo", false, project::limits::minTempoBpm, project::limits::maxTempoBpm, {} },
+                              { "change_bpm", ParameterType::number, "Change from the current tempo, e.g. -5", false, -1000.0, 1000.0, {} } };
+        t.spec.oneOf = { { "bpm" }, { "change_bpm" } };
+        t.makeCommand = [&document] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto bpm = absoluteOrChange (args, "bpm", "change_bpm", document.getSettings().tempoBpm,
+                                               project::limits::minTempoBpm, project::limits::maxTempoBpm);
+            command = std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(), bpm);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "set_time_signature";
+        t.spec.description = "Set the time signature, e.g. 3/4 or 6/8.";
+        t.spec.parameters = { { "numerator", ParameterType::integer, "Beats per bar", true, 1.0, static_cast<double> (project::limits::maxNumerator), {} },
+                              { "denominator", ParameterType::integer, "Beat unit: 1, 2, 4, 8, 16 or 32", true, 1.0, 32.0, {} } };
+        t.makeCommand = [&document] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const project::TimeSignature sig { args.at ("numerator").get<int>(), args.at ("denominator").get<int>() };
+            command = std::make_unique<project::SetTimeSignatureCommand> (document.getSettingsForCommands(), sig);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "rename_project";
+        t.spec.description = "Rename the project.";
+        t.spec.parameters = { { "name", ParameterType::string, "New project name", true, std::nullopt, std::nullopt, {} } };
+        t.makeCommand = [&document] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            command = std::make_unique<project::RenameProjectCommand> (document.getSettingsForCommands(), args.at ("name").get<std::string>());
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "set_master_volume";
+        t.spec.description = "Set the master volume in dB (-60 to +6), or change it by some dB.";
+        t.spec.parameters = { { "db", ParameterType::number, "New level in dB", false,
+                                engine::EditSession::minMasterVolumeDb, engine::EditSession::maxMasterVolumeDb, {} },
+                              { "change_db", ParameterType::number, "Change in dB, e.g. -3 for a bit quieter", false, -66.0, 66.0, {} } };
+        t.spec.oneOf = { { "db" }, { "change_db" } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto db = absoluteOrChange (args, "db", "change_db", session.getMasterVolumeDb(),
+                                              engine::EditSession::minMasterVolumeDb, engine::EditSession::maxMasterVolumeDb);
+            command = std::make_unique<engine::SetMasterVolumeCommand> (session, static_cast<float> (db));
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    {
+        Tool t;
+        t.spec.name = "add_track";
+        t.spec.description = "Add an empty track: \"audio\" for audio clips or \"instrument\" (built-in synth) for MIDI.";
+        t.spec.parameters = { { "kind", ParameterType::string, "audio or instrument (default audio)", false, std::nullopt, std::nullopt, { "audio", "instrument" } },
+                              { "position", ParameterType::integer, "Where the new track goes, 1 = top (default: at the bottom)", false, 1.0, std::nullopt, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto kind = args.value ("kind", std::string ("audio")) == "instrument" ? engine::TrackKind::instrument
+                                                                                          : engine::TrackKind::audio;
+            const int index = args.contains ("position") && ! args.at ("position").is_null()
+                                ? args.at ("position").get<int>() - 1
+                                : -1;
+            command = std::make_unique<engine::AddTrackCommand> (session, index, kind);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "delete_track";
+        t.spec.description = "Delete a track and all of its clips.";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter() };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed())
+                return r;
+
+            command = std::make_unique<engine::DeleteTrackCommand> (session, track);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    for (const auto flag : { engine::SetTrackFlagCommand::Flag::mute, engine::SetTrackFlagCommand::Flag::solo })
+    {
+        const bool mute = flag == engine::SetTrackFlagCommand::Flag::mute;
+        const std::string valueName = mute ? "muted" : "solo";
+
+        Tool t;
+        t.spec.name = mute ? "set_track_mute" : "set_track_solo";
+        t.spec.description = mute ? "Mute or unmute a track." : "Solo or unsolo a track (a soloed track silences the tracks that are not soloed).";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { valueName, ParameterType::boolean, mute ? "true = muted" : "true = soloed", true, std::nullopt, std::nullopt, {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session, flag, valueName] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed())
+                return r;
+
+            command = std::make_unique<engine::SetTrackFlagCommand> (session, track, flag, args.at (valueName).get<bool>());
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    for (auto& t : tools)
+        if (auto r = registry.add (std::move (t)); r.failed())
+            return r;
+
+    return Result::ok();
+}
+
+} // namespace aurora::agent
