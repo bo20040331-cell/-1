@@ -6,6 +6,7 @@
 #include "aurora/project/ProjectCommands.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace aurora::agent
@@ -15,6 +16,13 @@ using core::Result;
 
 namespace
 {
+    /** Readable numbers for AI clients: the engine stores gains as floats, so 0 dB can read back as -2.4e-7. */
+    double roundToHundredths (double value)
+    {
+        const auto r = std::round (value * 100.0) / 100.0;
+        return r == 0.0 ? 0.0 : r;   // no "-0"
+    }
+
     std::string lowerAscii (std::string s)
     {
         for (auto& c : s)
@@ -124,8 +132,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             answer = { { "name", settings.name },
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
-                       { "master_volume_db", session.getMasterVolumeDb() },
-                       { "length_seconds", session.getContentEndSeconds() },
+                       { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
+                       { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
                        { "tracks", std::move (tracks) } };
             return Result::ok();
         };
