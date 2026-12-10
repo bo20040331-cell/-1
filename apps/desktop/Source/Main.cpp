@@ -435,18 +435,38 @@ private:
                 const auto track = mix.getContent().strips.at (0).trackId;
                 const auto steps = document->getCommandBus().getNumUndoSteps();
 
-                mix.onDragStarted (track, false);
-                mix.onVolumeChanged (track, -3.0f);
-                mix.onVolumeChanged (track, -6.0f);
-                mix.onDragEnded();
-                check (document->getCommandBus().getNumUndoSteps() == steps + 1
-                         && std::abs (editSession->getAudioTracks()[0].volumeDb + 6.0f) < 0.05f
-                         && std::abs (mix.getContent().strips[0].volumeDb + 6.0f) < 0.05f, "fader drag: one undo step");
-                mix.onDragStarted (track, true);
-                mix.onPanChanged (track, -0.5f);
-                mix.onDragEnded();
-                check (std::abs (editSession->getAudioTracks()[0].pan + 0.5f) < 0.01f
-                         && document->getCommandBus().getUndoDescription() == "Set Track Pan", "pan drag");
+                // Real mouse drags on the fader and the pan knob.
+                auto dragSlider = [] (juce::Slider& slider, juce::Point<float> delta)
+                {
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    const auto from = slider.getLocalBounds().getCentre().toFloat();
+                    auto event = [&] (juce::Point<float> p, bool dragged)
+                    {
+                        return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                 juce::MouseInputSource::defaultTiltY, &slider, &slider, now, from, now, 1, dragged);
+                    };
+                    slider.mouseDown (event (from, false));
+                    for (int i = 1; i <= 6; ++i)
+                        slider.mouseDrag (event (from + delta * ((float) i / 6.0f), true));
+                    slider.mouseUp (event (from + delta, true));
+                };
+                if (auto* fader = mix.getFader (track))
+                    dragSlider (*fader, { 0.0f, 60.0f });   // down: quieter
+                const auto draggedDb = editSession->getAudioTracks()[0].volumeDb;
+                check (document->getCommandBus().getNumUndoSteps() == steps + 1 && draggedDb < -1.0f
+                         && std::abs (mix.getContent().strips[0].volumeDb - draggedDb) < 0.05f
+                         && document->getCommandBus().getUndoDescription() == "Set Track Volume", "drag the fader down: one undo step");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && std::abs (editSession->getAudioTracks()[0].volumeDb) < 0.05f, "undo the fader drag");
+                check (commands.invokeDirectly (AppController::redo, false)
+                         && std::abs (editSession->getAudioTracks()[0].volumeDb - draggedDb) < 0.05f, "redo the fader drag");
+                if (auto* knob = mix.getPanKnob (track))
+                    dragSlider (*knob, { 0.0f, 80.0f });    // down: towards the left
+                check (editSession->getAudioTracks()[0].pan < -0.1f && document->getCommandBus().getNumUndoSteps() == steps + 2
+                         && document->getCommandBus().getUndoDescription() == "Set Track Pan", "drag the pan knob: one undo step");
                 mix.onSetMute (track, true);
                 check (mix.getContent().strips[0].muted, "mute from the mixer");
 

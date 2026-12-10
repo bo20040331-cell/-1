@@ -56,6 +56,11 @@ public:
     /** Peak levels in dB (left, right) by track id, 0 = master. */
     void setMeterLevels (const std::vector<std::tuple<juce::uint64, float, float>>&);
 
+    /** A strip's fader or pan knob (trackId 0 = master fader), or nullptr;
+        for the smoke test, which drags them with the mouse. */
+    juce::Slider* getFader (juce::uint64 trackId);
+    juce::Slider* getPanKnob (juce::uint64 trackId);
+
     static constexpr int stripWidth = 96;
 
     void resized() override;
