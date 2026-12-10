@@ -24,7 +24,7 @@ namespace
 }
 
 //==============================================================================
-AddTrackCommand::AddTrackCommand (EditSession& s, int i) : session (s), index (i) {}
+AddTrackCommand::AddTrackCommand (EditSession& s, int i, TrackKind k) : session (s), index (i), kind (k) {}
 
 Result AddTrackCommand::validate() const
 {
@@ -37,7 +37,9 @@ Result AddTrackCommand::apply()
         return session.restoreTrack (added);   // redo: the same track
 
     const auto position = index < 0 ? session.getNumAudioTracks() : index;
-    if (auto r = session.insertAudioTrack (position, trackId); r.failed())
+    if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId)
+                                               : session.insertAudioTrack (position, trackId);
+        r.failed())
         return r;
 
     added = session.snapshotTrack (trackId);

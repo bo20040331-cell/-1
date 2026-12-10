@@ -5,6 +5,7 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MixerCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
@@ -74,6 +75,17 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 
     auto& arrange = view.getWorkspaces().getArrangeView();
     arrange.onAddTrack = [this] { (void) addTrack(); };
+    arrange.onAddInstrumentTrack = [this] { (void) addInstrumentTrack(); };
+    arrange.onCreateMidiClip = [this] (juce::uint64 track, double seconds) { (void) createMidiClip (track, seconds); };
+    arrange.onOpenMidiClip = [this] (juce::uint64 clip) { openMidiClip (clip); };
+
+    auto& pianoRoll = view.getWorkspaces().getPianoRoll();
+    pianoRoll.onAddNote = [this] (juce::uint64 clip, PianoRollNote n) { (void) addNote (clip, n); };
+    pianoRoll.onChangeNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> from, std::vector<PianoRollNote> to)
+    {
+        (void) changeNotes (clip, from, to);
+    };
+    pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
@@ -156,6 +168,7 @@ void AppController::refreshViews()
         transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
+    view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -169,17 +182,54 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo });
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.instrument });
 
     for (const auto& c : session.getAudioClips())
         content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
                                   engine::fileFromUtf8 (c.sourceFileUtf8), c.startSeconds, c.lengthSeconds, c.offsetSeconds,
-                                  c.sourceSeconds });
+                                  c.sourceSeconds, false, 0.0, {} });
+
+    for (const auto& c : session.getMidiClips())
+    {
+        TimelineContent::Clip clip;
+        clip.clipId = c.clipId;
+        clip.trackIndex = c.trackIndex;
+        clip.name = juce::String::fromUTF8 (c.name.c_str());
+        clip.startSeconds = c.startSeconds;
+        clip.lengthSeconds = c.lengthSeconds;
+        clip.offsetSeconds = session.beatsToSeconds (c.contentStartBeat);   // constant tempo: offset in seconds
+        clip.midi = true;
+        clip.contentStartBeat = c.contentStartBeat;
+        for (const auto& n : c.notes)
+            clip.notes.push_back ({ n.pitch, n.startBeat, n.lengthBeats });
+        content.clips.push_back (std::move (clip));
+    }
 
     const auto& s = document.getSettings();
     content.tempoBpm = s.tempoBpm;
     content.beatsPerBar = s.timeSignature.numerator;
     content.beatUnit = s.timeSignature.denominator;
+    return content;
+}
+
+PianoRollContent AppController::makePianoRollContent() const
+{
+    PianoRollContent content;
+    const auto& sig = document.getSettings().timeSignature;
+    content.beatsPerBar = sig.numerator * 4.0 / std::max (1, sig.denominator);
+
+    const auto clip = session.findMidiClip (openMidiClipId);
+    if (! clip)
+        return content;
+
+    content.clipId = clip->clipId;
+    const auto tracks = session.getAudioTracks();
+    const auto trackName = clip->trackIndex < (int) tracks.size() ? tracks[(size_t) clip->trackIndex].name : std::string();
+    content.title = juce::String::fromUTF8 (trackName.c_str()) + " - " + juce::String::fromUTF8 (clip->name.c_str());
+    content.contentStartBeat = clip->contentStartBeat;
+    content.contentEndBeat = clip->contentEndBeat;
+    for (const auto& n : clip->notes)
+        content.notes.push_back ({ n.pitch, n.startBeat, n.lengthBeats, n.velocity });
     return content;
 }
 
@@ -225,6 +275,96 @@ core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
                                 solo ? "Track soloed" : "Solo off");
 }
 
+//==============================================================================
+// MIDI (M3a)
+
+namespace
+{
+    engine::MidiNoteInfo toEngine (const PianoRollNote& n)   { return { n.pitch, n.startBeat, n.lengthBeats, n.velocity }; }
+
+    std::vector<engine::MidiNoteInfo> toEngine (const std::vector<PianoRollNote>& notes)
+    {
+        std::vector<engine::MidiNoteInfo> result;
+        for (const auto& n : notes)
+            result.push_back (toEngine (n));
+        return result;
+    }
+}
+
+core::Result AppController::addInstrumentTrack()
+{
+    return executeTrackCommand (std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument),
+                                "Instrument track added. Double-click its lane to create a MIDI clip.");
+}
+
+core::Result AppController::createMidiClip (engine::TrackId track, double seconds)
+{
+    const auto& sig = document.getSettings().timeSignature;
+    const auto barBeats = sig.numerator * 4.0 / std::max (1, sig.denominator);
+    const auto startBeat = std::max (0.0, session.secondsToBeats (std::max (0.0, seconds)));
+
+    auto command = std::make_unique<engine::CreateMidiClipCommand> (session, track, startBeat, barBeats);
+    auto* raw = command.get();
+    const auto result = executeTrackCommand (std::move (command), "MIDI clip created. Double-click it to edit its notes.");
+    if (result.wasOk())
+    {
+        openMidiClipId = raw->getClipId();
+        view.getWorkspaces().getArrangeView().setSelectedClipId (openMidiClipId);
+        view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    }
+    return result;
+}
+
+void AppController::openMidiClip (engine::ClipId clip)
+{
+    if (! session.findMidiClip (clip))
+        return;
+
+    openMidiClipId = clip;
+    view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    view.getWorkspaces().showWorkspace (Workspace::compose);
+}
+
+core::Result AppController::addNote (engine::ClipId clip, const PianoRollNote& note)
+{
+    return executeTrackCommand (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { toEngine (note) }),
+                                "Note added: " + juce::MidiMessage::getMidiNoteName (note.pitch, true, true, 4));
+}
+
+core::Result AppController::changeNotes (engine::ClipId clip, const std::vector<PianoRollNote>& from, const std::vector<PianoRollNote>& to)
+{
+    std::vector<engine::NoteChange> changes;
+    for (size_t i = 0; i < from.size() && i < to.size(); ++i)
+        changes.push_back ({ toEngine (from[i]), toEngine (to[i]) });
+
+    const bool resized = ! from.empty() && ! to.empty() && from[0].samePlace (to[0]);
+    const std::string what = resized ? (changes.size() == 1 ? "Resize Note" : "Resize Notes")
+                                     : (changes.size() == 1 ? "Move Note" : "Move Notes");
+    return executeTrackCommand (std::make_unique<engine::ChangeNotesCommand> (session, clip, std::move (changes), what),
+                                juce::String (what));
+}
+
+core::Result AppController::deleteNotes (engine::ClipId clip, const std::vector<PianoRollNote>& notes)
+{
+    return executeTrackCommand (std::make_unique<engine::DeleteNotesCommand> (session, clip, toEngine (notes)),
+                                notes.size() == 1 ? "Note deleted" : juce::String ((int) notes.size()) + " notes deleted");
+}
+
+core::Result AppController::deleteSelectedNotes()
+{
+    auto& pianoRoll = view.getWorkspaces().getPianoRoll();
+    const auto selected = pianoRoll.getSelectedNotes();
+    if (selected.empty() || pianoRoll.getContent().clipId == 0)
+    {
+        const auto r = core::Result::fail ("Click a note first to select it");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+    pianoRoll.setSelectedNotes ({});
+    return deleteNotes (pianoRoll.getContent().clipId, selected);
+}
+
+//==============================================================================
 core::Result AppController::moveClip (engine::ClipId clip, engine::TrackId track, double start)
 {
     return executeTrackCommand (std::make_unique<engine::MoveClipCommand> (session, clip, track, start), "Clip moved");
@@ -250,7 +390,7 @@ core::Result AppController::deleteSelectedClip()
 core::Result AppController::splitAtPlayhead()
 {
     const auto at = session.getPositionSeconds();
-    const auto inside = [at] (const engine::AudioClipInfo& c)
+    const auto inside = [at] (const auto& c)
     {
         return at >= c.startSeconds + engine::EditSession::minClipSeconds
             && at <= c.startSeconds + c.lengthSeconds - engine::EditSession::minClipSeconds;
@@ -258,12 +398,21 @@ core::Result AppController::splitAtPlayhead()
 
     std::vector<engine::ClipId> toSplit;
     const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
-    if (const auto clip = session.findAudioClip (selected); clip && inside (*clip))
+    const auto selectedAudio = session.findAudioClip (selected);
+    const auto selectedMidi = session.findMidiClip (selected);
+    if ((selectedAudio && inside (*selectedAudio)) || (selectedMidi && inside (*selectedMidi)))
+    {
         toSplit.push_back (selected);
+    }
     else
+    {
         for (const auto& c : session.getAudioClips())
             if (inside (c))
                 toSplit.push_back (c.clipId);
+        for (const auto& c : session.getMidiClips())
+            if (inside (c))
+                toSplit.push_back (c.clipId);
+    }
 
     if (toSplit.empty())
     {
@@ -677,6 +826,7 @@ void AppController::afterProjectReplaced()
     session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
     updateRecordingFolder();
+    openMidiClipId = 0;   // ids of another project mean nothing here
     refreshViews();
 }
 
@@ -889,7 +1039,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
-                         splitAtPlayheadCommand, deleteClipCommand });
+                         splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -961,13 +1111,25 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Add Track", "Add an empty audio track at the bottom", "Edit", 0);
             info.addDefaultKeypress ('t', cmd);
             break;
+        case addInstrumentTrackCommand:
+            info.setInfo ("Add Instrument Track", "Add a track with the built-in synth, for MIDI clips", "Edit", 0);
+            info.addDefaultKeypress ('t', cmd | juce::ModifierKeys::shiftModifier);
+            break;
         case splitAtPlayheadCommand:
             info.setInfo ("Split at Playhead", "Cut the selected clip (or every clip) at the playback position", "Edit", 0);
             info.addDefaultKeypress ('s', 0);
             break;
         case deleteClipCommand:
-            info.setInfo ("Delete Clip", "Delete the selected clip", "Edit", 0);
-            info.setActive (view.getWorkspaces().getArrangeView().getSelectedClipId() != 0);
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+            {
+                info.setInfo ("Delete Notes", "Delete the selected notes", "Edit", 0);
+                info.setActive (! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty());
+            }
+            else
+            {
+                info.setInfo ("Delete Clip", "Delete the selected clip", "Edit", 0);
+                info.setActive (view.getWorkspaces().getArrangeView().getSelectedClipId() != 0);
+            }
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
             break;
@@ -1040,7 +1202,13 @@ bool AppController::perform (const InvocationInfo& info)
         case importAudio:   importAudioWithChooser(); return true;
         case addTrackCommand: (void) addTrack(); return true;
         case splitAtPlayheadCommand: (void) splitAtPlayhead(); return true;
-        case deleteClipCommand:      (void) deleteSelectedClip(); return true;
+        case deleteClipCommand:
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+                (void) deleteSelectedNotes();
+            else
+                (void) deleteSelectedClip();
+            return true;
+        case addInstrumentTrackCommand: (void) addInstrumentTrack(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
@@ -1093,6 +1261,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, redo);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, addTrackCommand);
+            menu.addCommandItem (&commandManager, addInstrumentTrackCommand);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
             menu.addCommandItem (&commandManager, deleteClipCommand);

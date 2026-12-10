@@ -278,6 +278,72 @@ private:
             check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo import");
             check (! document->hasUnsavedChanges(), "clean after undoing import");
 
+            // M3a: instrument track, MIDI clip, notes in the piano roll; every edit one undo step.
+            {
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                auto& pianoRoll = view.getWorkspaces().getPianoRoll();
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+
+                check (commands.invokeDirectly (AppController::addInstrumentTrackCommand, false)
+                         && arrange.getContent().tracks.size() == 1 && arrange.getContent().tracks[0].instrument, "Add Instrument Track (Ctrl+Shift+T)");
+                const auto track = arrange.getContent().tracks.at (0).trackId;
+                arrange.onCreateMidiClip (track, 0.0);   // as a double-click in the first bar reports it
+                check (editSession->getMidiClips().size() == 1 && editSession->getMidiClips()[0].startSeconds < 0.001
+                         && arrange.getContent().clips.size() == 1 && arrange.getContent().clips[0].midi, "create a one-bar MIDI clip");
+                const auto clip = controller->getOpenMidiClip();
+                check (clip != 0, "new clip is the open one");
+
+                arrange.onOpenMidiClip (clip);
+                check (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && pianoRoll.getContent().clipId == clip,
+                       "double-click opens the piano roll");
+
+                pianoRoll.onAddNote (clip, { 60, 0.0, 1.0, 100 });
+                pianoRoll.onAddNote (clip, { 64, 1.0, 1.0, 100 });
+                pianoRoll.onAddNote (clip, { 67, 2.0, 2.0, 100 });
+                check (pianoRoll.getContent().notes.size() == 3 && arrange.getContent().clips.at (0).notes.size() == 3, "add three notes");
+                pianoRoll.onChangeNotes (clip, { { 60, 0.0, 1.0, 100 } }, { { 62, 0.5, 1.0, 100 } });
+                check (pianoRoll.getContent().notes.at (0).pitch == 62, "move a note");
+                check (editSession->measureOutputPeak (0.3, 0.6) > 0.05f, "the notes make sound");
+
+                pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
+                check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
+                         && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
+
+                const auto image = pianoRoll.createComponentSnapshot (pianoRoll.getLocalBounds());
+                check (image.isValid() && pianoRoll.getWidth() > 300, "piano roll painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-pianoroll.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty()
+                     && commands.invokeDirectly (AppController::showArrange, false))
+                {
+                    const juce::File target (shot);
+                    const auto arrangeImage = arrange.createComponentSnapshot (arrange.getLocalBounds());
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-midi.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (arrangeImage, out);
+                    }
+                }
+
+                check (document->getCommandBus().getNumUndoSteps() == steps + 7, "each MIDI edit is one undo step");
+                for (int i = 0; i < 7; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo MIDI edit");
+                check (editSession->getNumAudioTracks() == 0 && pianoRoll.getContent().clipId == 0, "undo back to an empty project");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");

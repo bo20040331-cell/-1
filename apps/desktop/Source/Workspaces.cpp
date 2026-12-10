@@ -31,7 +31,7 @@ namespace
         switch (w)
         {
             case Workspace::arrange:  return { "Recording, audio clip editing, multitrack timeline", "" };
-            case Workspace::compose:  return { "MIDI, piano roll, notes and composition",           "Piano roll arrives in M3" };
+            case Workspace::compose:  return { "MIDI, piano roll, notes and composition",           "" };
             case Workspace::mix:      return { "Mixer, effects, routing and master output",         "Mixer arrives in M4" };
             case Workspace::aiStudio: return { "Music analysis, AI assistant, task previews",        "BPM / key analysis arrives in M5" };
         }
@@ -80,6 +80,11 @@ WorkspaceTabs::WorkspaceTabs()
         {
             arrangeView = new ArrangeView();
             addTab (getWorkspaceName (w), theme::panel, arrangeView, true);
+        }
+        else if (w == Workspace::compose)
+        {
+            pianoRoll = new PianoRollView();
+            addTab (getWorkspaceName (w), theme::panel, pianoRoll, true);
         }
         else
         {
