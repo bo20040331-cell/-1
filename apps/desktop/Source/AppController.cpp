@@ -733,6 +733,7 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
 
     auto& bus = document.getCommandBus();
     auto result = bus.beginTransaction ("Import MIDI \"" + file.getFileName().toStdString() + "\"");
+    const bool opened = result.wasOk();   // only roll back a transaction this import opened
     engine::ClipId firstClip = 0;
 
     for (const auto& t : tracks)
@@ -763,7 +764,7 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
 
     if (result.wasOk())
         result = bus.commitTransaction();
-    else if (bus.isInTransaction())
+    else if (opened && bus.isInTransaction())
         bus.rollbackTransaction();
 
     if (result.wasOk())
