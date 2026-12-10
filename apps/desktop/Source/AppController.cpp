@@ -215,7 +215,8 @@ TimelineContent AppController::makeTimelineContent() const
 PianoRollContent AppController::makePianoRollContent() const
 {
     PianoRollContent content;
-    content.beatsPerBar = document.getSettings().timeSignature.numerator;
+    const auto& sig = document.getSettings().timeSignature;
+    content.beatsPerBar = sig.numerator * 4.0 / std::max (1, sig.denominator);
 
     const auto clip = session.findMidiClip (openMidiClipId);
     if (! clip)
