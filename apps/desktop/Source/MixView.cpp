@@ -3,6 +3,7 @@
 
 #include "Theme.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -40,7 +41,7 @@ bool MixContent::operator== (const MixContent& o) const
     {
         return a.trackId == b.trackId && a.name == b.name && a.instrument == b.instrument
             && juce::approximatelyEqual (a.volumeDb, b.volumeDb) && juce::approximatelyEqual (a.pan, b.pan)
-            && a.muted == b.muted && a.solo == b.solo && a.effects == b.effects;
+            && a.muted == b.muted && a.solo == b.solo && a.effects == b.effects && a.bus == b.bus && a.output == b.output;
     };
     return juce::approximatelyEqual (masterDb, o.masterDb)
         && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same) && plugins == o.plugins;
@@ -146,6 +147,18 @@ public:
                 });
             };
             addAndMakeVisible (addFxButton);
+
+            outputBox.setWantsKeyboardFocus (false);
+            outputBox.setTooltip ("Output: where this track's sound goes (the master or a bus)");
+            outputBox.onChange = [this]
+            {
+                const auto index = outputBox.getSelectedId() - 1;
+                if (updating || index < 0 || index >= (int) outputChoices.size())
+                    return;
+                if (outputChoices[(size_t) index] != strip.output && owner.onSetOutput)
+                    owner.onSetOutput (strip.trackId, outputChoices[(size_t) index]);
+            };
+            addAndMakeVisible (outputBox);
         }
         fader.setTooltip ("Volume (double-click: 0 dB)");
     }
@@ -160,8 +173,35 @@ public:
             pan.setValue (s.pan, juce::dontSendNotification);
         muteButton.setToggleState (s.muted, juce::dontSendNotification);
         soloButton.setToggleState (s.solo, juce::dontSendNotification);
+        updateOutputBox();
         updateEffectButtons();
         repaint();
+    }
+
+    /** "-> Master" and every other bus. */
+    void updateOutputBox()
+    {
+        if (master)
+            return;
+        std::vector<juce::uint64> choices { 0 };
+        juce::StringArray names { "Master" };
+        for (const auto& other : owner.content.strips)
+            if (other.bus && other.trackId != strip.trackId)
+            {
+                choices.push_back (other.trackId);
+                names.add (other.name);
+            }
+
+        if (choices != outputChoices || names != outputNames)
+        {
+            outputBox.clear (juce::dontSendNotification);
+            for (int i = 0; i < names.size(); ++i)
+                outputBox.addItem (names[i], i + 1);
+            outputChoices = choices;
+            outputNames = names;
+        }
+        const auto it = std::find (outputChoices.begin(), outputChoices.end(), strip.output);
+        outputBox.setSelectedId (it == outputChoices.end() ? 1 : (int) (it - outputChoices.begin()) + 1, juce::dontSendNotification);
     }
 
     /** One button per effect: click selects it for the settings panel,
@@ -216,7 +256,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (master ? theme::panelRaised : theme::panel);
+        g.fillAll (master ? theme::panelRaised : strip.bus ? theme::panel.brighter (0.06f) : theme::panel);
         g.setColour (theme::outline);
         g.drawVerticalLine (getWidth() - 1, 0.0f, (float) getHeight());
 
@@ -228,6 +268,12 @@ public:
             g.setColour (juce::Colour (0xffb9bdf5));
             g.setFont (juce::FontOptions (10.0f));
             g.drawText ("SYNTH", nameArea.translated (0, 14), juce::Justification::centred, false);
+        }
+        if (strip.bus)
+        {
+            g.setColour (juce::Colour (0xffe0c45c));
+            g.setFont (juce::FontOptions (10.0f));
+            g.drawText ("BUS", nameArea.translated (0, 14), juce::Justification::centred, false);
         }
 
         if (! master)
@@ -274,6 +320,8 @@ public:
                 b->setBounds (area.removeFromTop (20).reduced (2, 1));
             addFxButton.setBounds (area.removeFromTop (20).reduced (2, 1));
             area.removeFromTop (6);
+            outputBox.setBounds (area.removeFromBottom (22).reduced (1, 0));
+            area.removeFromBottom (4);
         }
         else
         {
@@ -286,6 +334,7 @@ public:
 
     juce::Slider fader, pan;
     juce::TextButton muteButton { "M" }, soloButton { "S" };
+    juce::ComboBox outputBox;
 
 private:
     /** A TextButton that also reports right-clicks. */
@@ -302,6 +351,8 @@ private:
     };
 
     std::vector<std::unique_ptr<EffectButton>> effectButtons;
+    std::vector<juce::uint64> outputChoices;
+    juce::StringArray outputNames;
     juce::TextButton addFxButton { "+ FX" };
     MixView& owner;
     bool master;
@@ -507,6 +558,11 @@ MixView::MixView()
 
     effectPanel = std::make_unique<EffectPanel> (*this);
     addChildComponent (*effectPanel);
+
+    addBusButton.setWantsKeyboardFocus (false);
+    addBusButton.setTooltip ("Add a bus: choose it at the bottom of a strip to send that track to it");
+    addBusButton.onClick = [this] { if (onAddBus) onAddBus(); };
+    stripHolder.addAndMakeVisible (addBusButton);
 }
 
 MixView::~MixView() = default;
@@ -612,6 +668,14 @@ juce::Slider* MixView::getFader (juce::uint64 trackId)
     return nullptr;
 }
 
+juce::ComboBox* MixView::getOutputBox (juce::uint64 trackId)
+{
+    for (auto& s : strips)
+        if (s->getTrackId() == trackId)
+            return &s->outputBox;
+    return nullptr;
+}
+
 juce::Slider* MixView::getPanKnob (juce::uint64 trackId)
 {
     for (auto& s : strips)
@@ -643,9 +707,11 @@ void MixView::resized()
     master->setBounds (area.removeFromRight (stripWidth + 12));
     viewport.setBounds (area);
     const auto height = std::max (0, area.getHeight() - viewport.getScrollBarThickness());
-    stripHolder.setSize ((int) strips.size() * stripWidth, height);
+    stripHolder.setSize ((int) (strips.size() + 1) * stripWidth, height);
     for (size_t i = 0; i < strips.size(); ++i)
         strips[i]->setBounds ((int) i * stripWidth, 0, stripWidth, height);
+    addBusButton.setBounds (juce::Rectangle<int> ((int) strips.size() * stripWidth, 0, stripWidth, 34).reduced (8, 6));
+    addBusButton.setVisible (! strips.empty());
 }
 
 void MixView::paint (juce::Graphics& g)

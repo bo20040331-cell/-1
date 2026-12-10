@@ -723,6 +723,56 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the plug-in");
             }
 
+            // M4e: a bus from Mix's "+ Bus"; a track sent to it with its strip's output menu.
+            {
+                auto& mix = view.getWorkspaces().getMixView();
+                check (controller->importAudioFile (wav).wasOk(), "import for the bus");
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+                check (commands.invokeDirectly (AppController::showMix, false) && mix.getAddBusButton().isShowing(), "+ Bus shown in Mix");
+                if (auto& addBus = mix.getAddBusButton(); addBus.onClick)
+                    addBus.onClick();   // what a click runs (triggerClick would be asynchronous)
+                check (mix.getContent().strips.size() == 2
+                         && mix.getContent().strips[1].bus && mix.getContent().strips[1].name == "Bus 1"
+                         && document->getCommandBus().getNumUndoSteps() == steps + 1, "+ Bus adds a bus strip");
+                const auto track = mix.getContent().strips.at (0).trackId;
+                const auto busId = mix.getContent().strips.at (1).trackId;
+
+                auto* box = mix.getOutputBox (track);
+                check (box != nullptr && box->getNumItems() == 2 && box->getItemText (1) == "Bus 1" && box->getSelectedId() == 1,
+                       "the track's output menu offers Master and the bus");
+                if (box != nullptr)
+                    box->setSelectedId (2, juce::sendNotificationSync);
+                check (editSession->getTrackOutput (track) == busId && mix.getContent().strips[0].output == busId
+                         && document->getCommandBus().getNumUndoSteps() == steps + 2
+                         && document->getCommandBus().getUndoDescription() == "Set Track Output",
+                       "choose the bus: one undo step");
+                auto* busBox = mix.getOutputBox (busId);
+                check (busBox != nullptr && busBox->getNumItems() == 1, "a bus cannot be sent into itself");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getTrackOutput (track) == 0
+                         && mix.getOutputBox (track)->getSelectedId() == 1, "undo: back to the master");
+                check (commands.invokeDirectly (AppController::redo, false) && editSession->getTrackOutput (track) == busId
+                         && mix.getOutputBox (track)->getSelectedId() == 2, "redo: into the bus again");
+
+                const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
+                check (image.isValid(), "bus painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-bus.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                for (int i = 0; i < 3; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo bus change");
+                check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "bus changes undone");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the bus");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");

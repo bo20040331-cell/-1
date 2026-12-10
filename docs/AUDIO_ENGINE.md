@@ -76,6 +76,16 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - 即時安全：插件在音訊執行緒裡做什麼由插件決定（AURORA 管不到）；AURORA 自己不在音訊執行緒加任何程式碼。建立插件在訊息執行緒。
 - Mix 工作區：「+ FX」選單多了「Plug-ins」（依廠商分組，列出掃描到的效果器插件）與「Scan for Plug-ins...」。插件的設定面板顯示前 12 個參數的旋鈕與「Open Window」；更多參數在插件自己的視窗裡。
 
+## 總線（Bus）路由（M4e）
+
+- 總線是一種沒有片段的音軌（Edit 裡的音軌加上 `auroraBus` 屬性，隨專案存檔），名稱「Bus 1」、「Bus 2」……。其他音軌（或其他總線）可以把聲音送到總線而不是總輸出；總線自己的推桿、聲像、效果器、M／S、Automation 作用在這些聲音的總和上，再送到總輸出（或另一條總線）。
+- 用 Tracktion 自帶的音軌輸出路由（`TrackOutput::setOutputToTrack`），沒有新增任何依賴，音訊執行緒上沒有 AURORA 的程式碼。
+- 引擎介面（`EditSession`）：`insertBusTrack`、`isBusTrack`、`getTrackOutput`（0 = 總輸出）、`setTrackOutput`、`getTracksRoutedTo`；`AudioTrackInfo` 多了 `bus` 與 `output`。
+- 命令：`AddTrackCommand`（種類 bus，命令名稱 `add_bus`）、`SetTrackOutputCommand`（`set_track_output`），可 Undo，錄音中拒絕。拒絕：送到不是總線的音軌、送到自己、形成迴圈（A→B 之後 B→A，或經過多條總線繞回來）。總線不能放片段（匯入到它、拖片段到它都會被拒絕）。
+- 刪除總線：先把送到它的音軌改送總輸出，再刪除；Undo 放回總線（同一個 id、推桿與效果器）並把那些音軌送回去。刪除被送到總線的音軌再 Undo，也會回到原本的總線。
+- 注意：Tracktion 用「第幾條音軌」記錄輸出目的地，而且只有文字改變時才重新讀取；AURORA 在改路由與 Undo 放回音軌時都會強制重新讀取，存檔時 Tracktion 會依目前的順序重寫，所以插入或刪除上方的音軌不會讓路由跑掉（有測試）。改路由後也會重新計算「因總線靜音而靜音」的狀態。
+- Mix 工作區：總線的通道標示 BUS，顏色稍亮；每條通道最下面有輸出選單（Master 或其他總線，不列出自己）；最後一條通道右邊有「+ Bus」。
+
 ## 測試
 
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
@@ -88,6 +98,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、改過設定再移除，Undo 後 id、順序與改過的設定都回來、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；Compressor 的輸出增益 -6 dB 時音量減半、低門檻高壓縮比時聲音被壓低、Undo 後恢復；用虛擬音效卡播放「聲音—靜音—聲音」的檔案，在靜音段改 Delay 長度，之後仍是靜音、接著聽到第二段聲音（證明從原位置繼續播放，沒有跳回開頭）；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
 - **Automation**（`AutomationTests.cpp`，M4c）：離線渲染確認音量曲線讓聲音隨時間變大變小、Undo 後恢復固定音量；聲像與效果器參數跟著曲線走；拒絕不存在的參數、超出範圍、時間倒序；存檔重開後曲線保留，刪除音軌再 Undo 後曲線也回來。
 - **外部插件**（`PluginEffectTests.cpp`，M4d）：用跟測試一起編譯的真 VST3「AURORA Test Gain」（`tests/plugins/TestGain`，只有一個 Gain 參數）：掃描找到它（名稱、廠商、格式），再掃描沒有新的、可取消、刪掉檔案後下次掃描移除；放到音軌上，離線渲染確認 Gain -6 dB 時音量減半、Bypass 恢復、移除再 Undo 後同一個 id 與設定、Undo／Redo；不認識的插件被拒絕；存檔重開後設定還在（-12 dB 時音量變四分之一）；清單裡沒有這個插件時開專案：效果器標示不可用、聲音直接通過、再存檔，重新掃描後再開，設定恢復。
+- **總線**（`BusTests.cpp`，M4e）：兩條音軌送到總線後聲音相同、總線推桿 -6 dB 時總和減半、總線靜音時兩條都無聲、其中一條改回總輸出時只聽到那一條、獨奏送到總線的音軌仍經由總線聽到、Undo／Redo；總線到總線可以、迴圈與送到自己被拒絕、送到普通音軌或不存在的音軌被拒絕、總線不能放片段；刪除總線後音軌改送總輸出（音量恢復）、Undo 後送回總線；存檔重開保留總線與路由；在總線上方插入音軌後存檔重開，路由仍正確。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。

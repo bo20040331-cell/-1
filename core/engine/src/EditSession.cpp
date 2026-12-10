@@ -34,6 +34,7 @@ juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce:
 //==============================================================================
 struct EditItemSnapshot::Data
 {
+    TrackId outputTrack = 0;     ///< M4e: a track's bus (0 = master), put back by restoreTrack
     juce::ValueTree state;     ///< copy of the TRACK or AUDIOCLIP state, id included
     bool isTrack = false;
     bool isEffect = false;     ///< state is a PLUGIN (an effect on track trackId)
@@ -625,16 +626,27 @@ namespace
     }
 }
 
+namespace
+{
+    const juce::Identifier busProperty ("auroraBus");
+
+    /** A bus (M4e) is an audio track marked with this property, saved in the Edit. */
+    bool isBus (const te::AudioTrack& track)   { return track.state.getProperty (busProperty, false); }
+}
+
 std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
 {
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
     {
         auto* vol = t->getVolumePlugin();
+        auto* dest = t->getOutput().getDestinationTrack();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
                             ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty(),
                             vol != nullptr ? vol->getVolumeDb() : 0.0f,
-                            vol != nullptr ? vol->getPan() : 0.0f });
+                            vol != nullptr ? vol->getPan() : 0.0f,
+                            isBus (*t),
+                            dest != nullptr ? dest->itemID.getRawID() : 0 });
     }
     return result;
 }
@@ -671,6 +683,7 @@ EditItemSnapshot EditSession::snapshotTrack (TrackId id) const
         data->state = track->state.createCopy();
         data->isTrack = true;
         data->trackIndex = getTrackIndex (id);
+        data->outputTrack = getTrackOutput (id);
         snapshot.data = std::move (data);
     }
     return snapshot;
@@ -714,6 +727,18 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     useSavedCopiesIn (*this, state);
 
     auto track = edit.insertTrack (insertPointForAudioTrack (edit, snapshot.data->trackIndex), state, nullptr);
+
+    // M4e: back into its bus (Tracktion does not keep a track's destination across delete and insert).
+    if (auto* audioTrack = dynamic_cast<te::AudioTrack*> (track.get()); audioTrack != nullptr && snapshot.data->outputTrack != 0)
+        if (auto* bus = findAudioTrack (edit, snapshot.data->outputTrack); bus != nullptr && isBus (*bus)
+             && ! bus->getOutput().feedsInto (audioTrack))
+        {
+            // Tracktion stores the destination as "track <number>" and only re-reads it
+            // when that text changes; it may be unchanged here, so re-read it explicitly.
+            audioTrack->getOutput().setOutputToTrack (bus);
+            audioTrack->getOutput().updateOutput();
+        }
+
     edit.updateMuteSoloStatuses();   // a track put back muted or soloed: Tracktion does not do this on insert
     impl->clearEngineUndoHistory();
 
@@ -795,6 +820,8 @@ Result EditSession::insertAudioClipOnTrack (const juce::File& file, TrackId trac
     auto* track = findAudioTrack (*impl->edit, trackId);
     if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
         return Result::fail ("The track no longer exists");
+    if (isBus (*track))
+        return Result::fail ("A bus has no clips: put the clip on a track and send that track to the bus");
 
     const auto length = te::AudioFile (impl->engine, file).getLength();
     const auto start = te::TimePosition::fromSeconds (startSeconds);
@@ -839,6 +866,8 @@ Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSecond
     if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
         return Result::fail ("The track no longer exists");
 
+    if (isBus (*track))
+        return Result::fail ("A bus has no clips: put the clip on a track and send that track to the bus");
     if (dynamic_cast<te::MidiClip*> (clip) != nullptr && ! hasSynth (*track))
         return Result::fail ("A MIDI clip can only go onto an instrument track");
 
@@ -998,6 +1027,79 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 {
     auto* track = findAudioTrack (*impl->edit, id);
     return track != nullptr && hasSynth (*track);
+}
+
+//==============================================================================
+// Buses and routing (M4e)
+
+Result EditSession::insertBusTrack (int index, TrackId& newTrackId)
+{
+    auto& edit = *impl->edit;
+    int number = 1;
+    for (auto* t : te::getAudioTracks (edit))
+        if (isBus (*t))
+            ++number;
+
+    auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
+    if (track == nullptr)
+    {
+        impl->clearEngineUndoHistory();
+        return Result::fail ("Could not add a bus (too many tracks?)");
+    }
+    track->state.setProperty (busProperty, true, nullptr);
+    track->setName ("Bus " + juce::String (number));
+    impl->clearEngineUndoHistory();
+
+    newTrackId = track->itemID.getRawID();
+    return Result::ok();
+}
+
+bool EditSession::isBusTrack (TrackId id) const
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    return track != nullptr && isBus (*track);
+}
+
+TrackId EditSession::getTrackOutput (TrackId id) const
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    auto* dest = track != nullptr ? track->getOutput().getDestinationTrack() : nullptr;
+    return dest != nullptr ? dest->itemID.getRawID() : 0;
+}
+
+Result EditSession::setTrackOutput (TrackId id, TrackId destination)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, id);
+    if (track == nullptr || te::EditItemID::fromRawID (id) == impl->recordTrackId)
+        return Result::fail ("The track no longer exists");
+
+    if (destination == 0)
+    {
+        track->getOutput().setOutputToDefaultDevice (false);
+    }
+    else
+    {
+        auto* bus = findAudioTrack (edit, destination);
+        if (bus == nullptr || ! isBus (*bus))
+            return Result::fail ("A track can only send its sound to a bus or to the master");
+        if (bus == track || bus->getOutput().feedsInto (track))
+            return Result::fail ("That would send the bus's sound back into itself");
+        track->getOutput().setOutputToTrack (bus);
+    }
+    track->getOutput().updateOutput();   // see restoreTrack: the stored text may not have changed
+    edit.updateMuteSoloStatuses();   // "muted because its bus is muted" depends on the routing
+    impl->clearEngineUndoHistory();
+    return getTrackOutput (id) == destination ? Result::ok() : Result::fail ("Could not change where the track goes");
+}
+
+std::vector<TrackId> EditSession::getTracksRoutedTo (TrackId busId) const
+{
+    std::vector<TrackId> result;
+    for (auto* t : te::getAudioTracks (*impl->edit))
+        if (auto* dest = t->getOutput().getDestinationTrack(); dest != nullptr && dest->itemID.getRawID() == busId)
+            result.push_back (t->itemID.getRawID());
+    return result;
 }
 
 Result EditSession::checkMidiNote (const MidiNoteInfo& n)

@@ -99,6 +99,10 @@ public:
 
     /** M4d: an external VST3 effect (PluginInfo::id), through AddEffectCommand. */
     core::Result addPluginEffect (engine::TrackId, const juce::String& pluginId);
+
+    /** M4e: buses and routing, through their commands (undoable). */
+    core::Result addBus();
+    core::Result setTrackOutput (engine::TrackId, engine::TrackId destination);
     core::Result openPluginWindow (engine::TrackId, engine::EffectId);
 
     /** M4d: looks for VST3 plug-ins in the standard folders on a background

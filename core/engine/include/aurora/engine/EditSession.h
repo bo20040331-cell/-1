@@ -35,6 +35,8 @@ struct AudioTrackInfo
     bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
     float volumeDb = 0.0f;           ///< the track's fader (M4a)
     float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
+    bool bus = false;                ///< M4e: a bus: no clips, other tracks can send their sound to it
+    TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
 };
 
 /** Current output level of a track (or the master), for meters. */
@@ -351,6 +353,30 @@ public:
 
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
+
+    //==============================================================================
+    // Buses and routing (M4e; changed by AddTrackCommand(bus) and SetTrackOutputCommand only)
+    //
+    // A bus is a track without clips. Other tracks (and other buses) can send
+    // their sound to it instead of the master; the bus's own fader, pan,
+    // effects, mute and solo then act on their sum, and the bus goes to the
+    // master (or to another bus). The routing is saved with the project.
+
+    /** Adds an empty bus named "Bus <n>" at `index` (like insertAudioTrack). */
+    core::Result insertBusTrack (int index, TrackId& newTrackId);
+
+    bool isBusTrack (TrackId) const;
+
+    /** Where the track's sound goes: 0 = master, else a bus. */
+    TrackId getTrackOutput (TrackId) const;
+
+    /** Sends the track's sound to the master (0) or to a bus. Fails, changing
+        nothing, if either does not exist, the destination is not a bus, or the
+        route would make a loop (a bus into itself, directly or through others). */
+    core::Result setTrackOutput (TrackId, TrackId destination);
+
+    /** The tracks whose output is this bus, top to bottom. */
+    std::vector<TrackId> getTracksRoutedTo (TrackId bus) const;
 
     /** Shortest note and shortest MIDI clip, in beats. */
     static constexpr double minNoteBeats = 1.0 / 64.0;

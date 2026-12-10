@@ -114,6 +114,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     mix.onDragEnded = [this] { endMasterVolumeDrag(); };
     mix.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     mix.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    mix.onAddBus = [this] { (void) addBus(); };
+    mix.onSetOutput = [this] (juce::uint64 id, juce::uint64 destination) { (void) setTrackOutput (id, destination); };
     mix.onAddEffect = [this] (juce::uint64 track, int kind)
     {
         if (kind >= 0 && kind <= 3)
@@ -317,7 +319,8 @@ MixContent AppController::makeMixContent() const
     MixContent content;
     for (const auto& t : session.getAudioTracks())
     {
-        MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo, {} };
+        MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo,
+                                  t.bus, t.output, {} };
         for (const auto& fx : session.getTrackEffects (t.trackId))
         {
             MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {},
@@ -404,6 +407,18 @@ namespace
             result.push_back (toEngine (n));
         return result;
     }
+}
+
+core::Result AppController::addBus()
+{
+    return executeTrackCommand (std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::bus),
+                                "Bus added. Choose it at the bottom of a track's strip to send that track to it.");
+}
+
+core::Result AppController::setTrackOutput (engine::TrackId track, engine::TrackId destination)
+{
+    return executeTrackCommand (std::make_unique<engine::SetTrackOutputCommand> (session, track, destination),
+                                destination == 0 ? "Track goes to the master" : "Track goes to the bus");
 }
 
 core::Result AppController::addInstrumentTrack()
