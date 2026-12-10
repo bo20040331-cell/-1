@@ -2,6 +2,7 @@
 #include "aurora/engine/EditSession.h"
 
 #include "EngineHostImpl.h"
+#include "SafeFileReplace.h"
 
 #include "aurora/project/ProjectFile.h"
 
@@ -179,7 +180,7 @@ namespace
         const auto temp = target.getSiblingFile (target.getFileName() + ".tmp");
         auto xml = state.createXml();
 
-        if (xml != nullptr && xml->writeTo (temp) && temp.moveFileTo (target))
+        if (xml != nullptr && xml->writeTo (temp) && replaceFileSafely (temp, target))
             return true;
 
         temp.deleteFile();
@@ -1320,11 +1321,8 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
         return Result::fail ("Could not render the project to " + toUtf8 (target));
     }
 
-    if (! temp.moveFileTo (target))
-    {
-        temp.deleteFile();
+    if (! replaceFileSafely (temp, target))
         return Result::fail ("Could not write " + toUtf8 (target));
-    }
 
     return Result::ok();
 }
