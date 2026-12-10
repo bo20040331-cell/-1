@@ -1035,10 +1035,19 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 Result EditSession::insertBusTrack (int index, TrackId& newTrackId)
 {
     auto& edit = *impl->edit;
+    // First unused "Bus N" name, so deleting Bus 1 and adding a bus does not give two "Bus 2".
     int number = 1;
-    for (auto* t : te::getAudioTracks (edit))
-        if (isBus (*t))
-            ++number;
+    for (bool taken = true; taken; )
+    {
+        taken = false;
+        for (auto* t : te::getAudioTracks (edit))
+            if (isBus (*t) && t->getName() == "Bus " + juce::String (number))
+            {
+                taken = true;
+                ++number;
+                break;
+            }
+    }
 
     auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
     if (track == nullptr)

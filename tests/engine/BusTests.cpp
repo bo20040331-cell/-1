@@ -144,6 +144,12 @@ TEST_CASE ("Routing refuses loops and non-buses; buses take no clips", "[engine]
     CHECK (bus.execute (std::make_unique<engine::MoveClipCommand> (session, clip, bus1, 0.0)).failed());
     CHECK (bus.getNumUndoSteps() == steps);
     CHECK (session.getAudioClips().size() == 1);
+
+    // Names: after Bus 1 is deleted, a new bus takes the free name, not a second "Bus 2".
+    REQUIRE (route (bus, session, track, 0).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, bus1)).wasOk());
+    const auto bus3 = addBus (bus, session);
+    CHECK (info (session.getAudioTracks(), bus3).name == "Bus 1");
 }
 
 TEST_CASE ("Deleting a bus sends its tracks to the master; undo and saving keep the routing", "[engine][bus][project]")
