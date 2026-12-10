@@ -393,6 +393,16 @@ private:
                            "import MIDI as a new instrument track");
                     check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
                            "undo Import MIDI in one step");
+
+                    // The same file dropped onto Arrange below the tracks, as the OS delivers a drop.
+                    const juce::StringArray dropped { midiFile.getFullPathName() };
+                    check (arrange.isInterestedInFileDrag (dropped), "Arrange accepts a dragged .mid file");
+                    arrange.filesDropped (dropped, arrange.getWidth() / 2, arrange.getHeight() - 20);
+                    check (editSession->getNumAudioTracks() == 2 && editSession->getMidiClips().size() == 2
+                             && document->getCommandBus().getUndoDescription().rfind ("Import MIDI", 0) == 0,
+                           "drop a .mid file: new instrument track, one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo the MIDI drop");
                     controller->openMidiClip (clip);
                 }
 

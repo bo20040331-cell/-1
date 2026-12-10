@@ -20,6 +20,7 @@ add_library(aurora_engine STATIC
     include/aurora/engine/TrackCommands.h
     include/aurora/engine/testing/HostedAudio.h
     src/EngineHostImpl.h
+    src/SafeFileReplace.h
     src/EngineHost.cpp
     src/EditSession.cpp
     src/AudioClipCommands.cpp
