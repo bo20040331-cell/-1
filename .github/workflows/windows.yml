@@ -57,6 +57,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
 
       - name: Upload AURORA.exe
+        if: ${{ !cancelled() }}   # also when only the smoke test failed, to look at it on a real PC
         uses: actions/upload-artifact@v7
         with:
           name: AURORA-windows-x64-${{ github.sha }}
