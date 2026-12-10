@@ -45,6 +45,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "AURORA.exe not found at $exe" }
           # M4d: scan and load the tests' VST3 ("AURORA Test Gain") too.
           $env:AURORA_SMOKE_VST3_FOLDER = (Resolve-Path "build/windows-msvc/tests/plugins/TestGain/aurora_test_gain_artefacts/Release/VST3").Path
+          $env:AURORA_SMOKE_LOG = Join-Path $env:RUNNER_TEMP "aurora-smoke.log"
           $p = Start-Process -FilePath $exe -ArgumentList "--smoke-test" -PassThru
           $null = $p.Handle  # keep the handle so ExitCode is available after exit
           if (-not $p.WaitForExit(120000)) {
@@ -52,6 +53,7 @@ jobs:
             throw "Smoke test timed out after 120 s"
           }
           Write-Host "AURORA exited with code $($p.ExitCode)"
+          if (Test-Path $env:AURORA_SMOKE_LOG) { Get-Content $env:AURORA_SMOKE_LOG }
           if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
 
       - name: Upload AURORA.exe
