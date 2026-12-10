@@ -100,6 +100,14 @@ TEST_CASE ("Tracks sent to a bus are heard through the bus's fader and mute", "[
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.25f * 0.5f).margin (0.03f));
     REQUIRE (bus.undo().wasOk());
 
+    // Soloing the bus itself: everything going into it is heard, a track on the master is not.
+    REQUIRE (route (bus, session, b, 0).wasOk());   // b now bypasses the bus
+    REQUIRE (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, busId, engine::SetTrackFlagCommand::Flag::solo, true)).wasOk());
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.25f * 0.5f).margin (0.03f));   // only a, through the -6 dB bus
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.25f * 0.5f + 0.25f).margin (0.03f));
+    REQUIRE (bus.undo().wasOk());   // b back into the bus
+
     // Undo everything back to two tracks on the master.
     REQUIRE (bus.undo().wasOk());   // volume
     REQUIRE (bus.undo().wasOk());   // b
@@ -133,6 +141,16 @@ TEST_CASE ("Routing refuses loops and non-buses; buses take no clips", "[engine]
     CHECK (route (bus, session, 999, bus1).failed());
     CHECK (session.getTrackOutput (bus2) == 0);
     CHECK (session.getTrackOutput (bus1) == bus2);
+
+    // A longer chain: Bus 1 -> Bus 2 -> Bus 3; Bus 3 back into Bus 1 (or Bus 2) is a loop.
+    const auto bus3chain = addBus (bus, session);
+    REQUIRE (route (bus, session, bus2, bus3chain).wasOk());
+    CHECK (route (bus, session, bus3chain, bus1).failed());
+    CHECK (route (bus, session, bus3chain, bus2).failed());
+    CHECK (session.getTrackOutput (bus3chain) == 0);
+    REQUIRE (bus.undo().wasOk());                              // Bus 2 back to the master
+    REQUIRE (bus.undo().wasOk());                              // Bus 3 gone
+    CHECK (session.getTrackOutput (bus2) == 0);
 
     // Track -> Bus 1 -> Bus 2 -> master: heard.
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.25f).margin (0.03f));
@@ -206,6 +224,20 @@ TEST_CASE ("Deleting a bus sends its tracks to the master; undo and saving keep 
     CHECK (shifted[2].bus);
     CHECK (shifted[1].output == shifted[2].trackId);
     CHECK (shifted[0].output == 0);
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.125f).margin (0.02f));
+
+    // Deleting a track above shifts the numbers the other way: still routed, before and after reopening.
+    REQUIRE (document.execute (std::make_unique<engine::DeleteTrackCommand> (session, shifted[0].trackId)).wasOk());
+    CHECK (session.getTrackOutput (shifted[1].trackId) == shifted[2].trackId);
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.125f).margin (0.02f));
+    REQUIRE (document.save().wasOk());
+    document.createNew();
+    REQUIRE (document.open (tests::toPath (folder)).wasOk());
+    const auto unshifted = session.getAudioTracks();
+    REQUIRE (unshifted.size() == 2);
+    CHECK_FALSE (unshifted[0].bus);
+    CHECK (unshifted[1].bus);
+    CHECK (unshifted[0].output == unshifted[1].trackId);
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (0.125f).margin (0.02f));
     document.setContent (nullptr);
 }
