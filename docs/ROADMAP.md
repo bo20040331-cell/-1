@@ -16,7 +16,7 @@
 | M3b | 力度、量化、點音符試聽、框選 | 未開始 |
 | M3c | MIDI 檔匯入匯出、Tempo 變化 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
-| M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
+| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 進行中 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
@@ -76,3 +76,8 @@
 - 驗證方式：雲端 Linux 編譯、89 個測試（M2b 的 81 個＋8 個 MIDI 測試，以離線渲染確認音符有聲音、音高正確（440／880 Hz）、只在音符時間內發聲，以及存檔重開、輸出 WAV、刪除音軌再 Undo）、冒烟測試（在 UI 上建立樂器音軌、片段、音符並移動與刪除，每步一個 Undo）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（聽得到聲音與滑鼠手感只能實機確認）。
 - 刻意未做（M3b／M3c）：力度編輯、量化、試聽、框選、複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出、Tempo 變化、音色選擇。
 
+## M5a 交付紀錄
+
+- 已完成：新模組 `core/analysis`（純 C++20，無第三方程式碼）：`estimateTempo`（頻譜通量起音包絡＋自相關，70–180 BPM 可調範圍、信心度、取消、只分析開頭 N 秒）與 `estimateKey`（頻譜峰色度＋Krumhansl–Kessler 24 調輪廓）。詳見 docs/AUDIO_ANALYSIS.md。
+- 驗證方式：雲端 Linux 編譯、103 個測試（M3a 的 89 個＋14 個分析測試，測試音訊全部是程式合成的節拍器、鼓組、和弦進行）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。真實歌曲的準確度尚未評估。
+- 刻意未做（M5b）：介面上分析選取的片段、把偵測到的速度設為專案速度、背景工作與進度、結果存進專案。
