@@ -5,6 +5,7 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/MixerCommands.h"
@@ -104,6 +105,18 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     mix.onDragEnded = [this] { endMasterVolumeDrag(); };
     mix.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     mix.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    mix.onAddEffect = [this] (juce::uint64 track, int kind)
+    {
+        if (kind >= 0 && kind <= 3)
+            (void) addEffect (track, static_cast<engine::EffectKind> (kind));
+    };
+    mix.onRemoveEffect = [this] (juce::uint64 track, juce::uint64 fx) { (void) removeEffect (track, fx); };
+    mix.onSetEffectEnabled = [this] (juce::uint64 track, juce::uint64 fx, bool on) { (void) setEffectEnabled (track, fx, on); };
+    mix.onEffectDragStarted = [this] (juce::uint64, juce::uint64) { beginFaderDrag ("Change Effect Setting"); };
+    mix.onEffectParameterChanged = [this] (juce::uint64 track, juce::uint64 fx, juce::String id, float value)
+    {
+        (void) setEffectParameter (track, fx, id.toStdString(), value);
+    };
 
     pianoRoll.onPreviewNote = [this] (int pitch, int velocity) { previewNote (pitch, velocity); };
     pianoRoll.onStopPreview = [this] { stopNotePreview(); };
@@ -260,7 +273,18 @@ MixContent AppController::makeMixContent() const
 {
     MixContent content;
     for (const auto& t : session.getAudioTracks())
-        content.strips.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo });
+    {
+        MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo, {} };
+        for (const auto& fx : session.getTrackEffects (t.trackId))
+        {
+            MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {} };
+            for (const auto& p : fx.parameters)
+                e.parameters.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
+                                          juce::String::fromUTF8 (p.valueText.c_str()), p.value, p.minValue, p.maxValue, p.defaultValue });
+            strip.effects.push_back (std::move (e));
+        }
+        content.strips.push_back (std::move (strip));
+    }
     content.masterDb = session.getMasterVolumeDb();
     return content;
 }
@@ -723,6 +747,48 @@ core::Result AppController::setTrackPan (engine::TrackId track, float pan)
             return core::Result::ok();
 
     const auto result = document.execute (std::make_unique<engine::SetTrackPanCommand> (session, track, pan));
+    if (result.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        if (! document.getCommandBus().isInTransaction())
+            masterDragOpen = false;
+    }
+    if (! masterDragOpen)
+        refreshViews();
+    return result;
+}
+
+core::Result AppController::addEffect (engine::TrackId track, engine::EffectKind kind)
+{
+    auto command = std::make_unique<engine::AddEffectCommand> (session, track, kind);
+    auto* raw = command.get();
+    const auto result = executeTrackCommand (std::move (command), juce::String (engine::getEffectKindName (kind)) + " added");
+    if (result.wasOk())
+        view.getWorkspaces().getMixView().selectEffect (track, raw->getEffectId());
+    return result;
+}
+
+core::Result AppController::removeEffect (engine::TrackId track, engine::EffectId effect)
+{
+    return executeTrackCommand (std::make_unique<engine::RemoveEffectCommand> (session, track, effect),
+                                "Effect removed (Ctrl+Z brings it back)");
+}
+
+core::Result AppController::setEffectEnabled (engine::TrackId track, engine::EffectId effect, bool enabled)
+{
+    return executeTrackCommand (std::make_unique<engine::SetEffectEnabledCommand> (session, track, effect, enabled),
+                                enabled ? "Effect on" : "Effect bypassed");
+}
+
+core::Result AppController::setEffectParameter (engine::TrackId track, engine::EffectId effect, const std::string& id, float value)
+{
+    for (const auto& fx : session.getTrackEffects (track))
+        if (fx.effectId == effect)
+            for (const auto& p : fx.parameters)
+                if (p.id == id && std::abs (p.value - value) <= 1.0e-6f * std::max (1.0f, std::abs (p.maxValue - p.minValue)))
+                    return core::Result::ok();   // no change: no undo step
+
+    const auto result = document.execute (std::make_unique<engine::SetEffectParameterCommand> (session, track, effect, id, value));
     if (result.failed())
     {
         view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);

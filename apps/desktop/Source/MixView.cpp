@@ -9,13 +9,25 @@
 namespace aurora::desktop
 {
 
+bool MixContent::Strip::Effect::Parameter::operator== (const Parameter& o) const
+{
+    return id == o.id && name == o.name && valueText == o.valueText && juce::approximatelyEqual (value, o.value)
+        && juce::approximatelyEqual (minValue, o.minValue) && juce::approximatelyEqual (maxValue, o.maxValue)
+        && juce::approximatelyEqual (defaultValue, o.defaultValue);
+}
+
+bool MixContent::Strip::Effect::operator== (const Effect& o) const
+{
+    return effectId == o.effectId && name == o.name && enabled == o.enabled && parameters == o.parameters;
+}
+
 bool MixContent::operator== (const MixContent& o) const
 {
     auto same = [] (const Strip& a, const Strip& b)
     {
         return a.trackId == b.trackId && a.name == b.name && a.instrument == b.instrument
             && juce::approximatelyEqual (a.volumeDb, b.volumeDb) && juce::approximatelyEqual (a.pan, b.pan)
-            && a.muted == b.muted && a.solo == b.solo;
+            && a.muted == b.muted && a.solo == b.solo && a.effects == b.effects;
     };
     return juce::approximatelyEqual (masterDb, o.masterDb)
         && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same);
@@ -71,6 +83,25 @@ public:
             soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc9b23c));
             muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (strip.trackId, ! strip.muted); };
             soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (strip.trackId, ! strip.solo); };
+
+            addFxButton.setWantsKeyboardFocus (false);
+            addFxButton.setTooltip ("Add an effect to this track");
+            addFxButton.onClick = [this]
+            {
+                juce::PopupMenu menu;
+                menu.addItem (1, "EQ");
+                menu.addItem (2, "Compressor");
+                menu.addItem (3, "Reverb");
+                menu.addItem (4, "Delay");
+                const auto track = strip.trackId;
+                juce::Component::SafePointer<MixView> view (&owner);
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addFxButton), [view, track] (int result)
+                {
+                    if (view != nullptr && result > 0 && view->onAddEffect)
+                        view->onAddEffect (track, result - 1);
+                });
+            };
+            addAndMakeVisible (addFxButton);
         }
         fader.setTooltip ("Volume (double-click: 0 dB)");
     }
@@ -85,7 +116,48 @@ public:
             pan.setValue (s.pan, juce::dontSendNotification);
         muteButton.setToggleState (s.muted, juce::dontSendNotification);
         soloButton.setToggleState (s.solo, juce::dontSendNotification);
+        updateEffectButtons();
         repaint();
+    }
+
+    /** One button per effect: click selects it for the settings panel,
+        right-click opens Bypass / Remove. */
+    void updateEffectButtons()
+    {
+        if (master)
+            return;
+
+        while (effectButtons.size() > strip.effects.size())
+            effectButtons.pop_back();
+        while (effectButtons.size() < strip.effects.size())
+        {
+            auto b = std::make_unique<EffectButton>();
+            b->setWantsKeyboardFocus (false);
+            b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3b6fd9));
+            addAndMakeVisible (*b);
+            effectButtons.push_back (std::move (b));
+        }
+
+        const auto [selTrack, selEffect] = owner.getSelectedEffect();
+        for (size_t i = 0; i < effectButtons.size(); ++i)
+        {
+            const auto& fx = strip.effects[i];
+            auto& b = *effectButtons[i];
+            b.setButtonText (fx.name);
+            b.setToggleState (selTrack == strip.trackId && selEffect == fx.effectId, juce::dontSendNotification);
+            b.setAlpha (fx.enabled ? 1.0f : 0.45f);
+            b.setTooltip (fx.enabled ? fx.name + " (right-click: bypass or remove)" : fx.name + " (bypassed)");
+            const auto track = strip.trackId;
+            const auto id = fx.effectId;
+            b.onClick = [this, track, id] { owner.selectEffect (track, id); };
+            b.onRightClick = [this, i]
+            {
+                if (i < strip.effects.size())
+                    owner.showEffectMenu (strip.trackId, strip.effects[i]);
+            };
+        }
+        addFxButton.setEnabled (strip.effects.size() < 8);
+        resized();
     }
 
     juce::uint64 getTrackId() const noexcept   { return strip.trackId; }
@@ -154,10 +226,14 @@ public:
             muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (2, 0));
             soloButton.setBounds (buttons.reduced (2, 0));
             area.removeFromTop (6);
+            for (auto& b : effectButtons)
+                b->setBounds (area.removeFromTop (20).reduced (2, 1));
+            addFxButton.setBounds (area.removeFromTop (20).reduced (2, 1));
+            area.removeFromTop (6);
         }
         else
         {
-            area.removeFromTop (88);
+            area.removeFromTop (88 + 26);
         }
         valueArea = area.removeFromBottom (18);
         meterArea = area.removeFromRight (16);
@@ -168,12 +244,173 @@ public:
     juce::TextButton muteButton { "M" }, soloButton { "S" };
 
 private:
+    /** A TextButton that also reports right-clicks. */
+    struct EffectButton final : public juce::TextButton
+    {
+        std::function<void()> onRightClick;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onRightClick)
+                onRightClick();
+            else
+                juce::TextButton::mouseDown (e);
+        }
+    };
+
+    std::vector<std::unique_ptr<EffectButton>> effectButtons;
+    juce::TextButton addFxButton { "+ FX" };
     MixView& owner;
     bool master;
     MixContent::Strip strip;
     bool updating = false;
     float meter[2] = { -100.0f, -100.0f };
     juce::Rectangle<int> nameArea, meterArea, valueArea;
+};
+
+//==============================================================================
+/** Settings of the selected effect: a knob per parameter, On, Remove. */
+class MixView::EffectPanel final : public juce::Component
+{
+public:
+    explicit EffectPanel (MixView& o) : owner (o)
+    {
+        title.setFont (juce::FontOptions (14.0f, juce::Font::bold));
+        title.setColour (juce::Label::textColourId, theme::text);
+        addAndMakeVisible (title);
+
+        for (auto* b : { &onButton, &removeButton, &closeButton })
+        {
+            b->setWantsKeyboardFocus (false);
+            addAndMakeVisible (*b);
+        }
+        onButton.setClickingTogglesState (false);
+        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.3f));
+        onButton.setTooltip ("Effect on (click to bypass)");
+        onButton.onClick = [this]
+        {
+            if (owner.onSetEffectEnabled)
+                owner.onSetEffectEnabled (trackId, effect.effectId, ! effect.enabled);
+        };
+        removeButton.onClick = [this]
+        {
+            if (owner.onRemoveEffect)
+                owner.onRemoveEffect (trackId, effect.effectId);
+        };
+        closeButton.setTooltip ("Close");
+        closeButton.onClick = [this] { owner.selectEffect (0, 0); };
+    }
+
+    void setEffect (juce::uint64 track, const juce::String& trackName, const MixContent::Strip::Effect& e)
+    {
+        const bool sameLayout = track == trackId && e.effectId == effect.effectId && e.parameters.size() == effect.parameters.size();
+        trackId = track;
+        effect = e;
+        title.setText (trackName + "  /  " + e.name, juce::dontSendNotification);
+        onButton.setButtonText (e.enabled ? "On" : "Bypassed");
+        onButton.setToggleState (e.enabled, juce::dontSendNotification);
+
+        if (! sameLayout)
+        {
+            knobs.clear();
+            for (const auto& p : e.parameters)
+            {
+                auto k = std::make_unique<Knob>();
+                k->id = p.id;
+                auto& s = k->slider;
+                s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+                s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+                s.setWantsKeyboardFocus (false);
+                s.setRange (p.minValue, p.maxValue);
+                if (p.minValue > 0.0f && p.maxValue / p.minValue > 100.0f)
+                    s.setSkewFactorFromMidPoint (std::sqrt ((double) p.minValue * p.maxValue));
+                s.setDoubleClickReturnValue (true, p.defaultValue);
+                s.setTooltip (p.name + " (double-click: default)");
+                // The delay length rebuilds playback when it changes: only on release.
+                s.setChangeNotificationOnlyOnRelease (p.id == "length");
+                const auto id = p.id;
+                s.onDragStart = [this] { if (owner.onEffectDragStarted) owner.onEffectDragStarted (trackId, effect.effectId); };
+                s.onValueChange = [this, id, &s]
+                {
+                    if (! updating && owner.onEffectParameterChanged)
+                        owner.onEffectParameterChanged (trackId, effect.effectId, id, (float) s.getValue());
+                };
+                s.onDragEnd = [this] { if (owner.onDragEnded) owner.onDragEnded(); };
+                addAndMakeVisible (s);
+                k->name.setText (p.name, juce::dontSendNotification);
+                k->value.setJustificationType (juce::Justification::centred);
+                k->name.setJustificationType (juce::Justification::centred);
+                k->name.setFont (juce::FontOptions (11.0f));
+                k->value.setFont (juce::FontOptions (11.0f));
+                k->value.setColour (juce::Label::textColourId, theme::dimText);
+                addAndMakeVisible (k->name);
+                addAndMakeVisible (k->value);
+                knobs.push_back (std::move (k));
+            }
+            resized();
+        }
+
+        const juce::ScopedValueSetter<bool> guard (updating, true);
+        for (size_t i = 0; i < knobs.size() && i < e.parameters.size(); ++i)
+        {
+            if (! knobs[i]->slider.isMouseButtonDown())
+                knobs[i]->slider.setValue (e.parameters[i].value, juce::dontSendNotification);
+            knobs[i]->value.setText (e.parameters[i].valueText, juce::dontSendNotification);
+        }
+        repaint();
+    }
+
+    juce::Slider* findKnob (const juce::String& id)
+    {
+        for (auto& k : knobs)
+            if (k->id == id)
+                return &k->slider;
+        return nullptr;
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panelRaised);
+        g.setColour (theme::outline);
+        g.drawHorizontalLine (0, 0.0f, (float) getWidth());
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (8, 6);
+        auto top = area.removeFromTop (24);
+        closeButton.setBounds (top.removeFromRight (24));
+        top.removeFromRight (6);
+        removeButton.setBounds (top.removeFromRight (70));
+        top.removeFromRight (6);
+        onButton.setBounds (top.removeFromRight (80));
+        title.setBounds (top);
+        area.removeFromTop (4);
+
+        for (auto& k : knobs)
+        {
+            auto column = area.removeFromLeft (84);
+            k->name.setBounds (column.removeFromTop (14));
+            k->value.setBounds (column.removeFromBottom (14));
+            k->slider.setBounds (column.withSizeKeepingCentre (std::min (column.getWidth(), column.getHeight()), column.getHeight()));
+            area.removeFromLeft (4);
+        }
+    }
+
+private:
+    struct Knob
+    {
+        juce::String id;
+        juce::Slider slider;
+        juce::Label name, value;
+    };
+
+    MixView& owner;
+    juce::uint64 trackId = 0;
+    MixContent::Strip::Effect effect;
+    bool updating = false;
+    juce::Label title;
+    juce::TextButton onButton { "On" }, removeButton { "Remove" }, closeButton { "x" };
+    std::vector<std::unique_ptr<Knob>> knobs;
 };
 
 //==============================================================================
@@ -188,6 +425,9 @@ MixView::MixView()
     m.name = "Master";
     master->setStrip (m);
     addAndMakeVisible (*master);
+
+    effectPanel = std::make_unique<EffectPanel> (*this);
+    addChildComponent (*effectPanel);
 }
 
 MixView::~MixView() = default;
@@ -212,8 +452,71 @@ void MixView::setContent (const MixContent& newContent)
     m.name = "Master";
     m.volumeDb = content.masterDb;
     master->setStrip (m);
+
+    // The selected effect may be gone (removed, undone, track deleted).
+    if (findSelectedEffect() == nullptr)
+        selectedTrack = selectedEffect = 0;
+    selectEffect (selectedTrack, selectedEffect);
+}
+
+const MixContent::Strip::Effect* MixView::findSelectedEffect (juce::String* trackName) const
+{
+    for (const auto& strip : content.strips)
+        if (strip.trackId == selectedTrack)
+            for (const auto& fx : strip.effects)
+                if (fx.effectId == selectedEffect)
+                {
+                    if (trackName != nullptr)
+                        *trackName = strip.name;
+                    return &fx;
+                }
+    return nullptr;
+}
+
+void MixView::selectEffect (juce::uint64 trackId, juce::uint64 effectId)
+{
+    selectedTrack = trackId;
+    selectedEffect = effectId;
+    juce::String trackName;
+    const auto* fx = findSelectedEffect (&trackName);
+    if (fx == nullptr)
+        selectedTrack = selectedEffect = 0;
+    else
+        effectPanel->setEffect (trackId, trackName, *fx);
+    effectPanel->setVisible (fx != nullptr);
+
+    for (auto& s : strips)
+        s->updateEffectButtons();
     resized();
     repaint();
+}
+
+juce::Slider* MixView::getEffectKnob (const juce::String& parameterId)
+{
+    return effectPanel->isVisible() ? effectPanel->findKnob (parameterId) : nullptr;
+}
+
+void MixView::showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Effect& fx)
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, "Edit Settings");
+    menu.addItem (2, fx.enabled ? "Bypass" : "Enable");
+    menu.addSeparator();
+    menu.addItem (3, "Remove");
+    juce::Component::SafePointer<MixView> view (this);
+    const auto id = fx.effectId;
+    const auto enabled = fx.enabled;
+    menu.showMenuAsync (juce::PopupMenu::Options(), [view, trackId, id, enabled] (int result)
+    {
+        if (view == nullptr)
+            return;
+        if (result == 1)
+            view->selectEffect (trackId, id);
+        else if (result == 2 && view->onSetEffectEnabled)
+            view->onSetEffectEnabled (trackId, id, ! enabled);
+        else if (result == 3 && view->onRemoveEffect)
+            view->onRemoveEffect (trackId, id);
+    });
 }
 
 void MixView::setMeterLevels (const std::vector<std::tuple<juce::uint64, float, float>>& levels)
@@ -234,6 +537,8 @@ void MixView::setMeterLevels (const std::vector<std::tuple<juce::uint64, float, 
 void MixView::resized()
 {
     auto area = getLocalBounds();
+    if (effectPanel != nullptr && effectPanel->isVisible())
+        effectPanel->setBounds (area.removeFromBottom (effectPanelHeight));
     master->setBounds (area.removeFromRight (stripWidth + 12));
     viewport.setBounds (area);
     const auto height = std::max (0, area.getHeight() - viewport.getScrollBarThickness());

@@ -21,6 +21,24 @@ struct MixContent
         float volumeDb = 0.0f;
         float pan = 0.0f;
         bool muted = false, solo = false;
+
+        /** M4b: the track's insert effects, first to last. */
+        struct Effect
+        {
+            struct Parameter
+            {
+                juce::String id, name, valueText;
+                float value = 0.0f, minValue = 0.0f, maxValue = 1.0f, defaultValue = 0.0f;
+                bool operator== (const Parameter&) const;
+            };
+
+            juce::uint64 effectId = 0;
+            juce::String name;
+            bool enabled = true;
+            std::vector<Parameter> parameters;
+            bool operator== (const Effect&) const;
+        };
+        std::vector<Effect> effects;
     };
 
     std::vector<Strip> strips;
@@ -31,6 +49,10 @@ struct MixContent
 
 /** The mixer of the Mix workspace (M4a): for every track a fader, a pan knob,
     mute and solo and a level meter; the master fader and meter on the right.
+
+    M4b: each strip lists its effects above the fader. "+ FX" adds one (EQ,
+    Compressor, Reverb, Delay); click an effect to edit its settings in the
+    panel at the bottom (knobs, On/Bypass, Remove); right-click it for a menu.
 
     Pure view like ArrangeView: a fader or knob drag is reported as started /
     changed / ended, and AppController wraps it in one CommandBus transaction,
@@ -50,21 +72,43 @@ public:
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
 
+    /** M4b. kind: 0 EQ, 1 Compressor, 2 Reverb, 3 Delay (engine::EffectKind order). */
+    std::function<void (juce::uint64 trackId, int kind)> onAddEffect;
+    std::function<void (juce::uint64 trackId, juce::uint64 effectId)> onRemoveEffect;
+    std::function<void (juce::uint64 trackId, juce::uint64 effectId, bool enabled)> onSetEffectEnabled;
+    /** A knob drag: started, then changes, then onDragEnded (one undo step). */
+    std::function<void (juce::uint64 trackId, juce::uint64 effectId)> onEffectDragStarted;
+    std::function<void (juce::uint64 trackId, juce::uint64 effectId, juce::String parameterId, float value)> onEffectParameterChanged;
+
     void setContent (const MixContent&);
     const MixContent& getContent() const noexcept    { return content; }
 
     /** Peak levels in dB (left, right) by track id, 0 = master. */
     void setMeterLevels (const std::vector<std::tuple<juce::uint64, float, float>>&);
 
+    /** The effect shown in the settings panel (0, 0 = none). */
+    void selectEffect (juce::uint64 trackId, juce::uint64 effectId);
+    std::pair<juce::uint64, juce::uint64> getSelectedEffect() const noexcept   { return { selectedTrack, selectedEffect }; }
+
+    /** The knob of a parameter of the selected effect, or nullptr (smoke test). */
+    juce::Slider* getEffectKnob (const juce::String& parameterId);
+
     static constexpr int stripWidth = 96;
+    static constexpr int effectPanelHeight = 132;
 
     void resized() override;
     void paint (juce::Graphics&) override;
 
 private:
     class StripComponent;
+    class EffectPanel;
+
+    const MixContent::Strip::Effect* findSelectedEffect (juce::String* trackName = nullptr) const;
+    void showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Effect&);
 
     MixContent content;
+    juce::uint64 selectedTrack = 0, selectedEffect = 0;
+    std::unique_ptr<EffectPanel> effectPanel;
     std::vector<std::unique_ptr<StripComponent>> strips;
     std::unique_ptr<StripComponent> master;
     juce::Viewport viewport;
