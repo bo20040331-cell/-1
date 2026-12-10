@@ -301,6 +301,22 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     return Result::ok();
 }
 
+namespace
+{
+    /** Tracktion rebuilds a parameter's automation stream on a timer after its
+        curve changes (or its track/effect is loaded or put back). Doing it at
+        once means playback and offline renders use the curve immediately,
+        also without a running message loop (tests, smoke test). */
+    void refreshAutomationStreams (te::Edit& edit)
+    {
+        for (auto* track : te::getAudioTracks (edit))
+            for (auto* plugin : track->pluginList)
+                for (auto* param : plugin->getAutomatableParameters())
+                    if (param->getCurve().getNumPoints() > 0)
+                        param->updateStream();
+    }
+}
+
 Result EditSession::loadContent (const std::filesystem::path& folderPath, int formatVersion)
 {
     const auto folder = toFile (folderPath);
@@ -344,6 +360,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     impl->removeMeters();
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
+    refreshAutomationStreams (*impl->edit);
     return Result::ok();
 }
 
@@ -707,6 +724,7 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
         for (auto* clip : clipTrack->getClips())
             ok = ok && clip->state.getParent() == state;
 
+    refreshAutomationStreams (edit);
     return ok ? Result::ok() : Result::fail ("Could not put the track back");
 }
 
@@ -1397,6 +1415,7 @@ Result EditSession::restoreEffect (const EditItemSnapshot& snapshot)
     auto restored = track->pluginList.insertPlugin (state, pluginIndexForEffect (*track, snapshot.data->trackIndex));
     impl->clearEngineUndoHistory();
 
+    refreshAutomationStreams (edit);
     auto* found = findEffect (track, id.getRawID());
     return restored != nullptr && found != nullptr && found->state == state
                ? Result::ok() : Result::fail ("Could not put the effect back");
@@ -1459,6 +1478,123 @@ Result EditSession::setEffectEnabled (TrackId trackId, EffectId effectId, bool e
         return Result::fail ("The effect no longer exists");
 
     plugin->setEnabled (enabled);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+//==============================================================================
+// Automation (M4c)
+
+bool AutomationPoint::operator== (const AutomationPoint& o) const
+{
+    return std::abs (seconds - o.seconds) < 1.0e-6 && juce::approximatelyEqual (value, o.value);
+}
+
+namespace
+{
+    /** The Tracktion parameter behind (effect, id), and whether its curve
+        stores fader positions (the volume) instead of the value itself. */
+    struct AutomationTarget
+    {
+        te::AutomatableParameter* param = nullptr;
+        bool isVolume = false;
+    };
+
+    AutomationTarget findAutomationTarget (te::AudioTrack* track, EffectId effectId, const std::string& id)
+    {
+        if (track == nullptr)
+            return {};
+
+        if (effectId == 0)
+        {
+            auto* vol = track->getVolumePlugin();
+            if (vol == nullptr)
+                return {};
+            if (id == "volume")
+                return { vol->volParam.get(), true };
+            if (id == "pan")
+                return { vol->panParam.get(), false };
+            return {};
+        }
+
+        if (auto* plugin = findEffect (track, effectId))
+            for (auto* p : plugin->getAutomatableParameters())
+                if (p->paramID.toStdString() == id)
+                    return { p, false };
+        return {};
+    }
+
+    float toCurveValue (const AutomationTarget& t, float value)
+    {
+        return t.isVolume ? te::decibelsToVolumeFaderPosition (value) : value;
+    }
+
+    float fromCurveValue (const AutomationTarget& t, float value)
+    {
+        return t.isVolume ? te::volumeFaderPositionToDB (value) : value;
+    }
+}
+
+std::vector<AutomationParameterInfo> EditSession::getAutomatableParameters (TrackId trackId) const
+{
+    std::vector<AutomationParameterInfo> result;
+    auto* track = findAudioTrack (*impl->edit, trackId);
+    if (track == nullptr || track->getVolumePlugin() == nullptr)
+        return result;
+
+    result.push_back ({ 0, "volume", "Volume", minTrackVolumeDb, maxTrackVolumeDb, 0.0f });
+    result.push_back ({ 0, "pan", "Pan", -1.0f, 1.0f, 0.0f });
+
+    for (const auto& fx : getTrackEffects (trackId))
+        for (const auto& p : fx.parameters)
+            if (findAutomationTarget (track, fx.effectId, p.id).param != nullptr)   // not the delay length
+                result.push_back ({ fx.effectId, p.id, fx.name + ": " + p.name, p.minValue, p.maxValue, p.defaultValue });
+    return result;
+}
+
+std::vector<AutomationPoint> EditSession::getAutomation (TrackId trackId, EffectId effectId, const std::string& id) const
+{
+    std::vector<AutomationPoint> result;
+    const auto target = findAutomationTarget (findAudioTrack (*impl->edit, trackId), effectId, id);
+    if (target.param == nullptr)
+        return result;
+
+    auto& curve = target.param->getCurve();
+    for (int i = 0; i < curve.getNumPoints(); ++i)
+        result.push_back ({ curve.getPointTime (i).inSeconds(), fromCurveValue (target, curve.getPointValue (i)) });
+    return result;
+}
+
+Result EditSession::setAutomation (TrackId trackId, EffectId effectId, const std::string& id, const std::vector<AutomationPoint>& points)
+{
+    const auto target = findAutomationTarget (findAudioTrack (*impl->edit, trackId), effectId, id);
+    if (target.param == nullptr)
+        return Result::fail ("There is no such parameter to automate");
+    if ((int) points.size() > maxAutomationPoints)
+        return Result::fail ("Too many automation points");
+
+    float low = 0.0f, high = 0.0f;
+    for (const auto& info : getAutomatableParameters (trackId))
+        if (info.effectId == effectId && info.id == id)
+            std::tie (low, high) = std::make_pair (info.minValue, info.maxValue);
+
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        const auto& p = points[i];
+        if (! std::isfinite (p.seconds) || p.seconds < 0.0 || ! std::isfinite (p.value))
+            return Result::fail ("Invalid automation point");
+        if (p.value < low - 1.0e-4f || p.value > high + 1.0e-4f)
+            return Result::fail ("Automation value out of range");
+        if (i > 0 && p.seconds < points[i - 1].seconds)
+            return Result::fail ("Automation points must be in time order");
+    }
+
+    auto& curve = target.param->getCurve();
+    curve.clear();
+    for (const auto& p : points)
+        curve.addPoint (te::TimePosition::fromSeconds (p.seconds),
+                        toCurveValue (target, juce::jlimit (low, high, p.value)), 0.0f);
+    target.param->updateStream();
     impl->clearEngineUndoHistory();
     return Result::ok();
 }
