@@ -1,10 +1,27 @@
 # AURORA desktop application (Windows first; macOS build check arrives in M0b).
 
+# iPadOS (M7c): the same app, built for iPad only, landscape, full screen.
+# CI build check only (nobody has run it on an iPad yet); the touch-first UI
+# comes later. See docs/BUILD_IPADOS.md.
+set(aurora_platform_options)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    list(APPEND aurora_platform_options
+        TARGETED_DEVICE_FAMILY "2"
+        IPAD_SCREEN_ORIENTATIONS UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
+        REQUIRES_FULL_SCREEN TRUE
+        STATUS_BAR_HIDDEN TRUE
+        MICROPHONE_PERMISSION_ENABLED TRUE
+        MICROPHONE_PERMISSION_TEXT "AURORA records audio from the microphone or a connected audio interface."
+        FILE_SHARING_ENABLED TRUE
+        DOCUMENT_BROWSER_ENABLED TRUE)
+endif()
+
 juce_add_gui_app(AuroraDesktop
     PRODUCT_NAME "AURORA"
     COMPANY_NAME "AURORA Project"
     BUNDLE_ID    "org.aurora-daw.desktop"
-    VERSION      ${PROJECT_VERSION})
+    VERSION      ${PROJECT_VERSION}
+    ${aurora_platform_options})
 
 target_sources(AuroraDesktop PRIVATE
     Source/Main.cpp
