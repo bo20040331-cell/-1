@@ -93,6 +93,11 @@ public:
     /** The knob of a parameter of the selected effect, or nullptr (smoke test). */
     juce::Slider* getEffectKnob (const juce::String& parameterId);
 
+    /** A strip's fader or pan knob (trackId 0 = master fader), or nullptr;
+        for the smoke test, which drags them with the mouse. */
+    juce::Slider* getFader (juce::uint64 trackId);
+    juce::Slider* getPanKnob (juce::uint64 trackId);
+
     static constexpr int stripWidth = 96;
     static constexpr int effectPanelHeight = 132;
 

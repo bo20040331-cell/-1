@@ -519,6 +519,24 @@ void MixView::showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Eff
     });
 }
 
+juce::Slider* MixView::getFader (juce::uint64 trackId)
+{
+    if (trackId == 0)
+        return &master->fader;
+    for (auto& s : strips)
+        if (s->getTrackId() == trackId)
+            return &s->fader;
+    return nullptr;
+}
+
+juce::Slider* MixView::getPanKnob (juce::uint64 trackId)
+{
+    for (auto& s : strips)
+        if (s->getTrackId() == trackId)
+            return &s->pan;
+    return nullptr;
+}
+
 void MixView::setMeterLevels (const std::vector<std::tuple<juce::uint64, float, float>>& levels)
 {
     for (const auto& [id, left, right] : levels)

@@ -44,7 +44,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 - 每條音軌的音量與聲像用 Tracktion 音軌自帶的 `VolumeAndPanPlugin`：`EditSession::setTrackVolumeDb`（-60 到 +6 dB）、`setTrackPan`（-1 左到 +1 右），只由 `SetTrackVolumeCommand`（`set_track_volume`）與 `SetTrackPanCommand`（`set_track_pan`）呼叫，可 Undo，隨專案存檔（屬於 Edit）。
 - 推桿或旋鈕的一次拖動包在 CommandBus 交易裡，是一個 Undo 步驟（與 M1c 的總音量相同；`AppController::beginFaderDrag`）。
-- 電平表：`EditSession::getMeterLevels()` 在訊息執行緒讀取 Tracktion 的 `LevelMeasurer`（每條音軌的 `LevelMeterPlugin` 與播放中的總輸出 `masterLevels`）。每個 measurer 登記一個 `LevelMeasurer::Client`，用弱參照，所以刪除音軌或重建播放圖時不會留下懸空的指標。音訊執行緒只做 Tracktion 原本就做的量測；AURORA 不在音訊執行緒加任何東西。UI 只在 Mix 工作區顯示時，每秒 30 次讀取。
+- 電平表：`EditSession::getMeterLevels()` 在訊息執行緒讀取 Tracktion 的 `LevelMeasurer`（每條音軌的 `LevelMeterPlugin` 與播放中的總輸出 `masterLevels`）。每個 measurer 登記一個 `LevelMeasurer::Client`，用弱參照，所以刪除音軌或重建播放圖時不會留下懸空的指標。音訊執行緒只做 Tracktion 原本就做的量測；AURORA 不在音訊執行緒加任何程式碼。注意：Tracktion 的量測本身在音訊執行緒取用短暫的自旋鎖（`LevelMeasurer` 的 `RealTimeSpinLock` 與每個 Client 的 `juce::SpinLock`），這在沒有任何人讀電平時也存在；讀取端（訊息執行緒）持鎖的時間只是複製幾個數字，不會進入系統等待，所以音訊執行緒最多自旋極短時間。若之後要完全避免，需要換成 AURORA 自己用 atomic 實作的量測插件（列為之後的工作）。UI 只在 Mix 工作區顯示時，每秒 30 次讀取。
 - Mix 工作區（`MixView`）：每條音軌一條通道（名稱、聲像旋鈕、M／S、推桿、雙聲道電平表、dB 數值），右邊是總輸出（總音量推桿與電平表）。雙擊推桿回到 0 dB，雙擊旋鈕回到中央。
 
 ## 內建效果器（M4b）
