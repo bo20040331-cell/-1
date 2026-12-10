@@ -358,6 +358,7 @@ core::Result AppController::executeTrackCommand (std::unique_ptr<commands::Comma
         return r;
     }
 
+    capturePluginWindowEdits();
     endMasterVolumeDrag();
     const auto result = document.execute (std::move (command));
     refreshViews();
@@ -671,6 +672,7 @@ core::Result AppController::setMasterVolume (float db)
 
 void AppController::finishPendingEdit()
 {
+    capturePluginWindowEdits();
     endMasterVolumeDrag();
     session.stopNotePreview();
 
@@ -829,10 +831,53 @@ core::Result AppController::addPluginEffect (engine::TrackId track, const juce::
 
 core::Result AppController::openPluginWindow (engine::TrackId track, engine::EffectId effect)
 {
+    capturePluginWindowEdits();
     const auto result = session.showEffectWindow (track, effect);
     if (result.failed())
         view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+    else
+        pluginWindowStates[{ track, effect }] = session.getPluginState (track, effect);
     return result;
+}
+
+void AppController::capturePluginWindowEdits()
+{
+    if (pluginWindowStates.empty() || session.isRecording())
+        return;
+    auto& bus = document.getCommandBus();
+    if (bus.isInTransaction())
+        return;   // a knob drag: its own step; looked at again once it is committed
+
+    // Something else changed the project since the last look (a command, undo,
+    // redo): the plug-ins' states now are the new starting points, not window edits.
+    const bool historyMoved = bus.getHistoryPosition() != pluginWindowCheckPosition;
+
+    for (auto it = pluginWindowStates.begin(); it != pluginWindowStates.end();)
+    {
+        const auto [track, effect] = it->first;
+        const auto now = session.getPluginState (track, effect);
+        if (now.empty())
+        {
+            it = pluginWindowStates.erase (it);   // the plug-in was removed
+            continue;
+        }
+
+        if (! historyMoved && now != it->second)
+        {
+            const auto result = document.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, effect, it->second, now));
+            if (result.failed())
+                view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            else
+                refreshViews();
+        }
+        it->second = now;
+
+        if (! session.isEffectWindowShowing (track, effect))
+            it = pluginWindowStates.erase (it);   // closed: its last edits are recorded now
+        else
+            ++it;
+    }
+    pluginWindowCheckPosition = bus.getHistoryPosition();
 }
 
 void AppController::startPluginScan()
@@ -867,6 +912,11 @@ engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::
 void AppController::finishPluginScan (const engine::PluginScanResult& r)
 {
     refreshViews();
+    if (! r.error.empty())
+    {
+        view.showStatusMessage ("Plug-in scan stopped: " + juce::String::fromUTF8 (r.error.c_str()), true);
+        return;
+    }
     auto message = "Plug-in scan finished: " + juce::String (r.numPlugins) + " VST3 plug-in(s) known, "
                  + juce::String (r.numNew) + " new";
     if (! r.failedFiles.empty())
@@ -1189,6 +1239,11 @@ void AppController::timerCallback()
     updateMeters();
 
     const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastPluginWindowCheckMs >= 1000)
+    {
+        lastPluginWindowCheckMs = now;
+        capturePluginWindowEdits();
+    }
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
     {
         lastAutosaveCheckMs = now;

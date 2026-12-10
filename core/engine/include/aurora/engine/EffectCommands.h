@@ -103,4 +103,25 @@ private:
     bool enabled, wasEnabled = true;
 };
 
+/** M4d: settings changed in a plug-in's own window. The plug-in has already
+    changed, so this command only records the step: apply() (also on redo) puts
+    the new state, revert() the old one. Command name: "set_plugin_state". */
+class SetPluginStateCommand final : public commands::Command
+{
+public:
+    SetPluginStateCommand (EditSession&, TrackId, EffectId, std::string oldState, std::string newState);
+
+    std::string getName() const override         { return "set_plugin_state"; }
+    std::string getDescription() const override  { return "Change Plug-in Settings"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    EffectId effectId;
+    std::string oldState, newState;
+};
+
 } // namespace aurora::engine

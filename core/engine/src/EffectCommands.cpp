@@ -178,4 +178,34 @@ void SetEffectEnabledCommand::revert()
     (void) session.setEffectEnabled (trackId, effectId, wasEnabled);
 }
 
+//==============================================================================
+SetPluginStateCommand::SetPluginStateCommand (EditSession& s, TrackId t, EffectId e, std::string before, std::string after)
+    : session (s), trackId (t), effectId (e), oldState (std::move (before)), newState (std::move (after))
+{
+}
+
+Result SetPluginStateCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    const auto effect = findEffect (session, trackId, effectId);
+    if (! effect || effect->kind != EffectKind::external)
+        return Result::fail ("The plug-in no longer exists");
+    if (oldState.empty() || newState.empty())
+        return Result::fail ("No plug-in settings");
+    return Result::ok();
+}
+
+Result SetPluginStateCommand::apply()
+{
+    if (session.getPluginState (trackId, effectId) == newState)
+        return Result::ok();   // first run: the window already changed the plug-in
+    return session.setPluginState (trackId, effectId, newState);
+}
+
+void SetPluginStateCommand::revert()
+{
+    (void) session.setPluginState (trackId, effectId, oldState);
+}
+
 } // namespace aurora::engine

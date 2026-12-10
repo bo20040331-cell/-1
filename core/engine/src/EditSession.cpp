@@ -1446,6 +1446,37 @@ void EditSession::closeEffectWindow (TrackId trackId, EffectId effectId)
         plugin->windowState->closeWindowExplicitly();
 }
 
+std::string EditSession::getPluginState (TrackId trackId, EffectId effectId) const
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    auto* instance = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (instance == nullptr)
+        return {};
+
+    // Asked straight from the plug-in (not flushPluginStateToValueTree, which pauses the audio).
+    juce::MemoryBlock chunk;
+    instance->getStateInformation (chunk);
+    return chunk.toBase64Encoding().toStdString();
+}
+
+Result EditSession::setPluginState (TrackId trackId, EffectId effectId, const std::string& pluginState)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    if (ext == nullptr)
+        return Result::fail ("The plug-in no longer exists");
+    if (ext->getAudioPluginInstance() == nullptr)
+        return Result::fail ("The plug-in is not installed on this computer");
+    if (pluginState.empty())
+        return Result::fail ("No plug-in settings to put back");
+
+    auto copy = ext->state.createCopy();
+    copy.setProperty (te::IDs::state, juce::String (pluginState), nullptr);
+    ext->restorePluginStateFromValueTree (copy);
+    ext->flushPluginStateToValueTree();   // the Edit (and so the saved project) follows
+    impl->clearEngineUndoHistory();
+    return getPluginState (trackId, effectId) == pluginState ? Result::ok() : Result::fail ("The plug-in did not take the settings");
+}
+
 EditItemSnapshot EditSession::snapshotEffect (TrackId trackId, EffectId effectId) const
 {
     EditItemSnapshot snapshot;

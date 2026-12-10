@@ -113,5 +113,5 @@
 ## M4d 交付紀錄
 
 - 已完成：VST3 效果器插件的掃描（另一個行程，可取消，清單保存）、加到音軌（`add_effect` 的插件版本，可 Undo、存檔）、插件參數旋鈕與插件自己的視窗、沒安裝時保留設定並讓聲音通過；Mix 工作區「+ FX」的 Plug-ins 與 Scan。詳見 docs/AUDIO_ENGINE.md。
-- 驗證方式：雲端 Linux 編譯、111 個測試（含 3 個插件測試，用跟測試一起編譯的真 VST3「AURORA Test Gain」：掃描、離線渲染確認音量真的改變、Undo、存檔重開、沒安裝時）、冒烟測試（設定 `AURORA_SMOKE_VST3_FOLDER` 時：在另一個行程掃描、從 + FX 加入、用滑鼠轉插件的 Gain 旋鈕是一個 Undo 步驟、開插件視窗、移除時視窗關閉、Undo、截圖；Windows CI 也設定了這個資料夾）。尚未在開發者的 Windows 電腦上實機試用，也還沒用真實的商業插件試過。
+- 驗證方式：雲端 Linux 編譯、112 個測試（含 4 個插件測試，用跟測試一起編譯的真 VST3「AURORA Test Gain」：掃描、離線渲染確認音量真的改變、Undo、存檔重開、沒安裝時）、冒烟測試（設定 `AURORA_SMOKE_VST3_FOLDER` 時：在另一個行程掃描、從 + FX 加入、用滑鼠轉插件的 Gain 旋鈕是一個 Undo 步驟、開插件視窗、移除時視窗關閉、Undo、截圖；Windows CI 也設定了這個資料夾）。尚未在開發者的 Windows 電腦上實機試用，也還沒用真實的商業插件試過。
 - 刻意未做：樂器插件（VST3 Instrument）、macOS Audio Unit、插件延遲補償的顯示、插件預設集、自訂掃描資料夾的介面（目前只掃系統標準資料夾）、插件黑名單管理介面。

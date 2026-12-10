@@ -222,3 +222,60 @@ TEST_CASE ("Plug-in settings are saved with the project, also while the plug-in 
     document.setContent (nullptr);
     getHost().clearKnownPlugins();
 }
+
+TEST_CASE ("Changes made in a plug-in's own window become an undoable step", "[engine][plugins][render]")
+{
+    TempFolder temp;
+    const auto folder = temp.folder.getChildFile ("Plugins");
+    REQUIRE (folder.createDirectory());
+    const auto pluginId = scanTestPluginCopy (folder);
+
+    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 1.0, 0.5f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    const auto track = session.getAudioTracks()[0].trackId;
+
+    auto add = std::make_unique<engine::AddEffectCommand> (session, track, pluginId);
+    auto* raw = add.get();
+    REQUIRE (bus.execute (std::move (add)).wasOk());
+    const auto fx = raw->getEffectId();
+    const auto unityPeak = session.measureOutputPeak (0.1, 0.9);
+
+    // The window turns the gain down: the plug-in changes, not AURORA's history.
+    const auto before = session.getPluginState (track, fx);
+    REQUIRE_FALSE (before.empty());
+    const auto gainId = gainParameter (effect (session.getTrackEffects (track), fx)).id;
+    REQUIRE (session.setEffectParameter (track, fx, gainId, normalisedGain (-12.0f)).wasOk());
+    const auto quietPeak = session.measureOutputPeak (0.1, 0.9);   // (a VST3 takes the value while processing)
+    REQUIRE (quietPeak < unityPeak * 0.5f);
+    const auto after = session.getPluginState (track, fx);
+    REQUIRE (after != before);
+
+    // The app records it as one step.
+    const auto steps = bus.getNumUndoSteps();
+    REQUIRE (bus.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, fx, before, after)).wasOk());
+    CHECK (bus.getNumUndoSteps() == steps + 1);
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getPluginState (track, fx) == before);
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (unityPeak).margin (0.01f));
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
+
+    // Undo both, then redo both: the plug-in comes back, then the window's change.
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getTrackEffects (track).empty());
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (unityPeak).margin (0.01f));
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.getPluginState (track, fx) == after);
+    CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
+
+    // Nothing to record without a real plug-in.
+    CHECK (bus.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, 999, before, after)).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, fx, std::string(), after)).failed());
+    getHost().clearKnownPlugins();
+}

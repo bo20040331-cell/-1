@@ -471,6 +471,15 @@ public:
     bool isEffectWindowShowing (TrackId, EffectId) const;
     void closeEffectWindow (TrackId, EffectId);
 
+    /** M4d: the plug-in's whole saved state (an opaque text), as the plug-in reports it now.
+        Changes made in the plug-in's own window show up here. Empty if there is no such
+        plug-in effect or it is not installed. Asks the plug-in, so call it at most a few
+        times a second (message thread). */
+    std::string getPluginState (TrackId, EffectId) const;
+
+    /** M4d: puts back a state from getPluginState(). Used by SetPluginStateCommand. */
+    core::Result setPluginState (TrackId, EffectId, const std::string& state);
+
     /** A copy of the effect (settings, position, track). Empty if there is no such effect. */
     EditItemSnapshot snapshotEffect (TrackId, EffectId) const;
 

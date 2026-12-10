@@ -193,6 +193,27 @@ std::vector<PluginInfo> EngineHost::getKnownPlugins() const
     return result;
 }
 
+namespace
+{
+    /** Starts the separate scanning process once and stops it again. Tracktion
+        falls back to scanning inside AURORA when it cannot start that process
+        (e.g. blocked by a virus checker), where a crashing plug-in would take
+        AURORA down; AURORA refuses to scan instead. */
+    bool canStartScanProcess()
+    {
+        struct Probe final : juce::ChildProcessCoordinator
+        {
+            void handleMessageFromWorker (const juce::MemoryBlock&) override {}
+        } probe;
+
+        // "PluginScan" is the command-line id Tracktion's scan process answers to.
+        const bool launched = probe.launchWorkerProcess (juce::File::getSpecialLocation (juce::File::currentExecutableFile),
+                                                         "PluginScan", 0, 0);
+        probe.killWorkerProcess();
+        return launched;
+    }
+}
+
 PluginScanResult EngineHost::scanForPlugins (const std::vector<juce::File>& folders,
                                              std::function<bool (float, const juce::String&)> keepGoing)
 {
@@ -201,6 +222,14 @@ PluginScanResult EngineHost::scanForPlugins (const std::vector<juce::File>& fold
     auto& engine = *impl->engine;
     auto& list = engine.getPluginManager().knownPluginList;
     auto* format = findVST3Format (engine);
+
+    if (engine.getPluginManager().usesSeparateProcessForScanning() && ! canStartScanProcess())
+    {
+        result.error = "Could not start the separate plug-in scanning program "
+                       "(a virus checker or firewall may block it), so nothing was scanned";
+        result.numPlugins = (int) getKnownPlugins().size();
+        return result;
+    }
 
     // Forget plug-ins whose file is gone (uninstalled), so they are not offered any more.
     for (const auto& d : list.getTypes())
