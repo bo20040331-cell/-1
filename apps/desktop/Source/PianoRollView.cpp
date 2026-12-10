@@ -51,7 +51,7 @@ bool PianoRollNote::operator== (const PianoRollNote& o) const
 
 bool PianoRollContent::operator== (const PianoRollContent& o) const
 {
-    return clipId == o.clipId && title == o.title && beatsPerBar == o.beatsPerBar
+    return clipId == o.clipId && title == o.title && std::abs (beatsPerBar - o.beatsPerBar) < tolerance
         && std::abs (contentStartBeat - o.contentStartBeat) < tolerance
         && std::abs (contentEndBeat - o.contentEndBeat) < tolerance
         && notes == o.notes;
@@ -68,19 +68,31 @@ public:
     {
         g.fillAll (theme::panelRaised);
         const auto& c = owner.content;
-        const auto perBar = std::max (1, c.beatsPerBar);
-        const auto first = (int) std::floor (owner.xToBeat (0.0f));
-        const auto last = (int) std::ceil (owner.xToBeat ((float) getWidth()));
+        const auto perBar = std::max (0.25, c.beatsPerBar);
+        const auto firstBeat = std::max (0.0, owner.xToBeat (0.0f));
+        const auto lastBeat = owner.xToBeat ((float) getWidth());
 
         g.setFont (juce::FontOptions (12.0f));
-        for (int beat = std::max (0, first); beat <= last; ++beat)
+        // Bar lines with bar numbers (a bar can end between quarter beats, e.g. 7/8).
+        for (auto bar = (int) std::floor (firstBeat / perBar); bar * perBar <= lastBeat; ++bar)
         {
+            const auto x = owner.beatToX (bar * perBar);
+            g.setColour (theme::text);
+            g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
+            g.drawText (juce::String (bar + 1), (int) x + 3, 0, 60, getHeight() - 4, juce::Justification::bottomLeft, false);
+        }
+        // Quarter-beat ticks inside each bar.
+        for (auto beat = std::floor (firstBeat); beat <= lastBeat; beat += 1.0)
+        {
+            const auto bar = std::floor (beat / perBar + tolerance);
+            const auto inBar = beat - bar * perBar;
+            if (inBar < tolerance)
+                continue;   // drawn as a bar line above
             const auto x = owner.beatToX (beat);
-            const bool bar = beat % perBar == 0;
-            g.setColour (bar ? theme::text : theme::dimText);
-            g.drawVerticalLine ((int) x, bar ? 0.0f : (float) getHeight() * 0.6f, (float) getHeight());
-            if (bar || owner.pixelsPerBeat > 50.0)
-                g.drawText (bar ? juce::String (beat / perBar + 1) : juce::String (beat / perBar + 1) + "." + juce::String (beat % perBar + 1),
+            g.setColour (theme::dimText);
+            g.drawVerticalLine ((int) x, (float) getHeight() * 0.6f, (float) getHeight());
+            if (owner.pixelsPerBeat > 50.0)
+                g.drawText (juce::String ((int) bar + 1) + "." + juce::String ((int) std::round (inBar) + 1),
                             (int) x + 3, 0, 60, getHeight() - 4, juce::Justification::bottomLeft, false);
         }
         g.setColour (theme::outline);
@@ -151,7 +163,7 @@ public:
         }
 
         // Grid lines: bars strong, beats medium, grid steps faint.
-        const auto perBar = std::max (1, c.beatsPerBar);
+        const auto perBar = std::max (0.25, c.beatsPerBar);
         const auto step = owner.gridBeats;
         const auto first = std::floor (owner.xToBeat (0.0f) / step) * step;
         const auto last = owner.xToBeat ((float) getWidth());
@@ -161,7 +173,8 @@ public:
             {
                 const auto x = (int) owner.beatToX (beat);
                 const auto whole = std::abs (beat - std::round (beat)) < tolerance;
-                const auto bar = whole && ((int) std::round (beat)) % perBar == 0;
+                const auto inBar = beat - std::floor (beat / perBar + tolerance) * perBar;
+                const auto bar = std::abs (inBar) < tolerance;
                 g.setColour (bar ? theme::outline.brighter (0.3f) : whole ? theme::outline : theme::outline.withAlpha (0.4f));
                 g.drawVerticalLine (x, 0.0f, (float) getHeight());
             }

@@ -2,7 +2,7 @@
 
 AI-native Digital Audio Workstation，以 C++20、JUCE 與 Tracktion Engine 打造，採 **AGPL-3.0** 開源授權。
 
-> **目前狀態：M1d 錄音。** 可以匯入 WAV／AIFF／FLAC／Ogg 並播放（可 Undo），在 Audio Settings 選擇輸出與輸入裝置；按 R 錄音，錄好的聲音放在新軌道（可 Undo）；存檔時聲音檔會複製進 `.aurora` 專案，重開後片段還在；每分鐘自動存檔，當機後可還原；MASTER 推桿調整總音量；File > Export WAV 把整首輸出成 WAV。**時間軸畫面在 M2。**
+> **目前狀態：M3a MIDI。** 可以匯入與錄製聲音、存檔與自動存檔、匯出 WAV；多軌時間軸可新增／刪除軌道、靜音／獨奏，片段可移動、修剪、分割、刪除；按「+ Synth」新增內建合成器軌，雙擊建立 MIDI 片段，在 Compose 分頁的鋼琴卷帘裡加入、移動、刪除音符。每一步都可 Undo。各里程碑進度見 [docs/ROADMAP.md](docs/ROADMAP.md)，MIDI 說明見 [docs/MIDI_ENGINE.md](docs/MIDI_ENGINE.md)。
 
 ## 平台
 
