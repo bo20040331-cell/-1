@@ -3,6 +3,9 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <algorithm>
+#include <atomic>
+
 namespace aurora::engine
 {
 
@@ -21,12 +24,105 @@ namespace
             {
             }
         }
+
+        /** M4d: the window of an external plug-in's own editor. Tracktion
+            creates it from Plugin::showWindowExplicitly() and deletes it when
+            the plug-in is removed or its Edit closes. */
+        std::unique_ptr<juce::Component> createPluginWindow (tracktion::PluginWindowState& state) override
+        {
+            auto* windowState = dynamic_cast<tracktion::Plugin::WindowState*> (&state);
+            if (windowState == nullptr)
+                return {};
+            auto* external = dynamic_cast<tracktion::ExternalPlugin*> (&windowState->plugin);
+            if (external == nullptr || external->getAudioPluginInstance() == nullptr)
+                return {};
+
+            auto window = std::make_unique<PluginWindow> (*external);
+            if (! window->hasEditor())
+                return {};
+            window->setVisible (true);
+            window->toFront (false);
+            return window;
+        }
+
+    private:
+        class PluginWindow final : public juce::DocumentWindow
+        {
+        public:
+            explicit PluginWindow (tracktion::ExternalPlugin& p)
+                : DocumentWindow (p.getName(), juce::Colours::black, DocumentWindow::closeButton, true),
+                  plugin (p)
+            {
+                setUsingNativeTitleBar (true);
+                editor = plugin.createEditor();
+                if (editor == nullptr)
+                    return;
+                setContentNonOwned (editor.get(), true);
+                setResizable (false, false);
+                const auto position = plugin.windowState->choosePositionForPluginWindow();
+                setTopLeftPosition (position.x, position.y);
+            }
+
+            ~PluginWindow() override
+            {
+                plugin.edit.flushPluginStateIfNeeded (plugin);
+                clearContentComponent();
+                editor.reset();
+            }
+
+            bool hasEditor() const noexcept   { return editor != nullptr; }
+
+            void closeButtonPressed() override
+            {
+                plugin.windowState->closeWindowExplicitly();   // deletes this window
+            }
+
+            void moved() override
+            {
+                plugin.windowState->lastWindowBounds = getBounds();
+            }
+
+        private:
+            tracktion::ExternalPlugin& plugin;
+            std::unique_ptr<tracktion::Plugin::EditorComponent> editor;
+        };
     };
+
+    class AuroraEngineBehaviour final : public tracktion::EngineBehaviour
+    {
+    public:
+        explicit AuroraEngineBehaviour (bool separateProcess) : scanOutOfProcess (separateProcess) {}
+        bool canScanPluginsOutOfProcess() override   { return scanOutOfProcess; }
+
+    private:
+        const bool scanOutOfProcess;
+    };
+
+    juce::AudioPluginFormat* findVST3Format (tracktion::Engine& engine)
+    {
+        for (auto* format : engine.getPluginManager().pluginFormatManager.getFormats())
+            if (format->getName() == "VST3")
+                return format;
+        return nullptr;
+    }
+
+    PluginInfo toPluginInfo (const juce::PluginDescription& d)
+    {
+        PluginInfo info;
+        info.id = d.createIdentifierString().toStdString();
+        info.name = d.name.toStdString();
+        info.manufacturer = d.manufacturerName.toStdString();
+        info.format = d.pluginFormatName.toStdString();
+        info.file = d.fileOrIdentifier.toStdString();
+        info.isInstrument = d.isInstrument;
+        return info;
+    }
 }
 
 struct EngineHost::Impl
 {
     std::unique_ptr<tracktion::Engine> engine;
+    std::atomic<bool> scanCancelled { false };
 };
 
 tracktion::Engine& EngineHostAccess::getEngine (EngineHost& host)
@@ -35,11 +131,16 @@ tracktion::Engine& EngineHostAccess::getEngine (EngineHost& host)
 }
 
 EngineHost::EngineHost()
+    : EngineHost (Options())
+{
+}
+
+EngineHost::EngineHost (Options options)
     : impl (std::make_unique<Impl>())
 {
-    impl->engine = std::make_unique<tracktion::Engine> ("AURORA",
+    impl->engine = std::make_unique<tracktion::Engine> (options.applicationName,
                                                         std::make_unique<AuroraUIBehaviour>(),
-                                                        nullptr);   // nullptr: Tracktion's default EngineBehaviour
+                                                        std::make_unique<AuroraEngineBehaviour> (options.scanPluginsInSeparateProcess));
 }
 
 EngineHost::~EngineHost() = default;
@@ -59,6 +160,98 @@ juce::String EngineHost::describeAudioDevice() const
     return device->getName()
          + " @ " + juce::String (juce::roundToInt (device->getCurrentSampleRate())) + " Hz"
          + " / " + juce::String (device->getCurrentBufferSizeSamples());
+}
+
+//==============================================================================
+bool EngineHost::runPluginScanProcess (const juce::String& commandLine)
+{
+    return tracktion::PluginManager::startChildProcessPluginScan (commandLine);
+}
+
+std::vector<juce::File> EngineHost::getDefaultPluginFolders()
+{
+    std::vector<juce::File> folders;
+   #if JUCE_PLUGINHOST_VST3
+    juce::VST3PluginFormat format;
+    const auto path = format.getDefaultLocationsToSearch();
+    for (int i = 0; i < path.getNumPaths(); ++i)
+        folders.push_back (path[i]);
+   #endif
+    return folders;
+}
+
+std::vector<PluginInfo> EngineHost::getKnownPlugins() const
+{
+    std::vector<PluginInfo> result;
+    for (const auto& d : impl->engine->getPluginManager().knownPluginList.getTypes())
+        if (d.pluginFormatName == "VST3")
+            result.push_back (toPluginInfo (d));
+    std::sort (result.begin(), result.end(), [] (const PluginInfo& a, const PluginInfo& b)
+    {
+        return juce::String (a.name).compareNatural (b.name) < 0;
+    });
+    return result;
+}
+
+PluginScanResult EngineHost::scanForPlugins (const std::vector<juce::File>& folders,
+                                             std::function<bool (float, const juce::String&)> keepGoing)
+{
+    PluginScanResult result;
+    impl->scanCancelled = false;
+    auto& engine = *impl->engine;
+    auto& list = engine.getPluginManager().knownPluginList;
+    auto* format = findVST3Format (engine);
+
+    // Forget plug-ins whose file is gone (uninstalled), so they are not offered any more.
+    for (const auto& d : list.getTypes())
+        if (d.pluginFormatName == "VST3" && ! juce::File::createFileWithoutCheckingPath (d.fileOrIdentifier).exists())
+            list.removeType (d);
+
+    const auto before = list.getNumTypes();
+    if (format != nullptr)
+    {
+        juce::FileSearchPath path;
+        for (const auto& f : folders)
+            if (f.isDirectory())
+                path.add (f);
+
+        // If an in-process scan crashes, the "dead man's pedal" file names the
+        // plug-in, and the next scan skips it (lists it as failed).
+        const auto pedal = engine.getPropertyStorage().getAppPrefsFolder().getChildFile ("PluginScanInProgress.txt");
+        juce::PluginDirectoryScanner scanner (list, *format, path, true, pedal, false);
+
+        for (;;)
+        {
+            const auto next = scanner.getNextPluginFileThatWillBeScanned();
+            if (impl->scanCancelled || (keepGoing && ! keepGoing (scanner.getProgress(), next)))
+            {
+                result.cancelled = true;
+                break;
+            }
+            juce::String scanned;
+            if (! scanner.scanNextFile (true, scanned))
+                break;
+        }
+
+        for (const auto& failed : scanner.getFailedFiles())
+            result.failedFiles.push_back (failed.toStdString());
+    }
+
+    result.numPlugins = (int) getKnownPlugins().size();
+    result.numNew = juce::jmax (0, list.getNumTypes() - before);
+    return result;
+}
+
+void EngineHost::cancelPluginScan()
+{
+    impl->scanCancelled = true;
+    if (auto& abort = impl->engine->getPluginManager().abortCurrentPluginScan)
+        abort();
+}
+
+void EngineHost::clearKnownPlugins()
+{
+    impl->engine->getPluginManager().knownPluginList.clear();
 }
 
 } // namespace aurora::engine

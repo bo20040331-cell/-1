@@ -120,6 +120,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
             (void) addEffect (track, static_cast<engine::EffectKind> (kind));
     };
     mix.onRemoveEffect = [this] (juce::uint64 track, juce::uint64 fx) { (void) removeEffect (track, fx); };
+    mix.onAddPlugin = [this] (juce::uint64 track, juce::String id) { (void) addPluginEffect (track, id); };
+    mix.onScanPlugins = [this] { startPluginScan(); };
+    mix.onOpenPluginWindow = [this] (juce::uint64 track, juce::uint64 fx) { (void) openPluginWindow (track, fx); };
     mix.onSetEffectEnabled = [this] (juce::uint64 track, juce::uint64 fx, bool on) { (void) setEffectEnabled (track, fx, on); };
     mix.onEffectDragStarted = [this] (juce::uint64, juce::uint64) { beginFaderDrag ("Change Effect Setting"); };
     mix.onEffectParameterChanged = [this] (juce::uint64 track, juce::uint64 fx, juce::String id, float value)
@@ -177,8 +180,38 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     startTimerHz (positionRefreshHz);
 }
 
+class AppController::PluginScanThread final : public juce::Thread
+{
+public:
+    PluginScanThread (engine::EngineHost& h, std::function<void (engine::PluginScanResult)> done)
+        : Thread ("AURORA plug-in scan"), host (h), onDone (std::move (done))
+    {
+    }
+
+    ~PluginScanThread() override
+    {
+        signalThreadShouldExit();
+        host.cancelPluginScan();
+        stopThread (10000);
+    }
+
+    void run() override
+    {
+        auto result = host.scanForPlugins (engine::EngineHost::getDefaultPluginFolders(),
+                                           [this] (float, const juce::String&) { return ! threadShouldExit(); });
+        if (! threadShouldExit())
+            onDone (std::move (result));
+    }
+
+private:
+    engine::EngineHost& host;
+    std::function<void (engine::PluginScanResult)> onDone;
+};
+
 AppController::~AppController()
 {
+    *alive = false;
+    pluginScan.reset();   // stops a running scan first
     stopTimer();
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
@@ -287,7 +320,8 @@ MixContent AppController::makeMixContent() const
         MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo, {} };
         for (const auto& fx : session.getTrackEffects (t.trackId))
         {
-            MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {} };
+            MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {},
+                                          fx.kind == engine::EffectKind::external, fx.available };
             for (const auto& p : fx.parameters)
                 e.parameters.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
                                           juce::String::fromUTF8 (p.valueText.c_str()), p.value, p.minValue, p.maxValue, p.defaultValue });
@@ -296,6 +330,10 @@ MixContent AppController::makeMixContent() const
         content.strips.push_back (std::move (strip));
     }
     content.masterDb = session.getMasterVolumeDb();
+    for (const auto& p : session.getEngineHost().getKnownPlugins())
+        if (! p.isInstrument)
+            content.plugins.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
+                                         juce::String::fromUTF8 (p.manufacturer.c_str()) });
     return content;
 }
 
@@ -776,6 +814,64 @@ core::Result AppController::addEffect (engine::TrackId track, engine::EffectKind
     if (result.wasOk())
         view.getWorkspaces().getMixView().selectEffect (track, raw->getEffectId());
     return result;
+}
+
+core::Result AppController::addPluginEffect (engine::TrackId track, const juce::String& pluginId)
+{
+    auto command = std::make_unique<engine::AddEffectCommand> (session, track, pluginId.toStdString());
+    auto* raw = command.get();
+    const auto name = juce::String::fromUTF8 (command->getDescription().c_str()).fromFirstOccurrenceOf ("Add ", false, false);
+    const auto result = executeTrackCommand (std::move (command), name + " added");
+    if (result.wasOk())
+        view.getWorkspaces().getMixView().selectEffect (track, raw->getEffectId());
+    return result;
+}
+
+core::Result AppController::openPluginWindow (engine::TrackId track, engine::EffectId effect)
+{
+    const auto result = session.showEffectWindow (track, effect);
+    if (result.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+    return result;
+}
+
+void AppController::startPluginScan()
+{
+    if (pluginScan != nullptr)
+    {
+        view.showStatusMessage ("Already scanning for plug-ins...");
+        return;
+    }
+
+    view.showStatusMessage ("Scanning for VST3 plug-ins... (you can keep working)");
+    pluginScan = std::make_unique<PluginScanThread> (session.getEngineHost(), [this, token = alive] (engine::PluginScanResult r)
+    {
+        juce::MessageManager::callAsync ([this, token, r]
+        {
+            if (! *token)
+                return;
+            pluginScan.reset();
+            finishPluginScan (r);
+        });
+    });
+    pluginScan->startThread();
+}
+
+engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::File>& folders)
+{
+    const auto result = session.getEngineHost().scanForPlugins (folders);
+    finishPluginScan (result);
+    return result;
+}
+
+void AppController::finishPluginScan (const engine::PluginScanResult& r)
+{
+    refreshViews();
+    auto message = "Plug-in scan finished: " + juce::String (r.numPlugins) + " VST3 plug-in(s) known, "
+                 + juce::String (r.numNew) + " new";
+    if (! r.failedFiles.empty())
+        message << ", " << (int) r.failedFiles.size() << " could not be loaded";
+    view.showStatusMessage (message, ! r.failedFiles.empty());
 }
 
 core::Result AppController::removeEffect (engine::TrackId track, engine::EffectId effect)

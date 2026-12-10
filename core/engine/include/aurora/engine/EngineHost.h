@@ -3,10 +3,32 @@
 
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace aurora::engine
 {
+
+/** A plug-in AURORA knows about (found by a scan; M4d). */
+struct PluginInfo
+{
+    std::string id;                  ///< stable identifier, used by AddEffectCommand and saved projects
+    std::string name, manufacturer;
+    std::string format;              ///< "VST3"
+    std::string file;                ///< where it was found
+    bool isInstrument = false;
+};
+
+/** The outcome of EngineHost::scanForPlugins. */
+struct PluginScanResult
+{
+    int numPlugins = 0;                       ///< known plug-ins after the scan
+    int numNew = 0;                           ///< found by this scan
+    std::vector<std::string> failedFiles;     ///< could not be loaded (or crashed the scanner)
+    bool cancelled = false;
+};
 
 /** Owns the single Tracktion Engine instance of the process.
 
@@ -21,7 +43,20 @@ namespace aurora::engine
 class EngineHost
 {
 public:
+    struct Options
+    {
+        /** Name of the settings folder (audio device, known plug-ins). The
+            tests use their own, so they never touch the app's settings. */
+        juce::String applicationName = "AURORA";
+
+        /** Scan plug-ins in a child process (AURORA.exe started again with a
+            special command line, see runPluginScanProcess), so a plug-in that
+            crashes while being scanned does not take AURORA down. */
+        bool scanPluginsInSeparateProcess = false;
+    };
+
     EngineHost();
+    explicit EngineHost (Options);
     ~EngineHost();
 
     EngineHost (const EngineHost&) = delete;
@@ -34,6 +69,37 @@ public:
     /** The JUCE device manager Tracktion plays through: for the Audio Settings
         window and for listening to device changes. Tracktion saves the choice. */
     juce::AudioDeviceManager& getAudioDeviceManager() noexcept;
+
+    //==============================================================================
+    // External plug-ins (M4d). VST3 only for now.
+
+    /** Call first thing in the app's initialise(): if this process was started
+        as a plug-in scan child, it serves scan requests and returns true (the
+        app must then open no window and keep running until the parent goes;
+        the child quits by itself). Returns false for a normal start. */
+    static bool runPluginScanProcess (const juce::String& commandLine);
+
+    /** The platform's standard VST3 folders. */
+    static std::vector<juce::File> getDefaultPluginFolders();
+
+    /** Plug-ins found by earlier scans (kept in the settings between runs),
+        sorted by name. */
+    std::vector<PluginInfo> getKnownPlugins() const;
+
+    /** Looks for VST3 plug-ins in the folders (and their sub-folders) and adds
+        them to the known list. Blocks until done: the app calls it on a
+        background thread, never on the message thread when scanning in a
+        separate process. keepGoing (optional) is called before each file with
+        the progress 0..1 and that file; return false to cancel. Plug-ins in
+        files that no longer exist are dropped from the list. */
+    PluginScanResult scanForPlugins (const std::vector<juce::File>& folders,
+                                     std::function<bool (float progress, const juce::String& file)> keepGoing = {});
+
+    /** Asks a running scanForPlugins (on another thread) to stop soon. */
+    void cancelPluginScan();
+
+    /** Forgets every known plug-in (tests, and "rescan from scratch"). */
+    void clearKnownPlugins();
 
     /** Opaque; defined in EngineHost.cpp. */
     struct Impl;

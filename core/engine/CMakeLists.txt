@@ -46,6 +46,7 @@ target_compile_definitions(aurora_engine
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_MODAL_LOOPS_PERMITTED=0
         JUCE_STANDALONE_APPLICATION=1   # AURORA and the tests are standalone programs, not plugins
+        JUCE_PLUGINHOST_VST3=1          # M4d: host VST3 plug-ins (VST3 SDK bundled with JUCE, GPLv3 option)
     INTERFACE
         $<TARGET_PROPERTY:aurora_engine,COMPILE_DEFINITIONS>)
 

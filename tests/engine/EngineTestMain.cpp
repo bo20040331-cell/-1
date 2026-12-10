@@ -23,7 +23,10 @@ int main (int argc, char* argv[])
     int result = 0;
 
     {
-        aurora::engine::EngineHost host;
+        // Own settings folder: scanning the test plug-in never touches AURORA's own list.
+        aurora::engine::EngineHost::Options options;
+        options.applicationName = "AURORA Tests";
+        aurora::engine::EngineHost host (options);
         currentHost = &host;
         result = Catch::Session().run (argc, argv);
         currentHost = nullptr;

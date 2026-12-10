@@ -97,6 +97,18 @@ public:
         (beginFaderDrag) is one undo step. */
     core::Result addEffect (engine::TrackId, engine::EffectKind);
 
+    /** M4d: an external VST3 effect (PluginInfo::id), through AddEffectCommand. */
+    core::Result addPluginEffect (engine::TrackId, const juce::String& pluginId);
+    core::Result openPluginWindow (engine::TrackId, engine::EffectId);
+
+    /** M4d: looks for VST3 plug-ins in the standard folders on a background
+        thread (in a separate process, so a crashing plug-in cannot take AURORA
+        down); the result appears in the status bar and the "+ FX" menu. */
+    void startPluginScan();
+    bool isScanningPlugins() const noexcept   { return pluginScan != nullptr; }
+    /** The same, blocking, in the given folders (smoke test). */
+    engine::PluginScanResult scanPluginsNow (const std::vector<juce::File>& folders);
+
     /** M4c: the automation editor below Arrange. setAutomation replaces the
         curve of a parameter ("<effectId>:<parameterId>") through one
         SetAutomationCommand (undoable). */
@@ -265,6 +277,11 @@ private:
     juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
     PianoRollContent makePianoRollContent() const;
     MixContent makeMixContent() const;
+
+    class PluginScanThread;
+    std::unique_ptr<PluginScanThread> pluginScan;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);   ///< for callbacks from the scan thread
+    void finishPluginScan (const engine::PluginScanResult&);
     AutomationContent makeAutomationContent();
     void updateMeters();
 
