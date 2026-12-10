@@ -905,10 +905,15 @@ private:
             check (commands.invokeDirectly (AppController::undo, false), "invoke undo");
             check (document->getSettings() == project::ProjectSettings {} && ! document->hasUnsavedChanges(), "undo restores tempo");
 
+            juce::String report;
             for (auto& f : failures)
-                juce::Logger::writeToLog ("AURORA smoke test: FAILED " + f);
+                report << "AURORA smoke test: FAILED " << f << "\n";
+            report << (failures.isEmpty() ? "AURORA smoke test: PASS" : "AURORA smoke test: FAIL");
+            juce::Logger::writeToLog (report);
 
-            juce::Logger::writeToLog (failures.isEmpty() ? "AURORA smoke test: PASS" : "AURORA smoke test: FAIL");
+            // A Windows GUI app has no console: CI reads the result from this file.
+            if (const auto logPath = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {}); logPath.isNotEmpty())
+                (void) juce::File (logPath).replaceWithText (report + "\n");
             setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
             quit();
         });
