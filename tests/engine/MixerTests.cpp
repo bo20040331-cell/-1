@@ -85,6 +85,15 @@ TEST_CASE ("Track volume and pan change the rendered sound; undo puts them back"
     CHECK (trackInfo (session, track).volumeDb == Approx (0.0f).margin (0.01f));
     CHECK (trackInfo (session, track).pan == Approx (0.0f));
     CHECK (channelPeaks (session, out).second == Approx (right0).margin (0.01f));
+
+    // Redo applies both again: the same values and the same sound.
+    REQUIRE (bus.redo().wasOk());
+    REQUIRE (bus.redo().wasOk());
+    CHECK (trackInfo (session, track).volumeDb == Approx (-6.0f).margin (0.01f));
+    CHECK (trackInfo (session, track).pan == Approx (-1.0f));
+    const auto [leftRedo, rightRedo] = channelPeaks (session, out);
+    CHECK (leftRedo == Approx (left).margin (0.01f));
+    CHECK (rightRedo < 0.001f);
 }
 
 TEST_CASE ("Track volume and pan are saved with the project", "[engine][mixer][project]")
@@ -150,6 +159,24 @@ TEST_CASE ("Meters show the level of each playing track and of the master", "[en
     run (0.3);
     levels = session.getMeterLevels();
     CHECK (levels[2].leftDb < -60.0f);
+    REQUIRE (bus.undo().wasOk());   // unmute
+
+    // While playing: delete the sounding track (Tracktion rebuilds the playback
+    // graph and deletes its meter) and read the meters; undo brings it back.
+    REQUIRE (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, tracks[0].trackId)).wasOk());
+    run (0.3);
+    levels = session.getMeterLevels();
+    REQUIRE (levels.size() == 2);
+    CHECK (levels[0].trackId == tracks[1].trackId);
+    REQUIRE (bus.undo().wasOk());
+    run (0.2);
+    (void) session.getMeterLevels();   // registers the restored track's meter
+    run (0.3);
+    levels = session.getMeterLevels();
+    REQUIRE (levels.size() == 3);
+    CHECK (levels[0].trackId == tracks[0].trackId);
+    CHECK (levels[0].leftDb > -10.0f);
+    CHECK (levels[2].leftDb > -10.0f);
     session.stop();
 
     // Deleting a track while its meter is registered is safe.
