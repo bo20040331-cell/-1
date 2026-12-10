@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include <map>
+
 #include "MainComponent.h"
 
 #include "aurora/engine/EditSession.h"
@@ -256,6 +258,11 @@ private:
         perform(), confirmDiscardChanges() and the project/autosave actions.
         A running recording is stopped and its takes are added (one undo step). */
     void finishPendingEdit();
+
+    /** M4d: settings changed in an open plug-in window become one undoable
+        SetPluginStateCommand (so the project shows unsaved changes). Checked
+        about once a second and before every other change, undo, save or close. */
+    void capturePluginWindowEdits();
     core::Result executeTrackCommand (std::unique_ptr<commands::Command>, const juce::String& successMessage);
     TimelineContent makeTimelineContent() const;
     core::Result finishRecording();
@@ -293,6 +300,11 @@ private:
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
     juce::uint32 lastAutosaveCheckMs = 0;
+
+    /** M4d: plug-ins whose window is (or just was) open, with their state at the last check. */
+    std::map<std::pair<engine::TrackId, engine::EffectId>, std::string> pluginWindowStates;
+    commands::CommandBus::HistoryPosition pluginWindowCheckPosition = 0;
+    juce::uint32 lastPluginWindowCheckMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

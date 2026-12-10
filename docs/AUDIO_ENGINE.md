@@ -68,11 +68,11 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 ## 外部插件 VST3（M4d）
 
 - 開啟 JUCE 的 VST3 主機功能（`JUCE_PLUGINHOST_VST3=1`）。VST3 SDK 隨 JUCE 附帶，採 GPLv3 授權選項（與 AGPLv3 相容，見 docs/THIRD_PARTY_LICENSES.md）。目前只支援 VST3 效果器；樂器插件、macOS 的 Audio Unit 之後再做。
-- 掃描（`EngineHost::scanForPlugins`）：在指定資料夾（預設是系統的標準 VST3 資料夾，`getDefaultPluginFolders`）與子資料夾裡找 VST3，加入 Tracktion 的已知插件清單；清單存在設定檔裡，下次啟動還在。檔案已不存在的插件會從清單移除。桌面程式在背景執行緒掃描，並讓 Tracktion 在**另一個行程**裡載入每個插件（AURORA.exe 以特殊命令列再啟動一次，`EngineHost::runPluginScanProcess`），所以掃描時當掉的插件不會讓 AURORA 當掉，只會列為「無法載入」。可以取消（關閉 AURORA 時會取消）。
+- 掃描（`EngineHost::scanForPlugins`）：在指定資料夾（預設是系統的標準 VST3 資料夾，`getDefaultPluginFolders`）與子資料夾裡找 VST3，加入 Tracktion 的已知插件清單；清單存在設定檔裡，下次啟動還在。檔案已不存在的插件會從清單移除。桌面程式在背景執行緒掃描，並讓 Tracktion 在**另一個行程**裡載入每個插件（AURORA.exe 以特殊命令列再啟動一次，`EngineHost::runPluginScanProcess`），所以掃描時當掉的插件不會讓 AURORA 當掉，只會列為「無法載入」。可以取消（關閉 AURORA 時會取消）。掃描前先試著啟動一次這個掃描行程；啟動不了（例如被防毒軟體擋住）就不掃描並顯示原因，不會退回在 AURORA 裡面掃描（Tracktion 預設會退回）。限制：掃描中途掃描行程當掉後若無法重新啟動，Tracktion 仍可能在 AURORA 裡掃描下一個插件。
 - 測試與冒煙測試各用自己的設定資料夾（`EngineHost::Options::applicationName`），不會把測試插件加進使用者的清單。
 - 載入（`EditSession::insertPluginEffect`，命令 `AddEffectCommand` 的插件版本，名稱仍是 `add_effect`）：放在效果器鏈裡，和內建效果器一樣可以移除、Bypass、改參數、Automation、Undo／Redo。參數是插件自己公開的參數（數值 0～1，顯示文字由插件提供），Tracktion 另加 Dry／Wet 兩個音量。
 - 存檔：插件的完整狀態（包括參數以外的內部設定）由 Tracktion 存在 Edit 裡。開專案時插件沒有安裝：效果器仍在清單上，標示為不可用，聲音直接通過，狀態原封不動保存，回到有安裝的電腦就恢復。
-- 插件視窗：`EditSession::showEffectWindow` 開啟插件自己的編輯畫面（Tracktion 的 `UIBehaviour::createPluginWindow`，由 EngineHost 提供）。移除效果器或關閉專案時視窗自動關閉。
+- 插件視窗：`EditSession::showEffectWindow` 開啟插件自己的編輯畫面（Tracktion 的 `UIBehaviour::createPluginWindow`，由 EngineHost 提供）。移除效果器或關閉專案時視窗自動關閉。在插件視窗裡改的設定不經過 AURORA 的命令：AppController 約每秒、以及在任何其他改動／Undo／存檔／關閉之前，比較開著視窗的插件狀態（`EditSession::getPluginState`），有變就記成一個 `SetPluginStateCommand`（`set_plugin_state`，「Change Plug-in Settings」），所以專案會顯示未存檔，Undo／Redo 會還原／恢復這些設定。
 - 即時安全：插件在音訊執行緒裡做什麼由插件決定（AURORA 管不到）；AURORA 自己不在音訊執行緒加任何程式碼。建立插件在訊息執行緒。
 - Mix 工作區：「+ FX」選單多了「Plug-ins」（依廠商分組，列出掃描到的效果器插件）與「Scan for Plug-ins...」。插件的設定面板顯示前 12 個參數的旋鈕與「Open Window」；更多參數在插件自己的視窗裡。
 
@@ -97,7 +97,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。
 - **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、改過設定再移除，Undo 後 id、順序與改過的設定都回來、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；Compressor 的輸出增益 -6 dB 時音量減半、低門檻高壓縮比時聲音被壓低、Undo 後恢復；用虛擬音效卡播放「聲音—靜音—聲音」的檔案，在靜音段改 Delay 長度，之後仍是靜音、接著聽到第二段聲音（證明從原位置繼續播放，沒有跳回開頭）；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
 - **Automation**（`AutomationTests.cpp`，M4c）：離線渲染確認音量曲線讓聲音隨時間變大變小、Undo 後恢復固定音量；聲像曲線（輸出 WAV 分左右聲道量）前一秒只有左聲道、之後只有右聲道；效果器參數跟著曲線走；拒絕不存在的參數、超出範圍、時間倒序；4096 點可以、4097 點被拒絕且不改原曲線；存檔重開與刪除音軌再 Undo 後，曲線還在而且聲音（左右聲道、前後兩段）和存檔前一樣。
-- **外部插件**（`PluginEffectTests.cpp`，M4d）：用跟測試一起編譯的真 VST3「AURORA Test Gain」（`tests/plugins/TestGain`，只有一個 Gain 參數）：掃描找到它（名稱、廠商、格式），再掃描沒有新的、可取消、刪掉檔案後下次掃描移除；放到音軌上，離線渲染確認 Gain -6 dB 時音量減半、Bypass 恢復、移除再 Undo 後同一個 id 與設定、Undo／Redo；不認識的插件被拒絕；存檔重開後設定還在（-12 dB 時音量變四分之一）；清單裡沒有這個插件時開專案：效果器標示不可用、聲音直接通過、再存檔，重新掃描後再開，設定恢復。
+- **外部插件**（`PluginEffectTests.cpp`，M4d）：用跟測試一起編譯的真 VST3「AURORA Test Gain」（`tests/plugins/TestGain`，只有一個 Gain 參數）：掃描找到它（名稱、廠商、格式），再掃描沒有新的、可取消、刪掉檔案後下次掃描移除；放到音軌上，離線渲染確認 Gain -6 dB 時音量減半、Bypass 恢復、移除再 Undo 後同一個 id 與設定、Undo／Redo；不認識的插件被拒絕；存檔重開後設定還在（-12 dB 時音量變四分之一）；清單裡沒有這個插件時開專案：效果器標示不可用、聲音直接通過、再存檔，重新掃描後再開，設定恢復；在插件視窗改設定（測試裡直接改插件）後記成一步：Undo 回到原聲、Redo 再變小聲，Undo 到插件被移除再 Redo 兩次，插件與改過的設定都回來。
 - **總線**（`BusTests.cpp`，M4e）：兩條音軌送到總線後聲音相同、總線推桿 -6 dB 時總和減半、總線靜音時兩條都無聲、其中一條改回總輸出時只聽到那一條、獨奏送到總線的音軌仍經由總線聽到、Undo／Redo；總線到總線可以、迴圈與送到自己被拒絕、送到普通音軌或不存在的音軌被拒絕、總線不能放片段；刪除總線後音軌改送總輸出（音量恢復）、Undo 後送回總線；存檔重開保留總線與路由；在總線上方插入音軌後存檔重開，路由仍正確。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 

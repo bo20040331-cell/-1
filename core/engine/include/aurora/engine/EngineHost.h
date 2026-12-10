@@ -28,6 +28,7 @@ struct PluginScanResult
     int numNew = 0;                           ///< found by this scan
     std::vector<std::string> failedFiles;     ///< could not be loaded (or crashed the scanner)
     bool cancelled = false;
+    std::string error;                        ///< not empty: the scan did not run (e.g. no separate scan process)
 };
 
 /** Owns the single Tracktion Engine instance of the process.
