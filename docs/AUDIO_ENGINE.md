@@ -56,6 +56,15 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - 即時安全：一般參數由 Tracktion 的參數機制傳到音訊執行緒（不分配記憶體）。Delay 的長度變長時需要更大的緩衝區，Tracktion 會在音訊執行緒裡配置；為了避免，改長度時先釋放播放圖（音訊執行緒不再使用該插件）、改值、再重建並從原位置繼續播放，所以播放中改長度會有很短的中斷。介面上 Delay 長度旋鈕放開時才送出。
 - Mix 工作區：每條通道在推桿上方列出效果器，「+ FX」新增；點效果器在下方面板顯示它的設定（每個參數一個旋鈕，雙擊回到預設值）、On／Bypassed、Remove；右鍵選單有 Bypass 與 Remove。
 
+## Automation（M4c）
+
+- 可自動化的參數：每條音軌的音量、聲像，以及它每個效果器的參數（Delay 的長度除外，因為改它要重建播放圖）。`EditSession::getAutomatableParameters` 列出它們，key 是「效果器 id：參數 id」，音軌本身的音量與聲像用效果器 id 0。
+- 曲線用 Tracktion 參數自帶的 `AutomationCurve`，存在 Edit 裡，隨專案存檔。音量曲線內部存的是推桿位置，介面與命令一律用 dB。
+- 引擎介面：`getAutomation`（時間由小到大的點：秒、數值）、`setAutomation`（整條曲線一次換掉；檢查參數存在、數值在範圍內、時間不為負且由小到大、最多 4096 點）。換掉後立刻呼叫 `updateStream()`，不等 Tracktion 每 10 ms 的計時器，所以下一次播放或渲染就用新曲線；開專案、Undo 刪除的音軌或效果器時也會刷新。
+- 命令：`SetAutomationCommand`（`set_automation`）記住原本的整條曲線，Undo 放回去。
+- 即時安全：音訊執行緒只讀 Tracktion 事先算好的參數串流，AURORA 不在音訊執行緒加任何程式碼。
+- 介面：Arrange 每條音軌標頭的「A」按鈕在時間軸下方開啟 Automation 編輯器（與上面的音軌同一條時間軸，捲動與縮放一起動）。左邊選參數、Clear、關閉；右邊點空白處新增一點、拖動一點改時間與數值（不會越過左右相鄰的點）、雙擊或右鍵刪除一點。每個手勢放開時送出一次命令，是一個 Undo 步驟。
+
 ## 測試
 
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
@@ -66,6 +75,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。
 - **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、移除與 Undo/Redo 後 id 與順序不變、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；用虛擬音效卡播放時改 Delay 長度，播放不中斷、仍有聲音；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
+- **Automation**（`AutomationTests.cpp`，M4c）：離線渲染確認音量曲線讓聲音隨時間變大變小、Undo 後恢復固定音量；聲像與效果器參數跟著曲線走；拒絕不存在的參數、超出範圍、時間倒序；存檔重開後曲線保留，刪除音軌再 Undo 後曲線也回來。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。
