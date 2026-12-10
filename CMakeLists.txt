@@ -36,6 +36,7 @@ add_subdirectory(core/project)
 if(AURORA_BUILD_APP)
     add_subdirectory(core/engine)
     add_subdirectory(apps/desktop)
+    add_subdirectory(packaging)
 endif()
 
 if(AURORA_BUILD_TESTS)

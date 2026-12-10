@@ -18,7 +18,7 @@
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
-| M7 | 跨平台與產品化（不在 MVP） | 未開始 |
+| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除） | M7a 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
 
@@ -76,3 +76,8 @@
 - 驗證方式：雲端 Linux 編譯、89 個測試（M2b 的 81 個＋8 個 MIDI 測試，以離線渲染確認音符有聲音、音高正確（440／880 Hz）、只在音符時間內發聲，以及存檔重開、輸出 WAV、刪除音軌再 Undo）、冒烟測試（在 UI 上建立樂器音軌、片段、音符並移動與刪除，每步一個 Undo）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（聽得到聲音與滑鼠手感只能實機確認）。
 - 刻意未做（M3b／M3c）：力度編輯、量化、試聽、框選、複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出、Tempo 變化、音色選擇。
 
+## M7a 交付紀錄
+
+- 已完成：Windows 安裝程式（Inno Setup 6.7.1，腳本 `packaging/windows/AURORA.iss`），以 CMake 目標 `aurora_installer` 產生 `build/windows-msvc/installer/AURORA-Setup-<版本>-x64.exe`。預設只裝給目前使用者、不需要管理員權限（安裝第一頁可改成所有使用者）；開始選單捷徑、可選的桌面捷徑、完成後可直接啟動；安裝 `LICENSE.txt`、`THIRD_PARTY_LICENSES.md` 與 `SOURCE.txt`（這個版本對應的原始碼網址與 commit，AGPL-3.0 第 6 條）；可從「設定 > 應用程式」移除，移除時不動使用者資料（`%APPDATA%\AURORA`、文件裡的專案與錄音）。新版本以相同 AppId 直接覆蓋舊版。Windows CI 每次都會產生安裝程式，並以 `packaging/windows/test-installer.ps1` 靜默安裝到暫存資料夾、執行安裝後的 `AURORA.exe --smoke-test`、靜默移除並確認檔案與捷徑都被刪掉；安裝程式作為 CI 成品上傳。
+- 驗證方式：雲端 Linux 確認設定不受影響（安裝程式只在 Windows 建立）；安裝、啟動、移除的實際結果以 PR 頁面的 Windows CI 為準。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：程式碼簽章（沒有憑證，Windows SmartScreen 會顯示「未知的發行者」）、程式圖示、自動更新、.aurora 檔案關聯（.aurora 是資料夾，不是單一檔案）、安裝程式中文介面。

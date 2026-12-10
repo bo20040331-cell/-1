@@ -23,7 +23,7 @@ ctest --preset windows-release
 .\build\windows-msvc\apps\desktop\AuroraDesktop_artefacts\Release\AURORA.exe
 ```
 
-詳見 [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)。
+詳見 [docs/BUILD_WINDOWS.md](docs/BUILD_WINDOWS.md)。Windows 安裝程式（M7a）由 CI 自動產生，也可以用 `cmake --build --preset windows-release --target aurora_installer` 自己建（需要 Inno Setup 6）。
 
 ## 文件
 

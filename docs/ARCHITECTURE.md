@@ -90,3 +90,7 @@ AURORA 的程式碼只在訊息（UI）執行緒執行。播放時 Tracktion 在
 - 時間軸只能一次選一個片段；沒有複製貼上、淡入淡出、片段音量。
 - 錄音只能錄到新音軌，沒有輸入監聽與電平表。
 - 離線渲染（輸出 WAV 與測試）在 UI 執行緒上同步完成，沒有進度視窗，也不能取消。
+
+## 打包（M7a）
+
+`packaging/` 不含程式邏輯，只負責把建好的 `AURORA.exe` 包成安裝程式：`packaging/CMakeLists.txt` 在 Windows 找到 Inno Setup 時建立 `aurora_installer` 目標（相依 `AuroraDesktop`）；`windows/AURORA.iss` 是安裝腳本，`windows/WriteSourceInfo.cmake` 在打包時寫出 `SOURCE.txt`（原始碼網址與 commit），`windows/test-installer.ps1` 是 CI 用的安裝／啟動／移除測試。其他平台目前不產生安裝包。
