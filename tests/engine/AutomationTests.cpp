@@ -31,6 +31,22 @@ namespace
     {
         return bus.execute (std::make_unique<engine::SetAutomationCommand> (s, track, effect, id, std::move (points)));
     }
+
+    /** Peak of the left and right channel between two times, from an exported WAV. */
+    std::pair<float, float> channelPeaks (engine::EditSession& s, const juce::File& target, double from, double to)
+    {
+        REQUIRE (s.exportWav (target, { 44100.0, 24 }).wasOk());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (target.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+        const auto start = (juce::int64) (from * reader->sampleRate);
+        const auto length = std::min ((juce::int64) ((to - from) * reader->sampleRate), reader->lengthInSamples - start);
+        REQUIRE (length > 0);
+        juce::Range<float> levels[2];
+        reader->readMaxLevels (start, length, levels, 2);
+        return { std::max (std::abs (levels[0].getStart()), levels[0].getEnd()),
+                 std::max (std::abs (levels[1].getStart()), levels[1].getEnd()) };
+    }
 }
 
 TEST_CASE ("Volume automation changes the rendered level over time; undo removes it", "[engine][automation]")
@@ -71,6 +87,19 @@ TEST_CASE ("Volume automation changes the rendered level over time; undo removes
     CHECK (automate (bus, session, 999, 0, "volume", { { 0.0, 0.0f } }).failed());
     CHECK (session.getAutomation (track, 0, "volume") == curve);
 
+    // At most 4096 points: exactly that many is fine, one more is refused and changes nothing.
+    Points many;
+    for (int i = 0; i < engine::EditSession::maxAutomationPoints; ++i)
+        many.push_back ({ i * 0.0004, i % 2 == 0 ? 0.0f : -1.0f });
+    REQUIRE (automate (bus, session, track, 0, "volume", many).wasOk());
+    CHECK ((int) session.getAutomation (track, 0, "volume").size() == engine::EditSession::maxAutomationPoints);
+    auto tooMany = many;
+    tooMany.push_back ({ 2.0, 0.0f });
+    CHECK (automate (bus, session, track, 0, "volume", tooMany).failed());
+    CHECK ((int) session.getAutomation (track, 0, "volume").size() == engine::EditSession::maxAutomationPoints);
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getAutomation (track, 0, "volume") == curve);
+
     // Clearing the curve: the fader level again.
     REQUIRE (automate (bus, session, track, 0, "volume", {}).wasOk());
     CHECK (session.measureOutputPeak (1.2, 1.8) == Approx (full).margin (0.02f));
@@ -84,6 +113,20 @@ TEST_CASE ("Pan and effect parameters follow their automation", "[engine][automa
     commands::CommandBus bus;
     REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
     const auto track = session.getAudioTracks()[0].trackId;
+
+    // Pan: hard left for the first second, hard right from 1.1 s: heard in each channel.
+    const auto out = temp.folder.getChildFile ("pan.wav");
+    REQUIRE (automate (bus, session, track, 0, "pan", { { 0.0, -1.0f }, { 1.0, -1.0f }, { 1.1, 1.0f } }).wasOk());
+    const auto [leftEarly, rightEarly] = channelPeaks (session, out, 0.2, 0.8);
+    const auto [leftLate, rightLate] = channelPeaks (session, out, 1.2, 1.8);
+    CHECK (leftEarly > 0.3f);
+    CHECK (rightEarly < 0.01f);
+    CHECK (leftLate < 0.01f);
+    CHECK (rightLate > 0.3f);
+    REQUIRE (bus.undo().wasOk());
+    const auto [leftFlat, rightFlat] = channelPeaks (session, out, 1.2, 1.8);
+    CHECK (leftFlat > 0.2f);
+    CHECK (rightFlat > 0.2f);
 
     // Reverb as a gate: dry level automated from 1 (sound) to 0 (silence).
     auto add = std::make_unique<engine::AddEffectCommand> (session, track, engine::EffectKind::reverb);
@@ -132,6 +175,23 @@ TEST_CASE ("Automation is saved with the project and comes back with a deleted t
     const Points pan { { 0.25, -1.0f }, { 0.75, 1.0f } };
     REQUIRE (document.execute (std::make_unique<engine::SetAutomationCommand> (session, track, 0, "volume", volume)).wasOk());
     REQUIRE (document.execute (std::make_unique<engine::SetAutomationCommand> (session, track, 0, "pan", pan)).wasOk());
+
+    // What the curves sound like: early (loud, left) and late (quiet, right).
+    const auto out = temp.folder.getChildFile ("auto.wav");
+    const auto early = channelPeaks (session, out, 0.02, 0.2);
+    const auto late = channelPeaks (session, out, 0.8, 0.95);
+    CHECK (early.first > early.second);
+    CHECK (late.second > late.first);
+    CHECK (std::max (late.first, late.second) < std::max (early.first, early.second) * 0.5f);
+    auto soundsTheSame = [&]
+    {
+        const auto e = channelPeaks (session, out, 0.02, 0.2);
+        const auto l = channelPeaks (session, out, 0.8, 0.95);
+        CHECK (e.first == Approx (early.first).margin (0.01f));
+        CHECK (e.second == Approx (early.second).margin (0.01f));
+        CHECK (l.first == Approx (late.first).margin (0.01f));
+        CHECK (l.second == Approx (late.second).margin (0.01f));
+    };
     REQUIRE (document.saveAs (tests::toPath (folder)).wasOk());
 
     document.createNew();
@@ -142,9 +202,11 @@ TEST_CASE ("Automation is saved with the project and comes back with a deleted t
     CHECK (v[0].value == Approx (-6.0f).margin (0.01f));
     CHECK (v[1].value == Approx (-20.0f).margin (0.01f));
     CHECK (session.getAutomation (reopened, 0, "pan") == pan);
+    soundsTheSame();   // the reopened curves are in effect right away
 
     REQUIRE (document.execute (std::make_unique<engine::DeleteTrackCommand> (session, reopened)).wasOk());
     REQUIRE (document.getCommandBus().undo().wasOk());
     CHECK (session.getAutomation (reopened, 0, "pan") == pan);
+    soundsTheSame();   // and so are the ones that came back with the track
     document.setContent (nullptr);
 }
