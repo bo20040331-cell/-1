@@ -66,6 +66,8 @@ public:
     /** Curve area coordinates of a value of the shown parameter. */
     float valueToY (float value) const;
     float yToValue (float y) const;
+    /** Curve area x of a time (smoke test). */
+    float timeToXForTest (double seconds) const   { return timeToX (seconds); }
 
     static constexpr int preferredHeight = 140;
     static constexpr int controlsWidth = 200;   ///< same as the Arrange track headers

@@ -75,7 +75,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。
 - **效果器**（`EffectTests.cpp`，M4b）：新增、插入位置、改過設定再移除，Undo 後 id、順序與改過的設定都回來、每個參數都在範圍內、拒絕不存在的效果器／參數／超出範圍／第 9 個；離線渲染確認 Reverb 乾濕都為 0 時無聲、Bypass 後恢復原聲、Undo；Delay 全濕、無回授時聲音延後正好一個長度（150 ms 與 500 ms），Undo 還原；Compressor 的輸出增益 -6 dB 時音量減半、低門檻高壓縮比時聲音被壓低、Undo 後恢復；用虛擬音效卡播放「聲音—靜音—聲音」的檔案，在靜音段改 Delay 長度，之後仍是靜音、接著聽到第二段聲音（證明從原位置繼續播放，沒有跳回開頭）；存檔重開後效果器、參數、Bypass 都保留，合成器仍在；刪除音軌再 Undo，效果器以同樣 id 與設定回來。
-- **Automation**（`AutomationTests.cpp`，M4c）：離線渲染確認音量曲線讓聲音隨時間變大變小、Undo 後恢復固定音量；聲像與效果器參數跟著曲線走；拒絕不存在的參數、超出範圍、時間倒序；存檔重開後曲線保留，刪除音軌再 Undo 後曲線也回來。
+- **Automation**（`AutomationTests.cpp`，M4c）：離線渲染確認音量曲線讓聲音隨時間變大變小、Undo 後恢復固定音量；聲像曲線（輸出 WAV 分左右聲道量）前一秒只有左聲道、之後只有右聲道；效果器參數跟著曲線走；拒絕不存在的參數、超出範圍、時間倒序；4096 點可以、4097 點被拒絕且不改原曲線；存檔重開與刪除音軌再 Undo 後，曲線還在而且聲音（左右聲道、前後兩段）和存檔前一樣。
 - **離線渲染**：`measureOutputPeak`（內部用 `tracktion::Renderer::measureStatistics`）渲染 Edit，確認空專案是靜音、匯入 0.5 振幅的正弦波後峰值在 0.3～0.8 之間。這證明聲音確實經過引擎播放路徑，而且不需要音效卡，CI 也能跑。
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。
