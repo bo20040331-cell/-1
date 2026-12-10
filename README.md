@@ -10,7 +10,7 @@ AI-native Digital Audio Workstation，以 C++20、JUCE 與 Tracktion Engine 打�
 |---|---|
 | Windows x64 | 主要目標。CI 在 Windows runner 上建置、跑測試與啟動冒煙測試；實機驗收由開發者在自己的 Windows 電腦進行。 |
 | macOS | 只在 CI 確認可編譯、通過單元測試、能啟動並自動結束，並打包成 .dmg（未簽章、未公證）；從未有人在 Mac 上看過或操作過（專案沒有 Mac）。 |
-| iPadOS | 尚未開始（需要 Mac，列為 M7 前置條件）。 |
+| iPadOS | 只在 CI 確認可編譯成 iPad 版並打包成未簽章 .ipa；從未在 iPad 上安裝或執行過，介面仍是桌面版（見 [docs/BUILD_IPADOS.md](docs/BUILD_IPADOS.md)）。 |
 
 ## 快速建置（Windows）
 

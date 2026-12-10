@@ -18,7 +18,7 @@
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
-| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI） | M7a、M7b 進行中；尚未在開發者的 Windows 電腦上實機試用 |
+| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI）；M7c：iPad 版可編譯並打包未簽章 .ipa（只在 CI） | M7a–M7c 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
 
@@ -87,3 +87,9 @@
 - 已完成：macOS CI 加上冒煙測試（啟動 `AURORA.app`、跑完與 Windows 相同的自動操作後自己結束）與磁碟映像：CMake 目標 `aurora_macos_dmg`（`packaging/macos/make-dmg.sh`）產生 `AURORA-<版本>-macOS-arm64.dmg`，內含臨時簽章（ad-hoc）的 `AURORA.app`、Applications 捷徑、授權文件與 `SOURCE.txt`；CI 掛載後檢查內容與簽章並上傳。
 - 驗證方式：只在 GitHub Actions 的 macOS runner 上，結果以 PR 頁面的 macOS CI 為準。專案沒有 Mac，**沒有人在 Mac 上看過或操作過 AURORA**；冒煙測試只證明能啟動與結束，不能證明畫面或聲音正確。
 - 刻意未做：Apple 開發者簽章與公證（需要付費帳號）、Intel Mac 版本、Audio Unit 插件宿主。
+
+## M7c 交付紀錄
+
+- 已完成：CMake 預設 `ios`（Xcode、iPadOS 16.0 以上、arm64 實機、未簽章、不建測試）；同一個 App 在 iOS 上只支援 iPad、橫向全螢幕、麥克風權限說明、「檔案」App 可存取文件資料夾；`packaging/ios/make-ipa.sh` 打包未簽章的 `AURORA-<版本>-iPadOS-unsigned.ipa`；新的 CI `.github/workflows/ios.yml` 編譯、檢查 Info.plist（實機版本、只限 iPad）後上傳 .ipa。沒有改任何 C++ 程式碼。
+- 驗證方式：只在 GitHub Actions 的 macOS runner 上編譯，結果以 PR 頁面的 iPadOS CI 為準。**沒有人在 iPad 上安裝或執行過**；未簽章的 .ipa 需要開發者用自己的 Apple ID 簽章才能安裝（見 docs/BUILD_IPADOS.md）。
+- 刻意未做：觸控介面、AVAudioSession 中斷與背景處理、AUv3 插件宿主、簽章與上架。

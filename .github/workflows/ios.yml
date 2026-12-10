@@ -40,10 +40,12 @@ jobs:
 
       - name: Pack unsigned .ipa
         run: |
-          app=$(find build/ios -type d -name "AURORA.app" -path "*Release-iphoneos*" | head -n 1)
-          [ -n "$app" ] || { echo "AURORA.app (Release-iphoneos) not found"; find build/ios -name "*.app" -maxdepth 8; exit 1; }
-          echo "App bundle: $app"
-          plutil -p "$app/Info.plist" | grep -E "CFBundleIdentifier|MinimumOSVersion|UIDeviceFamily|NSMicrophoneUsageDescription" -A2
+          app="build/ios/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.app"
+          [ -x "$app/AURORA" ] || { echo "AURORA.app not found at $app"; find build/ios -name "*.app" -maxdepth 8; exit 1; }
+          plutil -p "$app/Info.plist" | grep -E "CFBundleIdentifier|CFBundleSupportedPlatforms|MinimumOSVersion|UIDeviceFamily|NSMicrophoneUsageDescription" -A2
+          # Must be an iPhoneOS (device) build for iPad, not a simulator or Mac build.
+          plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist" | grep -qx iPhoneOS || { echo "Not an iPhoneOS device build"; exit 1; }
+          plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | grep -qx '\[2\]' || { echo "UIDeviceFamily is not iPad only"; exit 1; }
           lipo -archs "$app/AURORA"
           version=$(grep -m1 -E "^\s*VERSION [0-9]" CMakeLists.txt | awk '{print $2}')
           packaging/ios/make-ipa.sh "$app" "$version" build/ios/installer
