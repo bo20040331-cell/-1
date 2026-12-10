@@ -637,6 +637,8 @@ bool EditSession::removeTrack (TrackId id)
     if (track == nullptr || te::EditItemID::fromRawID (id) == impl->recordTrackId)
         return false;
 
+    if (impl->previewTrackId == track->itemID)
+        stopNotePreview();   // send the note-off while the track still exists
     impl->edit->deleteTrack (track);
     impl->clearEngineUndoHistory();
     return true;
@@ -1234,6 +1236,7 @@ Result EditSession::startRecording (int inputIndex)
     if (isRecording())
         return Result::fail ("Already recording");
 
+    stopNotePreview();   // a previewed note must not keep sounding into the recording
     auto& dm = impl->engine.getDeviceManager();
     if (inputIndex < 0 || inputIndex >= dm.getNumWaveInDevices() || dm.getWaveInDevice (inputIndex) == nullptr)
         return Result::fail ("No audio input to record from. Turn one on in File > Audio Settings.");

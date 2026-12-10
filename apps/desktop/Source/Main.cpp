@@ -305,10 +305,54 @@ private:
                 check (pianoRoll.getContent().notes.at (0).pitch == 62, "move a note");
                 check (editSession->measureOutputPeak (0.3, 0.6) > 0.05f, "the notes make sound");
 
-                // M3b: velocity, quantize, select all, preview.
-                pianoRoll.onChangeNotes (clip, { { 67, 2.0, 2.0, 100 } }, { { 67, 2.0, 2.0, 40 } });
+                // M3b: velocity, rubber band, quantize, select all, preview, driven
+                // like the user does it: mouse gestures on the piano roll itself.
+                auto gesture = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+                {
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    auto event = [&] (juce::Point<float> p, bool dragged)
+                    {
+                        return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                 juce::MouseInputSource::defaultTiltY, &c, &c, now, from, now, 1, dragged);
+                    };
+                    c.mouseDown (event (from, false));
+                    for (int i = 1; i <= 8; ++i)
+                        c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
+                    c.mouseUp (event (to, true));
+                };
+
+                const auto stepsBeforeVelocity = document->getCommandBus().getNumUndoSteps();
+                auto& lane = pianoRoll.getVelocityComponent();
+                const auto barX = pianoRoll.beatToX (2.0) + 2.0f;
+                gesture (lane, { barX, 3.0f + (float) (lane.getHeight() - 6) * (1.0f - 100.0f / 127.0f) },
+                               { barX, 3.0f + (float) (lane.getHeight() - 6) * (1.0f - 40.0f / 127.0f) });
                 check (pianoRoll.getContent().notes.at (2).velocity == 40
-                         && document->getCommandBus().getUndoDescription() == "Change Velocity", "change velocity");
+                         && document->getCommandBus().getUndoDescription() == "Change Velocity"
+                         && document->getCommandBus().getNumUndoSteps() == stepsBeforeVelocity + 1,
+                       "drag a velocity bar down: one undo step");
+                // Rubber band dragged from bottom right to top left over the first two notes.
+                auto& gridArea = pianoRoll.getGridComponent();
+                pianoRoll.setSelectedNotes ({});
+                pianoRoll.centreOnPitch (63);
+                gesture (gridArea, { pianoRoll.beatToX (1.9), pianoRoll.pitchToY (60) + 20.0f },
+                                   { pianoRoll.beatToX (0.3), pianoRoll.pitchToY (64) - 4.0f });
+                check (pianoRoll.getSelectedNotes().size() == 2 && pianoRoll.getContent().notes.size() == 3,
+                       "drag a rectangle backwards selects the notes inside, adds none");
+                pianoRoll.setGridBeats (1.0);
+                const auto beforeQuantize = pianoRoll.getContent().notes;
+                check (commands.invokeDirectly (AppController::quantizeNotesCommand, false)
+                         && std::abs (pianoRoll.getContent().notes.at (0).startBeat - 1.0) < 1.0e-6
+                         && std::abs (pianoRoll.getContent().notes.at (1).startBeat - 1.0) < 1.0e-6,
+                       "quantize the rubber-band selection (Q)");
+                const auto afterQuantize = pianoRoll.getContent().notes;
+                check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes == beforeQuantize,
+                       "undo quantize");
+                check (commands.invokeDirectly (AppController::redo, false) && pianoRoll.getContent().notes == afterQuantize,
+                       "redo quantize");
+                check (commands.invokeDirectly (AppController::undo, false), "undo quantize again");
                 pianoRoll.setSelectedNotes ({ { 62, 0.5, 1.0, 100 } });
                 pianoRoll.setGridBeats (1.0);
                 check (commands.invokeDirectly (AppController::quantizeNotesCommand, false)

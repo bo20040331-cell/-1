@@ -104,6 +104,11 @@ public:
     /** Scrolls so that the pitch is in the middle of the view. */
     void centreOnPitch (int pitch);
 
+    /** The note grid and the velocity lane (coordinates as xToBeat/pitchToY),
+        so the smoke test can drive them with real mouse gestures. */
+    juce::Component& getGridComponent() noexcept;
+    juce::Component& getVelocityComponent() noexcept;
+
     void resized() override;
     void paint (juce::Graphics&) override;
 
