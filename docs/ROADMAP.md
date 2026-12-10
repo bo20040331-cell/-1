@@ -18,7 +18,7 @@
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 進行中（等 M3 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4b | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 程式完成（等前面的 PR 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4c | Automation：音量、聲像、效果器參數的曲線編輯 | 程式完成（等前面的 PR 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
-| M4d | VST3 掃描與載入 | 未開始 |
+| M4d | VST3 掃描與載入（效果器） | 程式完成（等前面的 PR 合併後開 PR）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4e | Bus 路由 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
@@ -109,3 +109,9 @@
 - 已完成：音軌音量、聲像與效果器參數的 Automation 曲線；`set_automation`（可 Undo、存檔）；Arrange 下方的 Automation 編輯器（點擊新增、拖動、雙擊刪除）。詳見 docs/AUDIO_ENGINE.md。
 - 驗證方式：雲端 Linux 編譯、108 個測試（含 3 個 Automation 測試：離線渲染確認音量曲線改變不同時間的音量、聲像與效果器參數跟著曲線；存檔重開；刪除音軌再 Undo）、冒烟測試（用滑鼠在曲線上新增兩點、拖動一點、雙擊刪除，每個都是一個 Undo 步驟，Undo／Redo、換參數、截圖）。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：曲線形狀（只有直線連接）、多選與複製貼上點、隨片段移動的 Automation、錄製 Automation（播放中轉推桿寫入）、總輸出的 Automation。
+
+## M4d 交付紀錄
+
+- 已完成：VST3 效果器插件的掃描（另一個行程，可取消，清單保存）、加到音軌（`add_effect` 的插件版本，可 Undo、存檔）、插件參數旋鈕與插件自己的視窗、沒安裝時保留設定並讓聲音通過；Mix 工作區「+ FX」的 Plug-ins 與 Scan。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、111 個測試（含 3 個插件測試，用跟測試一起編譯的真 VST3「AURORA Test Gain」：掃描、離線渲染確認音量真的改變、Undo、存檔重開、沒安裝時）、冒烟測試（設定 `AURORA_SMOKE_VST3_FOLDER` 時：在另一個行程掃描、從 + FX 加入、用滑鼠轉插件的 Gain 旋鈕是一個 Undo 步驟、開插件視窗、移除時視窗關閉、Undo、截圖；Windows CI 也設定了這個資料夾）。尚未在開發者的 Windows 電腦上實機試用，也還沒用真實的商業插件試過。
+- 刻意未做：樂器插件（VST3 Instrument）、macOS Audio Unit、插件延遲補償的顯示、插件預設集、自訂掃描資料夾的介面（目前只掃系統標準資料夾）、插件黑名單管理介面。
