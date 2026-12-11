@@ -14,7 +14,8 @@
 | **M2b** | 片段拖曳移動、修剪、分割、刪除；把檔案拖進時間軸 | 完成，已合併（PR #8）；開發者同意合併 |
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3c** | MIDI 檔匯入匯出 | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3f** | MIDI 鍵盤即時彈奏（選輸入，彈奏打開片段的樂器音軌） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
@@ -88,3 +89,8 @@
 - 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
 
+## M3f 交付紀錄
+
+- 已完成：`EditSession::getMidiInputs`、`setLiveMidiInput`、`setLiveMidiTrack`（Tracktion 的 MIDI 輸入路徑，監聽一直開；不是命令，不存進專案）；Transport > MIDI Keyboard 選單（預設 All MIDI Ins）；彈奏打開片段的樂器音軌，沒有就第一條樂器音軌；`testing::HostedAudio::process (buffer, midi)` 讓測試從虛擬 MIDI 輸入彈奏。
+- 驗證方式：雲端 Linux 編譯、94 個測試（M3b 的 92 個＋2 個用虛擬音效卡與虛擬 MIDI 輸入確認發聲、停止、換音軌、刪除音軌、存檔不含路由的測試）、冒烟測試（預設輸入、彈奏的音軌、選單選 Off 與選輸入不改專案）。沒有接實體 MIDI 鍵盤試過；尚未在開發者的 Windows 電腦上實機試用（實際延遲與手感只能實機確認）。
+- 刻意未做：MIDI 錄音、記住選的輸入、在 Arrange 點音軌決定誰發聲。

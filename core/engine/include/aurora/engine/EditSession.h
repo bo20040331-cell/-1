@@ -102,6 +102,13 @@ struct AudioInputInfo
     bool stereo = false;
 };
 
+/** A MIDI input (a keyboard or controller) the engine can play from. */
+struct MidiInputInfo
+{
+    std::string id;       ///< stable while the device is connected; UTF-8
+    std::string name;     ///< UTF-8, as the MIDI driver names it
+};
+
 /** One file a recording produced, and where it starts in the project. */
 struct RecordedTake
 {
@@ -302,6 +309,27 @@ public:
         not an instrument track or the values are out of range. */
     core::Result startNotePreview (TrackId, int pitch, int velocity);
     void stopNotePreview();
+
+    //==============================================================================
+    // Live MIDI input (M3f): what is played on a MIDI keyboard sounds on one
+    // instrument track (the selected one), whether or not the transport runs.
+    // Tracktion's MIDI input path carries the notes to the track's synth; the
+    // audio thread never waits for AURORA. Not commands: the routing is not
+    // part of the project, is never saved, and adds nothing to the history.
+
+    /** The MIDI inputs the engine sees (refreshed by the engine on its own). */
+    std::vector<MidiInputInfo> getMidiInputs() const;
+
+    /** Plays from this input ("" = no input). Turns the device on. Fails,
+        changing nothing, if no input has this id. */
+    core::Result setLiveMidiInput (const std::string& inputId);
+    std::string getLiveMidiInput() const;
+
+    /** The instrument track that sounds what the input plays (0 = none).
+        Fails, changing nothing, if the track is not an instrument track. Held
+        notes on the previous track are released. */
+    core::Result setLiveMidiTrack (TrackId);
+    TrackId getLiveMidiTrack() const;
 
     /** Project beats <-> seconds with the current tempo. */
     double beatsToSeconds (double beats) const;

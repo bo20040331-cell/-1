@@ -133,6 +133,19 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     commandManager.setFirstCommandTarget (this);
     view.addKeyListener (commandManager.getKeyMappings());
 
+    // Any connected keyboard plays by default ("All MIDI Ins"), else the first input.
+    {
+        const auto inputs = session.getMidiInputs();
+        std::string chosen;
+        for (const auto& i : inputs)
+            if (i.id == "all_midi_in")
+                chosen = i.id;
+        if (chosen.empty() && ! inputs.empty())
+            chosen = inputs.front().id;
+        if (! chosen.empty())
+            (void) session.setLiveMidiInput (chosen);
+    }
+
     refreshViews();
     view.showStatusMessage ("Ready");
     startTimerHz (positionRefreshHz);
@@ -173,6 +186,7 @@ void AppController::refreshViews()
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    updateLiveMidiTrack();   // tracks may have come or gone (edit, undo, redo, open)
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -315,6 +329,7 @@ core::Result AppController::createMidiClip (engine::TrackId track, double second
         openMidiClipId = raw->getClipId();
         view.getWorkspaces().getArrangeView().setSelectedClipId (openMidiClipId);
         view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+        updateLiveMidiTrack();
     }
     return result;
 }
@@ -326,6 +341,7 @@ void AppController::openMidiClip (engine::ClipId clip)
 
     openMidiClipId = clip;
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    updateLiveMidiTrack();
     view.getWorkspaces().showWorkspace (Workspace::compose);
 }
 
@@ -570,6 +586,43 @@ void AppController::finishPendingEdit()
 bool AppController::isRecording() const
 {
     return session.isRecording();
+}
+
+core::Result AppController::setMidiKeyboardInput (const std::string& inputId)
+{
+    const auto result = session.setLiveMidiInput (inputId);
+    if (result.wasOk())
+    {
+        updateLiveMidiTrack();
+        juce::String name = "off";
+        for (const auto& i : session.getMidiInputs())
+            if (i.id == inputId)
+                name = juce::String::fromUTF8 (i.name.c_str());
+        view.showStatusMessage ("MIDI keyboard: " + name);
+    }
+    else
+    {
+        reportResult (result, {});
+    }
+    menuItemsChanged();
+    return result;
+}
+
+void AppController::updateLiveMidiTrack()
+{
+    engine::TrackId track = 0;
+    if (auto clip = session.findMidiClip (openMidiClipId))
+        track = clip->trackId;
+    else
+        for (const auto& t : session.getAudioTracks())
+            if (t.instrument)
+            {
+                track = t.trackId;
+                break;
+            }
+
+    if (track != session.getLiveMidiTrack())
+        (void) session.setLiveMidiTrack (track);   // only instrument tracks: cannot fail here
 }
 
 void AppController::setRecordingInput (int index)
@@ -1458,6 +1511,16 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
                     inputs.addItem (recordingInputMenuBase - 1, "(no input: turn one on in File > Audio Settings)", false, false);
                 menu.addSubMenu ("Recording Input", inputs);
             }
+            {
+                juce::PopupMenu keyboards;
+                const auto current = session.getLiveMidiInput();
+                keyboards.addItem (midiInputMenuBase, "Off", true, current.empty());
+                const auto available = session.getMidiInputs();
+                for (size_t i = 0; i < available.size() && i < 255; ++i)
+                    keyboards.addItem (midiInputMenuBase + 1 + (int) i, juce::String::fromUTF8 (available[i].name.c_str()),
+                                       true, available[i].id == current);
+                menu.addSubMenu ("MIDI Keyboard", keyboards);
+            }
             break;
         default:
             break;
@@ -1468,6 +1531,17 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
 
 void AppController::menuItemSelected (int menuItemID, int)
 {
+    if (menuItemID >= midiInputMenuBase && menuItemID < midiInputMenuBase + 256)
+    {
+        const auto inputs = session.getMidiInputs();
+        const auto index = menuItemID - midiInputMenuBase - 1;
+        if (index < 0)
+            (void) setMidiKeyboardInput ({});
+        else if (index < (int) inputs.size())
+            (void) setMidiKeyboardInput (inputs[(size_t) index].id);
+        return;
+    }
+
     if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
     {
         setRecordingInput (menuItemID - recordingInputMenuBase);

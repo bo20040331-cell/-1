@@ -67,11 +67,28 @@ struct EditSession::Impl
     te::EditItemID previewTrackId;
     int previewPitch = -1;
 
+    /** Live MIDI input (setLiveMidiInput) and the track it plays (setLiveMidiTrack). */
+    juce::String liveInputId;
+    te::EditItemID liveTrackId;
+
     void clearEngineUndoHistory()   { edit->getUndoManager().clearUndoHistory(); }
+
+    /** Routes the live MIDI input to the live track, and no MIDI input anywhere
+        else. Tracktion keeps the routing in the Edit state (INPUTDEVICES), which
+        saveContent leaves out. Not undoable: no UndoManager is passed. */
+    void applyLiveMidiRouting (bool rebuildGraph = false);
 };
 
 namespace
 {
+    /** Which devices feed which tracks is a setting of this computer, not of
+        the project: drop it from a state that is saved or loaded. */
+    void removeInputRouting (juce::ValueTree& editState)
+    {
+        if (auto devices = editState.getChildWithName (te::IDs::INPUTDEVICES); devices.isValid())
+            devices.removeAllChildren (nullptr);
+    }
+
     juce::File toFile (const std::filesystem::path& p)
     {
         return fileFromUtf8 (project::ProjectFile::pathToUtf8 (p));
@@ -192,6 +209,7 @@ void EditSession::reset()
     impl->edit->getTransport().stop (false, true);
     impl->edit.reset();
     impl->savedCopies.clear();
+    impl->liveTrackId = {};
     impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
 }
 
@@ -208,6 +226,7 @@ Result EditSession::saveContent (const std::filesystem::path& folderPath)
     // so saving changes nothing the user can undo.
     impl->edit->flushState();
     auto state = impl->edit->state.createCopy();
+    removeInputRouting (state);   // live MIDI / recording routing is not part of the project
 
     std::map<juce::String, juce::File> copies;   // original -> copy, this save
     juce::String failure;
@@ -270,6 +289,7 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     // audio wherever it is stored. Nothing is copied.
     impl->edit->flushState();
     auto state = impl->edit->state.createCopy();
+    removeInputRouting (state);   // live MIDI / recording routing is not part of the project
 
     useSavedCopiesIn (*this, state);
 
@@ -313,6 +333,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
                              + ") is missing. The project is incomplete and was not opened, so it cannot be overwritten by mistake.");
     }
 
+    removeInputRouting (state);
     auto loaded = makeEdit (impl->engine, state, impl->recordingFolder);
     if (loaded == nullptr)
         return Result::fail ("Could not load the project's tracks");
@@ -322,6 +343,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     impl->edit->getTransport().stop (false, true);
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
+    impl->liveTrackId = {};
     return Result::ok();
 }
 
@@ -640,7 +662,13 @@ bool EditSession::removeTrack (TrackId id)
 
     if (impl->previewTrackId == track->itemID)
         stopNotePreview();   // send the note-off while the track still exists
+    const bool wasLiveTrack = impl->liveTrackId == track->itemID;
     impl->edit->deleteTrack (track);
+    if (wasLiveTrack)
+    {
+        impl->liveTrackId = {};
+        impl->applyLiveMidiRouting (true);   // the old graph still plays the deleted track
+    }
     impl->clearEngineUndoHistory();
     return true;
 }
@@ -1097,6 +1125,106 @@ void EditSession::stopNotePreview()
 
     impl->previewTrackId = {};
     impl->previewPitch = -1;
+}
+
+//==============================================================================
+void EditSession::Impl::applyLiveMidiRouting (bool rebuildGraph)
+{
+    auto& transport = edit->getTransport();
+    transport.ensureContextAllocated();
+    auto* context = transport.getCurrentPlaybackContext();
+    if (context == nullptr)
+        return;
+
+    auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*edit, liveTrackId));
+    const bool haveTrack = track != nullptr && hasSynth (*track);
+
+    bool changed = rebuildGraph;
+    for (auto* instance : context->getAllInputs())
+    {
+        if (! instance->owner.isMidi() || instance->owner.isTrackDevice())
+            continue;
+
+        const bool wanted = haveTrack && liveInputId.isNotEmpty() && instance->owner.getDeviceID() == liveInputId;
+        for (auto target : instance->getTargets())
+            if (! (wanted && target == liveTrackId))
+                changed = instance->removeTarget (target, nullptr).wasOk() || changed;
+
+        if (wanted && ! instance->getTargets().contains (liveTrackId))
+            changed = instance->setTarget (liveTrackId, false, nullptr, 0).has_value() || changed;
+    }
+
+    // Tracktion rebuilds the playback graph for new routing on a timer; do it
+    // now (its own path, which waits while a reallocation is inhibited), so
+    // the keyboard sounds on the next audio block.
+    if (changed)
+        transport.editHasChanged();
+}
+
+std::vector<MidiInputInfo> EditSession::getMidiInputs() const
+{
+    std::vector<MidiInputInfo> inputs;
+    for (auto& device : impl->engine.getDeviceManager().getMidiInDevices())
+        if (device != nullptr && ! device->isTrackDevice())
+            inputs.push_back ({ device->getDeviceID().toStdString(), device->getName().toStdString() });
+    return inputs;
+}
+
+Result EditSession::setLiveMidiInput (const std::string& inputId)
+{
+    auto& dm = impl->engine.getDeviceManager();
+    if (! inputId.empty())
+    {
+        std::shared_ptr<te::MidiInputDevice> device;
+        for (auto& d : dm.getMidiInDevices())
+            if (d != nullptr && ! d->isTrackDevice() && d->getDeviceID().toStdString() == inputId)
+                device = d;
+
+        if (device == nullptr)
+            return Result::fail ("The MIDI input is not connected");
+
+        device->setEnabled (true);
+        device->setMonitorMode (te::InputDevice::MonitorMode::on);   // heard without arming a recording
+        dm.dispatchPendingUpdates();
+    }
+
+    impl->liveInputId = juce::String::fromUTF8 (inputId.c_str());
+    impl->applyLiveMidiRouting();
+    return Result::ok();
+}
+
+std::string EditSession::getLiveMidiInput() const
+{
+    return impl->liveInputId.toStdString();
+}
+
+Result EditSession::setLiveMidiTrack (TrackId trackId)
+{
+    te::AudioTrack* track = nullptr;
+    if (trackId != 0)
+    {
+        track = findAudioTrack (*impl->edit, trackId);
+        if (track == nullptr || ! hasSynth (*track))
+            return Result::fail ("Only an instrument track can play from a MIDI keyboard");
+    }
+
+    const auto newId = track != nullptr ? track->itemID : te::EditItemID();
+    if (newId == impl->liveTrackId)
+        return Result::ok();
+
+    // Release what is held on the old track: its note-offs would go to the new one.
+    if (auto* old = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*impl->edit, impl->liveTrackId)))
+        for (int channel = 1; channel <= 16; ++channel)
+            old->injectLiveMidiMessage (juce::MidiMessage::allNotesOff (channel), {});
+
+    impl->liveTrackId = newId;
+    impl->applyLiveMidiRouting();
+    return Result::ok();
+}
+
+TrackId EditSession::getLiveMidiTrack() const
+{
+    return impl->liveTrackId.getRawID();
 }
 
 double EditSession::beatsToSeconds (double beats) const
