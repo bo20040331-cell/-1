@@ -20,7 +20,7 @@ jobs:
   build:
     name: macOS (Apple Clang, Release)
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v6
@@ -34,8 +34,11 @@ jobs:
       - name: Configure
         run: cmake --preset macos
 
+      # A bare --parallel lets make start unlimited jobs. On a 3-core, 7 GB
+      # runner the JUCE/Tracktion units then swap, and the build can run past
+      # the time limit. One job per core is faster and predictable.
       - name: Build
-        run: cmake --build --preset macos --parallel
+        run: cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Unit tests
         run: ctest --preset macos
