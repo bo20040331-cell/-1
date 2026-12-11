@@ -383,6 +383,29 @@ private:
                     }
                 }
 
+                // M3c: export the notes to a MIDI file and import it again as a new instrument track.
+                {
+                    const auto midiFile = getSmokeTestFolder().getChildFile ("smoke.mid");
+                    check (controller->exportMidiFile (midiFile).wasOk() && midiFile.existsAsFile(), "export MIDI");
+                    check (controller->importMidiFile (midiFile).wasOk() && editSession->getNumAudioTracks() == 2
+                             && editSession->getMidiClips().size() == 2
+                             && editSession->getMidiClips()[1].notes.size() == editSession->getMidiClips()[0].notes.size(),
+                           "import MIDI as a new instrument track");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo Import MIDI in one step");
+
+                    // The same file dropped onto Arrange below the tracks, as the OS delivers a drop.
+                    const juce::StringArray dropped { midiFile.getFullPathName() };
+                    check (arrange.isInterestedInFileDrag (dropped), "Arrange accepts a dragged .mid file");
+                    arrange.filesDropped (dropped, arrange.getWidth() / 2, arrange.getHeight() - 20);
+                    check (editSession->getNumAudioTracks() == 2 && editSession->getMidiClips().size() == 2
+                             && document->getCommandBus().getUndoDescription().rfind ("Import MIDI", 0) == 0,
+                           "drop a .mid file: new instrument track, one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo the MIDI drop");
+                    controller->openMidiClip (clip);
+                }
+
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty()
                      && commands.invokeDirectly (AppController::showArrange, false))
                 {

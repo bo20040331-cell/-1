@@ -5,6 +5,7 @@
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/MidiCommands.h"
+#include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectDocument.h"
@@ -162,4 +163,42 @@ TEST_CASE ("Tempo changes survive save and reopen; version 2 projects open with 
         CHECK (session.getMidiClips()[0].startSeconds == Approx (8.0).margin (1.0e-6));
         document.setContent (nullptr);
     }
+}
+
+TEST_CASE ("Exported MIDI files carry the tempo changes", "[engine][tempo][midi][file]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    addNoteClip (session, bus, 16.0);
+
+    const auto target = temp.folder.getChildFile ("tempo.mid");
+    const std::vector<project::TempoChange> changes { { 8.0, 60.0 }, { 12.5, 150.0 } };
+    CHECK (engine::writeMidiFile (session, target, 120.0, 4, 4, { { 0.0, 90.0 } }).failed());   // invalid list
+    REQUIRE (engine::writeMidiFile (session, target, 120.0, 4, 4, changes).wasOk());
+
+    juce::FileInputStream in (target);
+    juce::MidiFile midi;
+    REQUIRE (midi.readFrom (in));
+    const auto ticks = (double) midi.getTimeFormat();
+    std::vector<std::pair<double, double>> tempos;   // (beat, bpm)
+    for (int t = 0; t < midi.getNumTracks(); ++t)
+        for (const auto* e : *midi.getTrack (t))
+            if (e->message.isTempoMetaEvent())
+                tempos.push_back ({ e->message.getTimeStamp() / ticks, 60.0 / e->message.getTempoSecondsPerQuarterNote() });
+
+    REQUIRE (tempos.size() == 3);
+    CHECK (tempos[0].first == 0.0);
+    CHECK (tempos[0].second == Approx (120.0).margin (0.01));
+    CHECK (tempos[1].first == 8.0);
+    CHECK (tempos[1].second == Approx (60.0).margin (0.01));
+    CHECK (tempos[2].first == 12.5);
+    CHECK (tempos[2].second == Approx (150.0).margin (0.01));
+
+    // The notes are still where they were (beats do not change with tempo).
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (target, tracks).wasOk());
+    REQUIRE (tracks.size() == 1);
+    REQUIRE (tracks[0].notes.size() == 1);
+    CHECK (tracks[0].notes[0].startBeat == Approx (16.0));
 }

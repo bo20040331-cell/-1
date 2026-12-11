@@ -15,14 +15,17 @@ add_library(aurora_engine STATIC
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
     include/aurora/engine/MidiCommands.h
+    include/aurora/engine/MidiFileIO.h
     include/aurora/engine/TrackCommands.h
     include/aurora/engine/testing/HostedAudio.h
     src/EngineHostImpl.h
+    src/SafeFileReplace.h
     src/EngineHost.cpp
     src/EditSession.cpp
     src/AudioClipCommands.cpp
     src/MixerCommands.cpp
     src/MidiCommands.cpp
+    src/MidiFileIO.cpp
     src/TrackCommands.cpp
     src/HostedAudio.cpp)
 add_library(aurora::engine ALIAS aurora_engine)
