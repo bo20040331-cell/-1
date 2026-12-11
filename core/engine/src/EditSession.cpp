@@ -1727,7 +1727,11 @@ Result EditSession::setEffectEnabled (TrackId trackId, EffectId effectId, bool e
 
 bool AutomationPoint::operator== (const AutomationPoint& o) const
 {
-    return std::abs (seconds - o.seconds) < 1.0e-6 && juce::approximatelyEqual (value, o.value);
+    // Tolerances, not exact floats: the volume curve is stored as fader
+    // positions, and the dB -> position -> dB round trip differs between
+    // maths libraries by more than a few ulps (Apple's libm vs glibc/MSVC).
+    return std::abs (seconds - o.seconds) < 1.0e-6
+        && std::abs (value - o.value) <= 1.0e-4f * std::max (1.0f, std::abs (o.value));
 }
 
 namespace

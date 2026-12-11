@@ -109,7 +109,8 @@ struct AutomationPoint
     double seconds = 0.0;
     float value = 0.0f;              ///< in the parameter's unit (dB for volume)
 
-    /** Same value and (within a microsecond) time. */
+    /** Same time (within a microsecond) and value (within 0.0001 of its
+        unit, or 0.01 % for values above 1). */
     bool operator== (const AutomationPoint&) const;
 };
 
