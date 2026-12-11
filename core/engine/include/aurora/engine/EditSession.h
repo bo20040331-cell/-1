@@ -314,7 +314,8 @@ public:
 
     /** Adds an empty MIDI clip on an instrument track. Beats are project beats
         (0 = the start of the project). */
-    core::Result insertMidiClip (TrackId, double startBeat, double lengthBeats, ClipId& newClipId);
+    core::Result insertMidiClip (TrackId, double startBeat, double lengthBeats, ClipId& newClipId,
+                                 const std::string& name = "MIDI");
 
     /** MIDI clips of all tracks, track by track (top to bottom), with their notes. */
     std::vector<MidiClipInfo> getMidiClips() const;

@@ -850,7 +850,7 @@ namespace
 {
     bool isAudioFileName (const juce::String& path)
     {
-        return juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg");
+        return juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mid;midi");
     }
 }
 
