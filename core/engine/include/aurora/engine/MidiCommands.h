@@ -138,4 +138,25 @@ private:
     std::vector<MidiNoteInfo> notes;
 };
 
+/** Gives an instrument track's synth one of EditSession::getInstrumentPresets()
+    (M3d). Command name: "set_instrument_preset". Undo puts back every synth
+    setting exactly as it was. */
+class SetInstrumentPresetCommand final : public commands::Command
+{
+public:
+    SetInstrumentPresetCommand (EditSession&, TrackId, std::string presetId);
+
+    std::string getName() const override         { return "set_instrument_preset"; }
+    std::string getDescription() const override  { return "Change Sound"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    std::string presetId;
+    std::string before;   ///< the synth's settings before the first apply()
+};
+
 } // namespace aurora::engine

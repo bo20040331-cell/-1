@@ -15,6 +15,7 @@
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3d** | 音色選擇：樂器音軌從內建 4OSC 音色清單換音色（可 Undo、隨專案存檔） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
@@ -87,4 +88,10 @@
 - 已完成：`MidiFileIO`（讀 type 0／1 MIDI 檔、輸出 type 1）；File > Import MIDI（Ctrl+Shift+I）與拖入 .mid：每軌一條新的樂器音軌與片段，整次一個 Undo 步驟；File > Export MIDI。
 - 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
+
+## M3d 交付紀錄
+
+- 已完成：內建音色清單（Sine、Saw Lead、Square Bass、Soft Pad、Pluck，都是 Tracktion 4OSC 的設定，不需要取樣檔）；`set_instrument_preset` 命令（可 Undo/Redo，Undo 精確放回原本的合成器設定）；音色 id 存在合成器狀態裡，隨專案存檔，專案格式不變，舊專案讀成 Sine；Arrange 的樂器音軌標頭有音色按鈕與選單（取代原本的「SYNTH」字樣）。詳見 docs/MIDI_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、96 個測試（M3b 的 92 個＋4 個音色測試：以離線渲染確認換音色真的改變聲音（Saw Lead 變亮、Soft Pad 起音慢）、Undo/Redo、錯誤輸入、存檔重開與刪除音軌再 Undo）、冒烟測試（從音色選單換成 Soft Pad，一個 Undo 步驟，截圖確認標頭顯示音色）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（音色好不好聽只能實機聽）。
+- 刻意未做：調整 4OSC 個別參數、存自己的音色、取樣音源、外部樂器外掛（M4 之後）。
 

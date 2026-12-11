@@ -590,8 +590,12 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
 {
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
-        result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
-                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty() });
+    {
+        const auto id = t->itemID.getRawID();
+        const bool instrument = ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty();
+        result.push_back ({ id, t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
+                            instrument, instrument ? getInstrumentPreset (id) : std::string() });
+    }
     return result;
 }
 
@@ -953,6 +957,141 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 {
     auto* track = findAudioTrack (*impl->edit, id);
     return track != nullptr && hasSynth (*track);
+}
+
+//==============================================================================
+// Sounds of the built-in synth (M3d)
+
+namespace
+{
+    /** A preset lists only the 4OSC settings that differ from 4OSC's defaults:
+        FourOscPlugin::restorePluginStateFromValueTree() resets every setting
+        that is missing to its default, so applying one gives the same sound
+        whatever was set before. Property names are Tracktion's (oscillators
+        are numbered 1-4; wave shapes: 1 sine, 2 triangle, 3 saw, 5 square). */
+    struct InstrumentPresetDefinition
+    {
+        InstrumentPresetInfo info;
+        std::vector<std::pair<const char*, juce::var>> settings;
+    };
+
+    const std::vector<InstrumentPresetDefinition>& getPresetDefinitions()
+    {
+        static const std::vector<InstrumentPresetDefinition> presets {
+            { { "sine", "Sine" }, {} },
+            { { "saw-lead", "Saw Lead" },
+              { { "waveShape1", 3 }, { "voices1", 2 }, { "detune1", 0.08 },
+                { "ampAttack", 0.005 }, { "ampSustain", 90.0 }, { "ampRelease", 0.15 },
+                { "filterType", 1 }, { "filterFreq", 115.0 }, { "filterResonance", 20.0 } } },
+            { { "square-bass", "Square Bass" },
+              { { "waveShape1", 5 }, { "tune1", -12 },
+                { "ampAttack", 0.002 }, { "ampDecay", 0.3 }, { "ampSustain", 60.0 }, { "ampRelease", 0.05 },
+                { "filterType", 1 }, { "filterFreq", 80.0 }, { "filterAmount", 0.3 },
+                { "filterDecay", 0.25 }, { "filterSustain", 20.0 } } },
+            { { "soft-pad", "Soft Pad" },
+              { { "waveShape1", 2 }, { "waveShape2", 3 }, { "level2", -14.0 }, { "fineTune2", 7.0 },
+                { "ampAttack", 0.6 }, { "ampSustain", 100.0 }, { "ampRelease", 1.2 },
+                { "filterType", 1 }, { "filterFreq", 90.0 },
+                { "reverbOn", true }, { "reverbSize", 0.6 }, { "reverbMix", 0.25 }, { "reverbWidth", 1.0 } } },
+            { { "pluck", "Pluck" },
+              { { "waveShape1", 3 },
+                { "ampAttack", 0.001 }, { "ampDecay", 0.35 }, { "ampSustain", 0.0 }, { "ampRelease", 0.25 },
+                { "filterType", 1 }, { "filterFreq", 60.0 }, { "filterAmount", 0.6 },
+                { "filterDecay", 0.2 }, { "filterSustain", 0.0 } } },
+        };
+        return presets;
+    }
+
+    const InstrumentPresetDefinition* findPresetDefinition (const std::string& id)
+    {
+        for (auto& p : getPresetDefinitions())
+            if (p.info.id == id)
+                return &p;
+        return nullptr;
+    }
+
+    /** AURORA's own property on the synth's state: the preset id. Saved with
+        the Edit; 4OSC ignores it. */
+    const juce::Identifier presetProperty ("auroraPreset");
+
+    te::FourOscPlugin* findSynth (te::Edit& edit, TrackId id)
+    {
+        if (auto* track = findAudioTrack (edit, id))
+            return track->pluginList.getPluginsOfType<te::FourOscPlugin>().getFirst();
+        return nullptr;
+    }
+}
+
+const std::vector<InstrumentPresetInfo>& EditSession::getInstrumentPresets()
+{
+    static const std::vector<InstrumentPresetInfo> infos = []
+    {
+        std::vector<InstrumentPresetInfo> result;
+        for (auto& p : getPresetDefinitions())
+            result.push_back (p.info);
+        return result;
+    }();
+    return infos;
+}
+
+std::string EditSession::getInstrumentPreset (TrackId trackId) const
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return {};
+
+    const auto id = synth->state.getProperty (presetProperty).toString().toStdString();
+    return findPresetDefinition (id) != nullptr ? id : std::string (defaultInstrumentPreset);
+}
+
+Result EditSession::setInstrumentPreset (TrackId trackId, const std::string& presetId)
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return Result::fail ("Only instrument tracks have a sound to choose");
+    const auto* preset = findPresetDefinition (presetId);
+    if (preset == nullptr)
+        return Result::fail ("Unknown sound: " + presetId);
+
+    juce::ValueTree settings (te::IDs::PLUGIN);
+    for (auto& [property, value] : preset->settings)
+        settings.setProperty (property, value, nullptr);
+
+    synth->restorePluginStateFromValueTree (settings);
+    synth->state.setProperty (presetProperty, juce::String (presetId), nullptr);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+std::string EditSession::getInstrumentState (TrackId trackId) const
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return {};
+
+    // 4OSC keeps every setting in its state (CachedValues write through), so the state is current.
+    return synth->state.toXmlString().toStdString();
+}
+
+Result EditSession::restoreInstrumentState (TrackId trackId, const std::string& stateText)
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return Result::fail ("The instrument track no longer exists");
+
+    const auto saved = juce::ValueTree::fromXml (stateText);
+    if (! saved.isValid())
+        return Result::fail ("Invalid synth settings");
+
+    synth->restorePluginStateFromValueTree (saved);
+    // Assigning a CachedValue writes its property even when it equals the
+    // default; make the properties (auroraPreset included) exactly the saved
+    // ones again. A removed property reads as its default, so the sound stays.
+    synth->state.copyPropertiesFrom (saved, nullptr);
+    for (auto* p : synth->getAutomatableParameters())
+        p->updateFromAttachedValue();
+    impl->clearEngineUndoHistory();
+    return Result::ok();
 }
 
 Result EditSession::checkMidiNote (const MidiNoteInfo& n)

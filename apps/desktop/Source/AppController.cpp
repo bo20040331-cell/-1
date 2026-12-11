@@ -93,6 +93,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    arrange.onSetInstrumentSound = [this] (juce::uint64 id, juce::String sound) { (void) setInstrumentSound (id, sound.toStdString()); };
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::uint64 track, double start) { (void) importFiles (files, track, start); };
@@ -186,7 +187,10 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.instrument });
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.instrument,
+                                   juce::String::fromUTF8 (t.instrumentPreset.c_str()) });
+    for (const auto& p : engine::EditSession::getInstrumentPresets())
+        content.sounds.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()) });
 
     for (const auto& c : session.getAudioClips())
         content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
@@ -277,6 +281,17 @@ core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
 {
     return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::solo, solo),
                                 solo ? "Track soloed" : "Solo off");
+}
+
+core::Result AppController::setInstrumentSound (engine::TrackId id, const std::string& presetId)
+{
+    juce::String name = juce::String::fromUTF8 (presetId.c_str());
+    for (const auto& p : engine::EditSession::getInstrumentPresets())
+        if (p.id == presetId)
+            name = juce::String::fromUTF8 (p.name.c_str());
+
+    return executeTrackCommand (std::make_unique<engine::SetInstrumentPresetCommand> (session, id, presetId),
+                                "Sound: " + name);
 }
 
 //==============================================================================
