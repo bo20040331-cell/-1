@@ -1,4 +1,4 @@
-# 架構（M3a 現況）
+# 架構（M4a 現況，M3b–M4a 尚在本機分支）
 
 本文件描述**目前程式碼實際存在**的結構。目標架構見藍圖 v0.2 第 4 節；模組在真正開始開發時才建立。
 
@@ -11,11 +11,12 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 │                                       把使用者操作轉成 Command，交給 ProjectDocument 執行
 ├── MainComponent                       版面：TransportBar／WorkspaceTabs／狀態列（只負責顯示）
 ├── TransportBar                        Play/Stop、播放位置、BPM（雙擊編輯）、拍號
-├── WorkspaceTabs                       Arrange（多軌時間軸）、Compose（鋼琴卷簾）、Mix、AI Studio
+├── WorkspaceTabs                       Arrange（多軌時間軸）、Compose（鋼琴卷簾）、Mix（混音器）、AI Studio
 ├── ArrangeView                         多軌時間軸：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動（M2a）；
 │                                       選取、拖曳移動、拖邊修剪、吸附拍子、拖入檔案（M2b，拖動中只顯示預覽，放開才送出一個命令）；
 │                                       只負責顯示，使用者操作經回呼交給 AppController 轉成命令；波形用 JUCE AudioThumbnail（背景執行緒讀檔）
 ├── PianoRollView                       Compose 的鋼琴卷簾（M3a）：一個 MIDI 片段的音符，加／選／移／改長度／刪除；只負責顯示，放開滑鼠才回報一個改動
+├── MixView                             Mix 工作區（M4a）：每軌推桿、聲像、M／S、電平表，總輸出；拖動以交易包成一個 Undo 步驟
 ├── AudioSettingsDialog                 輸出裝置、取樣率、緩衝區大小
 ├── Theme                               深色 LookAndFeel 與色彩
 └── SmokeTest                           CI 用的啟動測試計時器
@@ -27,7 +28,8 @@ aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯�
 ├── AudioClipCommands                   Import／Move／Trim／Split／DeleteClip（可 Undo，音訊與 MIDI 片段共用）
 ├── MidiCommands                        CreateMidiClip、Add／Delete／ChangeNotes（可 Undo，見 MIDI_ENGINE.md）
 ├── TrackCommands                       Add／DeleteTrack（音訊或樂器音軌）、SetTrackFlag（靜音／獨奏），可 Undo
-└── MixerCommands                       SetMasterVolumeCommand
+├── MidiFileIO                          讀寫 Standard MIDI File（M3c，只用 JUCE）
+└── MixerCommands                       SetMasterVolume／SetTrackVolume／SetTrackPanCommand
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則

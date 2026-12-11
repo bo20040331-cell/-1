@@ -3,6 +3,7 @@
 
 #include "ArrangeView.h"
 #include "PianoRollView.h"
+#include "MixView.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -21,8 +22,8 @@ inline constexpr std::array<Workspace, 4> allWorkspaces { Workspace::arrange, Wo
 juce::String getWorkspaceName (Workspace);
 
 /** Tabs for the four workspaces. Arrange holds the multitrack timeline (M2),
-    Compose the piano roll (M3); the others show what they are for and which
-    milestone fills them (M4–M6). */
+    Compose the piano roll (M3), Mix the mixer (M4); AI Studio shows what it
+    is for and which milestone fills it. */
 class WorkspaceTabs final : public juce::TabbedComponent
 {
 public:
@@ -35,12 +36,14 @@ public:
 
     ArrangeView& getArrangeView() noexcept   { return *arrangeView; }
     PianoRollView& getPianoRoll() noexcept   { return *pianoRoll; }
+    MixView& getMixView() noexcept           { return *mixView; }
 
 private:
     void currentTabChanged (int newIndex, const juce::String&) override;
 
     ArrangeView* arrangeView = nullptr;   // owned by the tab
     PianoRollView* pianoRoll = nullptr;   // owned by the tab
+    MixView* mixView = nullptr;           // owned by the tab
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceTabs)
 };
