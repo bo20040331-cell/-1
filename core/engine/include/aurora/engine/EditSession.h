@@ -295,6 +295,13 @@ public:
         does not exist or a note is invalid (checkMidiNote). */
     core::Result setMidiNotes (ClipId, const std::vector<MidiNoteInfo>&);
 
+    /** Plays a note on the track's synth right away (clicking a note in the
+        piano roll), whether or not the transport runs, until stopNotePreview().
+        Not a command: nothing in the project changes. Fails if the track is
+        not an instrument track or the values are out of range. */
+    core::Result startNotePreview (TrackId, int pitch, int velocity);
+    void stopNotePreview();
+
     /** Project beats <-> seconds with the current tempo. */
     double beatsToSeconds (double beats) const;
     double secondsToBeats (double seconds) const;

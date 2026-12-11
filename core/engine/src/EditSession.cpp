@@ -62,6 +62,10 @@ struct EditSession::Impl
     te::EditItemID recordTrackId;
     te::WaveInputDevice* recordInput = nullptr;
 
+    /** The note being previewed (startNotePreview), to stop it again. */
+    te::EditItemID previewTrackId;
+    int previewPitch = -1;
+
     void clearEngineUndoHistory()   { edit->getUndoManager().clearUndoHistory(); }
 };
 
@@ -633,6 +637,8 @@ bool EditSession::removeTrack (TrackId id)
     if (track == nullptr || te::EditItemID::fromRawID (id) == impl->recordTrackId)
         return false;
 
+    if (impl->previewTrackId == track->itemID)
+        stopNotePreview();   // send the note-off while the track still exists
     impl->edit->deleteTrack (track);
     impl->clearEngineUndoHistory();
     return true;
@@ -1061,6 +1067,36 @@ Result EditSession::setMidiNotes (ClipId clipId, const std::vector<MidiNoteInfo>
     return Result::ok();
 }
 
+Result EditSession::startNotePreview (TrackId trackId, int pitch, int velocity)
+{
+    stopNotePreview();
+
+    auto* track = findAudioTrack (*impl->edit, trackId);
+    if (track == nullptr || ! hasSynth (*track))
+        return Result::fail ("Notes can only be heard on an instrument track");
+    if (pitch < 0 || pitch > 127 || velocity < 1 || velocity > 127)
+        return Result::fail ("Pitch must be 0-127 and velocity 1-127");
+
+    // The live MIDI path exists once the playback graph does.
+    impl->edit->getTransport().ensureContextAllocated();
+    track->injectLiveMidiMessage (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) velocity), 0);
+    impl->previewTrackId = track->itemID;
+    impl->previewPitch = pitch;
+    return Result::ok();
+}
+
+void EditSession::stopNotePreview()
+{
+    if (impl->previewPitch < 0)
+        return;
+
+    if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (*impl->edit, impl->previewTrackId)))
+        track->injectLiveMidiMessage (juce::MidiMessage::noteOff (1, impl->previewPitch), 0);
+
+    impl->previewTrackId = {};
+    impl->previewPitch = -1;
+}
+
 double EditSession::beatsToSeconds (double beats) const
 {
     return impl->edit->tempoSequence.toTime (te::BeatPosition::fromBeats (beats)).inSeconds();
@@ -1200,6 +1236,7 @@ Result EditSession::startRecording (int inputIndex)
     if (isRecording())
         return Result::fail ("Already recording");
 
+    stopNotePreview();   // a previewed note must not keep sounding into the recording
     auto& dm = impl->engine.getDeviceManager();
     if (inputIndex < 0 || inputIndex >= dm.getNumWaveInDevices() || dm.getWaveInDevice (inputIndex) == nullptr)
         return Result::fail ("No audio input to record from. Turn one on in File > Audio Settings.");

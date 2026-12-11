@@ -118,4 +118,23 @@ private:
     std::string description;
 };
 
+/** Moves note starts to the nearest grid line (in project beats, so the grid
+    lines up with the bars even if the clip starts off the grid). Lengths stay.
+    Command name: "quantize_notes". With no notes given, every note of the
+    clip is quantized. Fails, changing nothing, if two notes of the same pitch
+    would land on the same start. */
+class QuantizeNotesCommand final : public NoteEditCommand
+{
+public:
+    QuantizeNotesCommand (EditSession&, ClipId, double gridBeats, std::vector<MidiNoteInfo> notes = {});
+
+    std::string getName() const override         { return "quantize_notes"; }
+    std::string getDescription() const override  { return "Quantize Notes"; }
+
+private:
+    core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const override;
+    double gridBeats;
+    std::vector<MidiNoteInfo> notes;
+};
+
 } // namespace aurora::engine
