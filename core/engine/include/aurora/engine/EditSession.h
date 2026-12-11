@@ -44,6 +44,40 @@ struct MeterLevel
     float leftDb = -100.0f, rightDb = -100.0f;   ///< peak since the last call; -100 = silence
 };
 
+/** Identifies an effect on a track (Tracktion's EditItemID as a plain number). 0 = none. */
+using EffectId = std::uint64_t;
+
+/** The built-in effects (M4b), Tracktion Engine's own plugins. */
+enum class EffectKind
+{
+    equaliser,    ///< 4-band EQ
+    compressor,
+    reverb,
+    delay
+};
+
+/** One adjustable value of an effect. */
+struct EffectParameterInfo
+{
+    std::string id;                  ///< stable id, e.g. "room size" (used by commands)
+    std::string name;                ///< for display, e.g. "Room Size"
+    float value = 0.0f, minValue = 0.0f, maxValue = 1.0f, defaultValue = 0.0f;
+    std::string valueText;           ///< value as text with its unit, e.g. "-6.0 dB"
+};
+
+/** One effect in a track's insert chain, top (first) to bottom. */
+struct EffectInfo
+{
+    EffectId effectId = 0;
+    EffectKind kind = EffectKind::equaliser;
+    std::string name;                ///< e.g. "Reverb"
+    bool enabled = true;             ///< false = bypassed
+    std::vector<EffectParameterInfo> parameters;
+};
+
+/** Display name of an effect kind ("EQ", "Compressor", "Reverb", "Delay"). */
+const char* getEffectKindName (EffectKind);
+
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
     clip's content, so notes follow the tempo. */
 struct MidiNoteInfo
@@ -371,6 +405,44 @@ public:
         first call, so a new track (or the master, once playback has started)
         reads -100 dB once; the UI polls this, so that is not visible. */
     std::vector<MeterLevel> getMeterLevels();
+
+    //==============================================================================
+    // Track effects (M4b, changed by the commands in EffectCommands.h only)
+    //
+    // Each track has an insert chain of built-in effects that sits after the
+    // synth (instrument tracks) and before the track's fader and pan, so the
+    // fader controls the effected sound. Effects are saved with the project.
+
+    static constexpr int maxEffectsPerTrack = 8;
+
+    /** The track's effects, first to last. Empty if there is no such track. */
+    std::vector<EffectInfo> getTrackEffects (TrackId) const;
+
+    /** Adds a new effect with its default settings at `index` in the track's
+        chain (-1 or past the end = last). Fails, changing nothing, if there is
+        no such track or the chain is full. */
+    core::Result insertEffect (TrackId, EffectKind, int index, EffectId& newEffectId);
+
+    /** A copy of the effect (settings, position, track). Empty if there is no such effect. */
+    EditItemSnapshot snapshotEffect (TrackId, EffectId) const;
+
+    /** Removes one effect. Returns false if there is no such effect. */
+    bool removeEffect (TrackId, EffectId);
+
+    /** Puts an effect from snapshotEffect() back at its old position with the
+        same id and settings. Fails if the track no longer exists or the effect
+        is still there. */
+    core::Result restoreEffect (const EditItemSnapshot&);
+
+    /** Sets one parameter (an id from EffectParameterInfo). Fails, changing
+        nothing, if the effect or parameter does not exist or the value is out
+        of range. Changing the delay's "length" releases the playback graph first
+        (a longer delay needs a bigger buffer, which the audio thread must not
+        allocate) and resumes playback, so there is a short gap while playing. */
+    core::Result setEffectParameter (TrackId, EffectId, const std::string& parameterId, float value);
+
+    /** Bypasses (false) or re-enables an effect. */
+    core::Result setEffectEnabled (TrackId, EffectId, bool enabled);
 
     //==============================================================================
     // Master volume (set by SetMasterVolumeCommand only)

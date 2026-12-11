@@ -36,7 +36,8 @@ struct EditItemSnapshot::Data
 {
     juce::ValueTree state;     ///< copy of the TRACK or AUDIOCLIP state, id included
     bool isTrack = false;
-    int trackIndex = 0;        ///< track: its position among the audio tracks
+    bool isEffect = false;     ///< state is a PLUGIN (an effect on track trackId)
+    int trackIndex = 0;        ///< track: its position among the audio tracks; effect: its position in the chain
     te::EditItemID trackId;    ///< clip: the track it was on
 };
 
@@ -887,7 +888,7 @@ Result EditSession::splitClip (ClipId clipId, double atSeconds, ClipId& rightCli
 
 Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
 {
-    if (snapshot.isEmpty() || snapshot.data->isTrack)
+    if (snapshot.isEmpty() || snapshot.data->isTrack || snapshot.data->isEffect)
         return Result::fail ("Nothing to restore");
 
     auto& edit = *impl->edit;
@@ -1188,6 +1189,284 @@ Result EditSession::setTrackPan (TrackId id, float pan)
         return Result::fail ("The track no longer exists");
 
     vol->setPan (pan);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+//==============================================================================
+// Track effects (M4b)
+
+const char* getEffectKindName (EffectKind kind)
+{
+    switch (kind)
+    {
+        case EffectKind::equaliser:  return "EQ";
+        case EffectKind::compressor: return "Compressor";
+        case EffectKind::reverb:     return "Reverb";
+        case EffectKind::delay:      return "Delay";
+    }
+    return "Effect";
+}
+
+namespace
+{
+    const char* effectXmlType (EffectKind kind)
+    {
+        switch (kind)
+        {
+            case EffectKind::equaliser:  return te::EqualiserPlugin::xmlTypeName;
+            case EffectKind::compressor: return te::CompressorPlugin::xmlTypeName;
+            case EffectKind::reverb:     return te::ReverbPlugin::xmlTypeName;
+            case EffectKind::delay:      return te::DelayPlugin::xmlTypeName;
+        }
+        return "";
+    }
+
+    std::optional<EffectKind> effectKindOf (te::Plugin& plugin)
+    {
+        if (dynamic_cast<te::EqualiserPlugin*> (&plugin) != nullptr)  return EffectKind::equaliser;
+        if (dynamic_cast<te::CompressorPlugin*> (&plugin) != nullptr) return EffectKind::compressor;
+        if (dynamic_cast<te::ReverbPlugin*> (&plugin) != nullptr)     return EffectKind::reverb;
+        if (dynamic_cast<te::DelayPlugin*> (&plugin) != nullptr)      return EffectKind::delay;
+        return std::nullopt;
+    }
+
+    /** The track's AURORA effects, in chain order. */
+    juce::Array<te::Plugin*> effectsOf (te::AudioTrack& track)
+    {
+        juce::Array<te::Plugin*> result;
+        for (auto* p : track.pluginList)
+            if (effectKindOf (*p))
+                result.add (p);
+        return result;
+    }
+
+    te::Plugin* findEffect (te::AudioTrack* track, EffectId id)
+    {
+        if (track == nullptr || id == 0)
+            return nullptr;
+        for (auto* p : effectsOf (*track))
+            if (p->itemID.getRawID() == id)
+                return p;
+        return nullptr;
+    }
+
+    /** Index in the track's plugin list where the effect at chain position
+        `index` goes: before the effect now there, or after the last effect
+        (and the synth), before the fader. */
+    int pluginIndexForEffect (te::AudioTrack& track, int index)
+    {
+        const auto effects = effectsOf (track);
+        if (index >= 0 && index < effects.size())
+            return track.pluginList.indexOf (effects[index]);
+        if (! effects.isEmpty())
+            return track.pluginList.indexOf (effects.getLast()) + 1;
+        if (auto* vol = track.getVolumePlugin())
+            return track.pluginList.indexOf (vol);
+        return track.pluginList.size();
+    }
+
+    constexpr const char* delayLengthId = "length";
+    constexpr float minDelayMs = 10.0f, maxDelayMs = 2000.0f, defaultDelayMs = 150.0f;
+
+    EffectInfo describeEffect (te::Plugin& plugin)
+    {
+        EffectInfo info;
+        info.effectId = plugin.itemID.getRawID();
+        info.kind = *effectKindOf (plugin);
+        info.name = getEffectKindName (info.kind);
+        info.enabled = plugin.isEnabled();
+
+        for (auto* param : plugin.getAutomatableParameters())
+        {
+            EffectParameterInfo p;
+            p.id = param->paramID.toStdString();
+            p.name = param->getParameterName().toStdString();
+            p.value = param->getCurrentValue();
+            p.minValue = param->getValueRange().getStart();
+            p.maxValue = param->getValueRange().getEnd();
+            p.defaultValue = param->getDefaultValue().value_or (p.minValue);
+            p.valueText = param->valueToString (p.value).toStdString();
+            info.parameters.push_back (std::move (p));
+        }
+
+        if (auto* delay = dynamic_cast<te::DelayPlugin*> (&plugin))
+        {
+            EffectParameterInfo p;
+            p.id = delayLengthId;
+            p.name = "Length";
+            p.value = (float) delay->lengthMs.get();
+            p.minValue = minDelayMs;
+            p.maxValue = maxDelayMs;
+            p.defaultValue = defaultDelayMs;
+            p.valueText = juce::String (juce::roundToInt (p.value)).toStdString() + " ms";
+            info.parameters.insert (info.parameters.begin(), std::move (p));
+        }
+        return info;
+    }
+}
+
+std::vector<EffectInfo> EditSession::getTrackEffects (TrackId trackId) const
+{
+    std::vector<EffectInfo> result;
+    if (auto* track = findAudioTrack (*impl->edit, trackId))
+        for (auto* p : effectsOf (*track))
+            result.push_back (describeEffect (*p));
+    return result;
+}
+
+Result EditSession::insertEffect (TrackId trackId, EffectKind kind, int index, EffectId& newEffectId)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, trackId);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+    if (effectsOf (*track).size() >= maxEffectsPerTrack)
+        return Result::fail ("A track can have at most 8 effects");
+
+    auto plugin = edit.getPluginCache().createNewPlugin (effectXmlType (kind), {});
+    if (plugin == nullptr)
+        return Result::fail ("Could not create the effect");
+
+    track->pluginList.insertPlugin (plugin, pluginIndexForEffect (*track, index), nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (findEffect (track, plugin->itemID.getRawID()) == nullptr)
+        return Result::fail ("Could not add the effect");
+
+    newEffectId = plugin->itemID.getRawID();
+    return Result::ok();
+}
+
+EditItemSnapshot EditSession::snapshotEffect (TrackId trackId, EffectId effectId) const
+{
+    EditItemSnapshot snapshot;
+    auto* track = findAudioTrack (*impl->edit, trackId);
+    if (auto* plugin = findEffect (track, effectId))
+    {
+        impl->edit->flushState();
+        auto data = std::make_shared<EditItemSnapshot::Data>();
+        data->state = plugin->state.createCopy();
+        data->isEffect = true;
+        data->trackIndex = effectsOf (*track).indexOf (plugin);
+        data->trackId = track->itemID;
+        snapshot.data = std::move (data);
+    }
+    return snapshot;
+}
+
+bool EditSession::removeEffect (TrackId trackId, EffectId effectId)
+{
+    auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
+    if (plugin == nullptr)
+        return false;
+
+    plugin->deleteFromParent();
+    impl->clearEngineUndoHistory();
+    return true;
+}
+
+Result EditSession::restoreEffect (const EditItemSnapshot& snapshot)
+{
+    if (snapshot.isEmpty() || ! snapshot.data->isEffect)
+        return Result::fail ("Nothing to restore");
+
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, snapshot.data->trackId.getRawID());
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+
+    const auto id = te::EditItemID::fromID (snapshot.data->state);
+    if (findEffect (track, id.getRawID()) != nullptr)
+        return Result::fail ("The effect already exists");
+
+    // As for tracks and clips: if Tracktion still holds the deleted effect's
+    // object, put back that object's own state tree, brought up to the snapshot.
+    juce::ValueTree state;
+    if (auto live = edit.getPluginCache().getPluginFor (id); live != nullptr && ! live->state.getParent().isValid())
+    {
+        state = live->state;
+        state.copyPropertiesAndChildrenFrom (snapshot.data->state, nullptr);
+        live->restorePluginStateFromValueTree (state);
+    }
+    else
+    {
+        state = snapshot.data->state.createCopy();
+    }
+
+    auto restored = track->pluginList.insertPlugin (state, pluginIndexForEffect (*track, snapshot.data->trackIndex));
+    impl->clearEngineUndoHistory();
+
+    auto* found = findEffect (track, id.getRawID());
+    return restored != nullptr && found != nullptr && found->state == state
+               ? Result::ok() : Result::fail ("Could not put the effect back");
+}
+
+Result EditSession::setEffectParameter (TrackId trackId, EffectId effectId, const std::string& parameterId, float value)
+{
+    auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
+    if (plugin == nullptr)
+        return Result::fail ("The effect no longer exists");
+    if (! std::isfinite (value))
+        return Result::fail ("Invalid value");
+
+    if (auto* delay = dynamic_cast<te::DelayPlugin*> (plugin); delay != nullptr && parameterId == delayLengthId)
+    {
+        if (value < minDelayMs || value > maxDelayMs)
+            return Result::fail ("Delay length must be between 10 ms and 2000 ms");
+        if (isRecording())
+            return Result::fail ("Stop recording first");
+
+        // The delay sizes its buffer when the playback graph is built; a longer
+        // length while the graph runs would allocate on the audio thread. So the
+        // graph is released first (the audio thread then no longer uses the
+        // plugin) and rebuilt by the next play(); playback resumes from here.
+        auto& transport = impl->edit->getTransport();
+        const auto wasPlaying = transport.isPlaying();
+        // The transport's own position follows the playhead only on a timer;
+        // the playback context knows exactly where playback is.
+        auto position = transport.getPosition();
+        if (auto* context = transport.getCurrentPlaybackContext(); context != nullptr && wasPlaying)
+            position = context->getPosition();
+        stopNotePreview();
+        if (wasPlaying)
+            transport.stop (false, false);
+        transport.freePlaybackContext();
+
+        delay->lengthMs = juce::roundToInt (value);
+        impl->clearEngineUndoHistory();
+
+        if (wasPlaying)
+        {
+            transport.setPosition (position);
+            play();
+        }
+        return Result::ok();
+    }
+
+    for (auto* param : plugin->getAutomatableParameters())
+    {
+        if (param->paramID.toStdString() != parameterId)
+            continue;
+
+        const auto range = param->getValueRange();
+        if (value < range.getStart() || value > range.getEnd())
+            return Result::fail ("Value out of range");
+
+        param->setParameter (value, juce::sendNotificationSync);
+        impl->clearEngineUndoHistory();
+        return Result::ok();
+    }
+    return Result::fail ("The effect has no such parameter");
+}
+
+Result EditSession::setEffectEnabled (TrackId trackId, EffectId effectId, bool enabled)
+{
+    auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
+    if (plugin == nullptr)
+        return Result::fail ("The effect no longer exists");
+
+    plugin->setEnabled (enabled);
     impl->clearEngineUndoHistory();
     return Result::ok();
 }

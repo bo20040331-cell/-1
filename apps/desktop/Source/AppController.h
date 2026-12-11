@@ -93,6 +93,13 @@ public:
         a fader drag (beginFaderDrag) the whole drag is one undo step. */
     core::Result setTrackVolume (engine::TrackId, float db);
     core::Result setTrackPan (engine::TrackId, float pan);
+    /** M4b: track effects, each through its command (undoable). A knob drag
+        (beginFaderDrag) is one undo step. */
+    core::Result addEffect (engine::TrackId, engine::EffectKind);
+    core::Result removeEffect (engine::TrackId, engine::EffectId);
+    core::Result setEffectEnabled (engine::TrackId, engine::EffectId, bool enabled);
+    core::Result setEffectParameter (engine::TrackId, engine::EffectId, const std::string& parameterId, float value);
+
     /** Opens the CommandBus transaction of a fader or knob drag; ended by
         endMasterVolumeDrag() (any fader), also before any other action. */
     void beginFaderDrag (const std::string& description);
