@@ -1,7 +1,8 @@
 name: macOS build check
 
-# Compile check only (M0b). Nobody on the project has a Mac, so this proves
-# the code builds and unit tests pass on a macOS runner, nothing more.
+# Nobody on the project has a Mac. This proves the code builds, unit tests
+# pass, the app starts and quits on its own (--smoke-test) and a disk image
+# can be made (M7b) on a macOS runner - nothing about how it looks or sounds.
 
 on:
   push:
@@ -39,3 +40,48 @@ jobs:
 
       - name: Unit tests
         run: ctest --preset macos
+
+      - name: App smoke test (starts, opens window + Tracktion engine, exits)
+        run: |
+          app="build/macos/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.app"
+          exe="$app/Contents/MacOS/AURORA"
+          [ -x "$exe" ] || { echo "AURORA not found at $exe"; exit 1; }
+          "$exe" --smoke-test &
+          pid=$!
+          for _ in $(seq 1 120); do
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            kill -9 "$pid"
+            echo "Smoke test timed out after 120 s"
+            exit 1
+          fi
+          wait "$pid"
+          echo "AURORA exited with code 0"
+
+      - name: Build disk image
+        run: cmake --build --preset macos --target aurora_macos_dmg
+
+      - name: Check disk image (mount, signature, contents)
+        run: |
+          dmg=$(ls build/macos/installer/AURORA-*-macOS-arm64.dmg)
+          hdiutil verify "$dmg"
+          mnt=$(mktemp -d)
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt"
+          trap 'hdiutil detach "$mnt" -force' EXIT
+          for f in AURORA.app/Contents/MacOS/AURORA LICENSE.txt THIRD_PARTY_LICENSES.md SOURCE.txt; do
+            [ -e "$mnt/$f" ] || { echo "Missing in disk image: $f"; exit 1; }
+          done
+          [ -L "$mnt/Applications" ] || { echo "Missing Applications shortcut"; exit 1; }
+          codesign --verify --deep --strict "$mnt/AURORA.app"
+          lipo -archs "$mnt/AURORA.app/Contents/MacOS/AURORA"
+          echo "Disk image OK"
+
+      - name: Upload disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: AURORA-macOS-arm64-${{ github.sha }}
+          path: build/macos/installer/AURORA-*-macOS-arm64.dmg
+          if-no-files-found: error
+          retention-days: 14

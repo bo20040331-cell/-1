@@ -26,6 +26,20 @@ Debug 版本：把 `windows-release` 換成 `windows-debug`。
 
 也可以直接用 Visual Studio 開啟 `build\windows-msvc\AuroraDAW.sln`，把 `AuroraDesktop` 設為啟動專案後按 F5。
 
+## 安裝程式（M7a）
+
+另外安裝 [Inno Setup 6](https://jrsoftware.org/isdl.php)（CI 用 6.7.1）後，**重新執行一次** `cmake --preset windows-msvc`（讓 CMake 找到 `ISCC.exe`），再：
+
+```powershell
+cmake --build --preset windows-release --target aurora_installer
+# 產生 build\windows-msvc\installer\AURORA-Setup-<版本>-x64.exe
+pwsh packaging\windows\test-installer.ps1 -Setup (Get-Item build\windows-msvc\installer\AURORA-Setup-*-x64.exe)
+```
+
+沒裝 Inno Setup 時設定階段會顯示「Inno Setup 6 not found」，`aurora_installer` 目標不存在，其他建置不受影響。`test-installer.ps1` 會靜默安裝到暫存資料夾、跑一次安裝後的冒煙測試、再靜默移除，CI 每次都會跑。
+
+不想自己建置的話，可以直接下載 CI 產生的安裝程式：PR 或 main 的 Windows build 頁面最下方 Artifacts 裡的 `AURORA-Setup-windows-x64-…`（zip 內就是安裝程式）。
+
 ## 冒煙測試
 
 ```powershell
@@ -92,6 +106,14 @@ echo $LASTEXITCODE   # 0 表示成功
 5. 先匯入一首歌，再按 R 錄音：錄音時歌會照常播放（可以跟著唱）；錄好後兩軌一起播。
 6. 存檔後在檔案總管打開專案的 `audio` 資料夾，錄好的 WAV 在裡面。
 7. 錄音時聽不到自己的聲音是預期行為（沒有輸入監聽，避免喇叭回授）。
+
+## M7a 驗收步驟（安裝程式）
+
+1. 下載並執行 `AURORA-Setup-<版本>-x64.exe`。Windows 可能顯示「Windows 已保護您的電腦／未知的發行者」，這是因為安裝程式沒有程式碼簽章：按「其他資訊」→「仍要執行」。
+2. 安裝精靈：第一頁可選只為自己安裝（預設，不需要管理員）或所有使用者；接著是 AGPL 授權頁、安裝位置、可勾選「建立桌面捷徑」。完成後勾著「Launch AURORA」按 Finish，AURORA 會開啟。
+3. 開始選單搜尋「AURORA」可以找到並開啟；安裝資料夾裡有 `LICENSE.txt`、`THIRD_PARTY_LICENSES.md`、`SOURCE.txt`（原始碼網址）。
+4. AURORA 開著時再執行一次同一個（或更新的）安裝程式：會提示先關閉 AURORA，然後覆蓋安裝，開始選單只有一個 AURORA。
+5. 「設定 > 應用程式」找到 AURORA，解除安裝：程式資料夾與捷徑消失；之前存的專案、`%APPDATA%\AURORA` 的設定與外掛清單仍在。
 
 ## 常見問題
 

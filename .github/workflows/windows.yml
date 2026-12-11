@@ -29,6 +29,11 @@ jobs:
           git --version
           & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName
 
+      # Pinned Inno Setup version for the installer (M7a). Inno Setup is a
+      # build tool only; see docs/THIRD_PARTY_LICENSES.md.
+      - name: Install Inno Setup 6.7.1
+        run: choco install innosetup --version=6.7.1 --no-progress -y
+
       - name: Configure
         run: cmake --preset windows-msvc
 
@@ -51,6 +56,24 @@ jobs:
           }
           Write-Host "AURORA exited with code $($p.ExitCode)"
           if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
+
+      - name: Build installer
+        run: cmake --build --preset windows-release --target aurora_installer
+
+      - name: Installer test (install, run installed app, uninstall)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem build/windows-msvc/installer/AURORA-Setup-*-x64.exe
+          if ($setup.Count -ne 1) { throw "Expected exactly one installer, found $($setup.Count)" }
+          ./packaging/windows/test-installer.ps1 -Setup $setup[0].FullName -InstallDir "$env:RUNNER_TEMP\AURORA-installer-test"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: AURORA-Setup-windows-x64-${{ github.sha }}
+          path: build/windows-msvc/installer/AURORA-Setup-*-x64.exe
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Upload AURORA.exe
         uses: actions/upload-artifact@v7

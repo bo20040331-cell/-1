@@ -1,0 +1,59 @@
+name: iPadOS build check
+
+# Nobody on the project has a Mac, and nobody has run AURORA on an iPad yet.
+# This only proves the app compiles for iPad (arm64 device, unsigned) and
+# that an unsigned .ipa can be packed (M7c). It does not run anything.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: iPadOS (Xcode, arm64 device, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Tool versions
+        run: |
+          cmake --version
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i ios
+
+      - name: Configure
+        run: cmake --preset ios
+
+      - name: Build
+        run: cmake --build --preset ios --parallel
+
+      - name: Pack unsigned .ipa
+        run: |
+          app="build/ios/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.app"
+          [ -x "$app/AURORA" ] || { echo "AURORA.app not found at $app"; find build/ios -name "*.app" -maxdepth 8; exit 1; }
+          plutil -p "$app/Info.plist" | grep -E "CFBundleIdentifier|CFBundleSupportedPlatforms|MinimumOSVersion|UIDeviceFamily|NSMicrophoneUsageDescription" -A2
+          # Must be an iPhoneOS (device) build for iPad, not a simulator or Mac build.
+          plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist" | grep -qx iPhoneOS || { echo "Not an iPhoneOS device build"; exit 1; }
+          plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | grep -qx '\[2\]' || { echo "UIDeviceFamily is not iPad only"; exit 1; }
+          lipo -archs "$app/AURORA"
+          version=$(grep -m1 -E "^\s*VERSION [0-9]" CMakeLists.txt | awk '{print $2}')
+          packaging/ios/make-ipa.sh "$app" "$version" build/ios/installer
+
+      - name: Upload unsigned .ipa
+        uses: actions/upload-artifact@v7
+        with:
+          name: AURORA-iPadOS-unsigned-${{ github.sha }}
+          path: build/ios/installer/AURORA-*-iPadOS-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

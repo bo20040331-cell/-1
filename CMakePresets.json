@@ -36,6 +36,23 @@
       }
     },
     {
+      "name": "ios",
+      "displayName": "iPadOS (Xcode, device arm64, unsigned) - CI build check only; not verified on an iPad",
+      "generator": "Xcode",
+      "binaryDir": "${sourceDir}/build/ios",
+      "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "16.0",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "AURORA_BUILD_TESTS": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
       "name": "linux-dev",
       "displayName": "Linux (Ninja) - cloud dev check only, not a supported platform",
       "generator": "Ninja",
@@ -64,6 +81,19 @@
     {
       "name": "macos",
       "configurePreset": "macos"
+    },
+    {
+      "name": "ios",
+      "configurePreset": "ios",
+      "configuration": "Release",
+      "targets": [
+        "AuroraDesktop"
+      ],
+      "nativeToolOptions": [
+        "-sdk",
+        "iphoneos",
+        "CODE_SIGNING_ALLOWED=NO"
+      ]
     },
     {
       "name": "linux-dev",

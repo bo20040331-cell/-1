@@ -15,6 +15,12 @@
 
 nlohmann/json 單一標頭內含 Hedley 巨集（CC0-1.0）與 Grisu2 浮點數輸出演算法（MIT，Florian Loitsch），授權皆與 AGPL-3.0 相容。
 
+## 建置與打包工具（不屬於 AURORA 程式本身）
+
+| 工具 | 版本（鎖定） | 授權 | 用途 | 隨程式散布 | 與 AGPL-3.0 相容 |
+|---|---|---|---|---|---|
+| [Inno Setup](https://jrsoftware.org/isinfo.php) | 6.7.1（CI 以 `choco install innosetup --version=6.7.1` 安裝） | Inno Setup License（允許免費用於商業與非商業用途） | 產生 Windows 安裝程式（M7a） | 安裝程式外殼（解壓與安裝程式碼）包在 `AURORA-Setup-*.exe` 裡，但不與 AURORA.exe 連結；AURORA.exe 與它是並列散布的獨立程式 | 是（不是 AURORA 的衍生作品，不受 AGPL 影響，也不限制 AURORA 的授權） |
+
 ## Tracktion Engine v3.2.0 內附程式碼
 
 版本即 Tracktion Engine v3.2.0 所附的版本。Tracktion 在三個位置放了第三方程式碼，以下分開列出。
