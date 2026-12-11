@@ -1,0 +1,17 @@
+# aurora_agent_daw: the agent's tools for a real AURORA project. Each
+# modifying tool builds an existing command (project, track, mixer), so AI
+# changes are validated and undone like any other change. Uses EditSession's
+# API only; no Tracktion include (AGENTS.md §12). Needs AURORA_BUILD_APP.
+
+add_library(aurora_agent_daw STATIC
+    include/aurora/agent/DawTools.h
+    src/DawTools.cpp)
+add_library(aurora::agent_daw ALIAS aurora_agent_daw)
+
+target_include_directories(aurora_agent_daw PUBLIC include)
+target_link_libraries(aurora_agent_daw PUBLIC
+    aurora::agent
+    aurora::engine)
+target_compile_features(aurora_agent_daw PUBLIC cxx_std_20)
+aurora_set_warnings(aurora_agent_daw)
+set_target_properties(aurora_agent_daw PROPERTIES FOLDER "core")

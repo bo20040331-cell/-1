@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// M6a: the offline rule-based parser turns Chinese and English sentences into plans.
+
+#include "aurora/agent/RuleBasedIntentParser.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+using namespace aurora;
+using agent::Json;
+using core::Result;
+
+namespace
+{
+    /** A registry with the named tools (their commands are never built here). */
+    agent::ToolRegistry registryWith (std::initializer_list<const char*> names)
+    {
+        agent::ToolRegistry r;
+        for (auto name : names)
+        {
+            agent::Tool t;
+            t.spec.name = name;
+            t.makeCommand = [] (const Json&, std::unique_ptr<commands::Command>&) { return Result::ok(); };
+            REQUIRE (r.add (std::move (t)).wasOk());
+        }
+        return r;
+    }
+
+    const agent::ToolRegistry& allTools()
+    {
+        static const auto r = registryWith ({ "set_tempo", "set_time_signature", "rename_project", "set_master_volume",
+                                              "add_track", "delete_track", "set_track_mute", "set_track_solo",
+                                              "set_track_volume", "add_effect" });
+        return r;
+    }
+
+    agent::Plan parse (const std::string& text, const agent::ToolRegistry& tools = allTools())
+    {
+        agent::Plan plan;
+        const auto r = agent::RuleBasedIntentParser().parse (text, tools, plan);
+        INFO (text << " -> " << r.getError());
+        REQUIRE (r.wasOk());
+        return plan;
+    }
+
+    std::string failure (const std::string& text, const agent::ToolRegistry& tools = allTools())
+    {
+        agent::Plan plan;
+        const auto r = agent::RuleBasedIntentParser().parse (text, tools, plan);
+        INFO (text);
+        REQUIRE (r.failed());
+        return r.getError();
+    }
+
+    void requireStep (const agent::Plan& plan, std::size_t index, const std::string& tool, const Json& args)
+    {
+        REQUIRE (plan.steps.size() > index);
+        CHECK (plan.steps[index].tool == tool);
+        CHECK (plan.steps[index].arguments == args);
+        CHECK_FALSE (plan.steps[index].explanation.empty());
+    }
+}
+
+TEST_CASE ("Parser: tempo", "[agent][parser]")
+{
+    requireStep (parse ("把速度设为 120"), 0, "set_tempo", { { "bpm", 120.0 } });
+    requireStep (parse ("速度改成一百二十八"), 0, "set_tempo", { { "bpm", 128.0 } });
+    requireStep (parse ("Set the tempo to 90.5 BPM"), 0, "set_tempo", { { "bpm", 90.5 } });
+    requireStep (parse ("速度快一点"), 0, "set_tempo", { { "change_bpm", 5.0 } });
+    requireStep (parse ("速度放慢 10"), 0, "set_tempo", { { "change_bpm", -10.0 } });
+    requireStep (parse ("速度提高到 130"), 0, "set_tempo", { { "bpm", 130.0 } });
+    requireStep (parse ("a bit faster tempo"), 0, "set_tempo", { { "change_bpm", 5.0 } });
+}
+
+TEST_CASE ("Parser: time signature", "[agent][parser]")
+{
+    requireStep (parse ("拍号改成 3/4"), 0, "set_time_signature", { { "numerator", 3 }, { "denominator", 4 } });
+    requireStep (parse ("改成八六拍"), 0, "set_time_signature", { { "numerator", 6 }, { "denominator", 8 } });
+    requireStep (parse ("set the time signature to 6/8"), 0, "set_time_signature", { { "numerator", 6 }, { "denominator", 8 } });
+}
+
+TEST_CASE ("Parser: tracks by number, Chinese numbers and names", "[agent][parser]")
+{
+    requireStep (parse ("把第二轨静音"), 0, "set_track_mute", { { "track", 2 }, { "muted", true } });
+    requireStep (parse ("取消第 3 条轨的静音"), 0, "set_track_mute", { { "track", 3 }, { "muted", false } });
+    requireStep (parse ("mute track 4"), 0, "set_track_mute", { { "track", 4 }, { "muted", true } });
+    requireStep (parse ("unmute track 4"), 0, "set_track_mute", { { "track", 4 }, { "muted", false } });
+    requireStep (parse ("独奏第十二轨"), 0, "set_track_solo", { { "track", 12 }, { "solo", true } });
+    requireStep (parse ("只听轨道 1"), 0, "set_track_solo", { { "track", 1 }, { "solo", true } });
+    requireStep (parse ("unsolo track 1"), 0, "set_track_solo", { { "track", 1 }, { "solo", false } });
+    requireStep (parse ("把“Vocal”轨静音"), 0, "set_track_mute", { { "track_name", "Vocal" }, { "muted", true } });
+    requireStep (parse ("mute track \"Lead Guitar\""), 0, "set_track_mute", { { "track_name", "Lead Guitar" }, { "muted", true } });
+    requireStep (parse ("删除第一轨"), 0, "delete_track", { { "track", 1 } });
+    requireStep (parse ("delete track 2"), 0, "delete_track", { { "track", 2 } });
+}
+
+TEST_CASE ("Parser: adding tracks", "[agent][parser]")
+{
+    const auto two = parse ("加两条乐器轨");
+    REQUIRE (two.steps.size() == 2);
+    requireStep (two, 1, "add_track", { { "kind", "instrument" } });
+
+    requireStep (parse ("新建一条音轨"), 0, "add_track", { { "kind", "audio" } });
+    requireStep (parse ("add an instrument track"), 0, "add_track", { { "kind", "instrument" } });
+    CHECK (parse ("add 3 tracks").steps.size() == 3);
+    CHECK_FALSE (failure ("加一百条轨").empty());   // too many at once
+}
+
+TEST_CASE ("Parser: master and track volume", "[agent][parser]")
+{
+    requireStep (parse ("总音量调小一点"), 0, "set_master_volume", { { "change_db", -3.0 } });   // "一点" is not the number one
+    requireStep (parse ("总音量调大 2 dB"), 0, "set_master_volume", { { "change_db", 2.0 } });
+    requireStep (parse ("总音量调到 -6 dB"), 0, "set_master_volume", { { "db", -6.0 } });
+    requireStep (parse ("主音量调到负十"), 0, "set_master_volume", { { "db", -10.0 } });
+    requireStep (parse ("make the master quieter"), 0, "set_master_volume", { { "change_db", -3.0 } });
+
+    requireStep (parse ("把第二轨调小声"), 0, "set_track_volume", { { "track", 2 }, { "change_db", -3.0 } });
+    requireStep (parse ("把第二轨音量调到 -12"), 0, "set_track_volume", { { "track", 2 }, { "db", -12.0 } });
+}
+
+TEST_CASE ("Parser: several parts, and later parts reuse the track", "[agent][parser]")
+{
+    const auto plan = parse ("把第二轨调小声、加一点混响，然后把速度设为 100");
+    REQUIRE (plan.steps.size() == 3);
+    requireStep (plan, 0, "set_track_volume", { { "track", 2 }, { "change_db", -3.0 } });
+    requireStep (plan, 1, "add_effect", { { "track", 2 }, { "effect", "reverb" } });
+    requireStep (plan, 2, "set_tempo", { { "bpm", 100.0 } });
+    CHECK (plan.request == "把第二轨调小声、加一点混响，然后把速度设为 100");
+    CHECK (plan.summary.find ("；") != std::string::npos);
+
+    const auto en = parse ("Mute track 2 and solo track 3, then set the tempo to 90");
+    REQUIRE (en.steps.size() == 3);
+    requireStep (en, 0, "set_track_mute", { { "track", 2 }, { "muted", true } });
+    requireStep (en, 1, "set_track_solo", { { "track", 3 }, { "solo", true } });
+    requireStep (en, 2, "set_tempo", { { "bpm", 90.0 } });
+}
+
+TEST_CASE ("Parser: renaming the project", "[agent][parser]")
+{
+    requireStep (parse ("把项目改名为夏天"), 0, "rename_project", { { "name", "夏天" } });
+    requireStep (parse ("项目名字改成“夏天 Demo”"), 0, "rename_project", { { "name", "夏天 Demo" } });
+    requireStep (parse ("rename the project to Summer Song"), 0, "rename_project", { { "name", "Summer Song" } });
+}
+
+TEST_CASE ("Parser: refuses what it does not understand or cannot do", "[agent][parser]")
+{
+    // Unknown sentence: a Chinese message for a Chinese request, English otherwise.
+    CHECK (failure ("帮我写一首歌").find ("听不懂") != std::string::npos);
+    CHECK (failure ("write me a song").find ("don't understand") != std::string::npos);
+    CHECK (failure ("").find ("Type") != std::string::npos);
+
+    // A track action without a track.
+    CHECK (failure ("静音").find ("哪一轨") != std::string::npos);
+
+    // Removing an effect must never turn into deleting the track.
+    CHECK (failure ("去掉第二轨的混响").find ("效果器") != std::string::npos);
+
+    // Deleting a whole track only when the sentence says exactly that.
+    for (const auto* text : { "把第二轨上的人声去掉", "别删第二轨", "不要删除第二轨", "先别删第 2 轨",
+                              "删掉第二轨的最后一段", "remove the vocal from track 2", "don't delete track 2",
+                              "do not remove track 2" })
+    {
+        INFO (text);
+        const auto why = failure (text);
+        CHECK ((why.find ("明确") != std::string::npos || why.find ("plainly") != std::string::npos));
+    }
+
+    for (const auto* text : { "删除第二轨", "请把第二轨删掉", "删掉第 2 条音轨吧", "把“鼓”轨删除", "delete track 2",
+                              "please remove track 3", "Delete the track 4" })
+    {
+        INFO (text);
+        CHECK (parse (text).steps.at (0).tool == "delete_track");
+    }
+
+    // Huge numbers never overflow: they become values the checks refuse.
+    CHECK (parse ("把第 99999999999999 轨静音").steps.at (0).arguments["track"].get<double>() <= 1.0e9);
+    CHECK_FALSE (failure ("加 99999999999 条轨").empty());
+    CHECK_FALSE (failure ("拍号改成 99999999999/4").empty());
+
+    // A tool the registry lacks (e.g. the mixer is not merged yet).
+    const auto noMixer = registryWith ({ "set_tempo", "set_track_mute" });
+    CHECK (failure ("把第二轨调小声", noMixer).find ("还不能") != std::string::npos);
+    CHECK (failure ("add a reverb to track 2", noMixer).find ("cannot") != std::string::npos);
+}
+
+TEST_CASE ("Parser: examples it shows are understood", "[agent][parser]")
+{
+    for (bool chinese : { true, false })
+        for (const auto& example : agent::RuleBasedIntentParser::examples (chinese))
+            CHECK_FALSE (parse (example).steps.empty());
+}

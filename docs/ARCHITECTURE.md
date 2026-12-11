@@ -29,6 +29,16 @@ aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯�
 ├── TrackCommands                       Add／DeleteTrack（音訊或樂器音軌）、SetTrackFlag（靜音／獨奏），可 Undo
 └── MixerCommands                       SetMasterVolumeCommand
 
+aurora_agent_daw (core/agent/daw)       AI 助手操作真正專案的工具（M6a）：get_project 與 8 個修改工具，
+                                        每個修改工具都只是建立既有的命令（Project／Track／Mixer），只用 EditSession 的公開介面
+                                        （見 AI_AGENT.md）
+
+aurora_agent (core/agent)               純 C++20＋nlohmann/json，AI 助手核心（M6a）
+├── ToolRegistry                        工具清單：名稱、說明、參數規格（可輸出 JSON Schema）、參數檢查
+├── Plan                                一次請求的步驟清單（可轉成／讀自 JSON）
+├── Agent                               檢查 → 使用者同意 → 在一個 CommandBus 交易中執行（一次 Undo）→ 可撤銷
+└── RuleBasedIntentParser               不需要 AI 模型的離線規則解析：中文／英文一句話 → Plan
+
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
 ├── ProjectCommands                     SetTempo／SetTimeSignature／RenameProject
@@ -45,14 +55,14 @@ aurora_foundation (core/foundation)     純 C++20
 ├── BuildInfo                           版本與鎖定的相依版本
 └── Result                              成功／失敗＋原因
 
-aurora_tests (tests)                    Catch2，純 C++ 模組的測試（不需 JUCE）
+aurora_tests (tests)                    Catch2，純 C++ 模組的測試（不需 JUCE），含 AI 助手核心與規則解析
 aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine 測 EditSession 與命令（離線渲染，不需音訊裝置）
 ```
 
-相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`。
+相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`；AI 助手：`core/agent/daw → core/engine＋core/agent → core/commands`（`core/agent` 本身不依賴 engine 與 JUCE）。
 
 - **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭完全不出現 Tracktion 型別：`EngineHost` 與 `EditSession` 以不透明的 `Impl` 持有 Tracktion 物件（定義在 `.cpp`；`src/EngineHostImpl.h` 只有前置宣告），對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
-- **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
+- **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project`、`core/agent` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
 - JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。
 
 ## Command API
@@ -76,7 +86,7 @@ UI 不直接改 `ProjectSettings`；之後的 AI Agent 也只能送出 Command�
 
 - **Tracktion Engine 只透過包裝層使用。** `EngineHost` 建立引擎，`EditSession` 包裝 Edit；UI 只呼叫這兩個類別。
 - **能不依賴 JUCE 的程式放在 `core/`，保持純 C++。** 測試快，也方便日後給 iPad 共用。
-- **JSON 使用 nlohmann/json**（MIT），只在 `core/project` 內部使用，不出現在公開標頭。
+- **JSON 使用 nlohmann/json**（MIT）。`core/project` 只在內部使用；`core/agent` 的公開標頭用它表示工具參數與計畫（AI 用戶端與 MCP 都以 JSON 溝通，見 AI_AGENT.md）。
 - **路徑一律以 UTF-8 轉換**（`ProjectFile::pathFromUtf8`），避免 Windows 上中文路徑變成亂碼。
 - **相依套件以 CMake FetchContent 下載並鎖定版本**（`cmake/AuroraDependencies.cmake`）。
 - **MSVC 使用靜態執行階段（/MT）**，與 Tracktion Engine 官方範例一致。
