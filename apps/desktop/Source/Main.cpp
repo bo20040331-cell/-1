@@ -404,6 +404,57 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
             }
 
+            // M3g: tempo changes from the ruler's menu; clips stay on their bars; each change one undo step.
+            {
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+                check (commands.invokeDirectly (AppController::addInstrumentTrackCommand, false), "instrument track for tempo");
+                const auto track = arrange.getContent().tracks.at (0).trackId;
+                check (controller->createMidiClip (track, 8.0).wasOk(), "clip at bar 5 (8 s at 120 BPM)");
+                const auto clip = controller->getOpenMidiClip();
+
+                auto menuHas = [] (const juce::PopupMenu& menu, const juce::String& start)
+                {
+                    for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                        if (it.getItem().text.startsWith (start) && it.getItem().isEnabled)
+                            return true;
+                    return false;
+                };
+                check (menuHas (arrange.makeTempoMenu (8.1), "Add Tempo Change at Bar 5")
+                         && ! menuHas (arrange.makeTempoMenu (1.0), "Add Tempo Change at Bar"), "ruler menu offers a tempo change from bar 2 on");
+
+                check (controller->addTempoChange (8.0, 60.0).wasOk() && arrange.getContent().tempoChanges.size() == 1
+                         && document->getCommandBus().getUndoDescription() == "Add Tempo Change", "add a tempo change at bar 3 (60 BPM)");
+                check (std::abs (editSession->findMidiClip (clip)->startSeconds - 12.0) < 1.0e-6
+                         && std::abs (arrange.getTempoMap().beatsToSeconds (16.0) - 12.0) < 1.0e-6, "the clip stays at bar 5, now at 12 s");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-tempo.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (arrange.createComponentSnapshot (arrange.getLocalBounds()), out);
+                    }
+                }
+                check (menuHas (arrange.makeTempoMenu (4.0), "Change Tempo at Bar 3")
+                         && menuHas (arrange.makeTempoMenu (4.0), "Delete Tempo Change at Bar 3"), "ruler menu on the marker: change, delete");
+                check (controller->changeTempoChange (0, 240.0).wasOk()
+                         && std::abs (editSession->findMidiClip (clip)->startSeconds - 6.0) < 1.0e-6, "change it to 240 BPM: the clip follows");
+                check (controller->addTempoChange (8.0, 100.0).failed() && arrange.getContent().tempoChanges.size() == 1,
+                       "a second change at the same bar is refused");
+                check (controller->deleteTempoChange (0).wasOk() && arrange.getContent().tempoChanges.empty()
+                         && std::abs (editSession->findMidiClip (clip)->startSeconds - 8.0) < 1.0e-6, "delete it: back to 8 s");
+                check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tempoChanges.size() == 1
+                         && std::abs (editSession->findMidiClip (clip)->startSeconds - 6.0) < 1.0e-6, "undo the delete");
+
+                check (document->getCommandBus().getNumUndoSteps() == steps + 4, "each tempo edit is one undo step");
+                for (int i = 0; i < 4; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo tempo edits");
+                check (editSession->getNumAudioTracks() == 0 && document->getSettings().tempoChanges.empty(), "undo back to no tempo changes");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");

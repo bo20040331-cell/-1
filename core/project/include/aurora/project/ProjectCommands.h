@@ -24,6 +24,26 @@ private:
     double newTempo, oldTempo = 0.0;
 };
 
+/** Replaces the tempo changes after the start (add, change, delete one or
+    several at once). Command name: "set_tempo_changes". */
+class SetTempoChangesCommand final : public commands::Command
+{
+public:
+    SetTempoChangesCommand (ProjectSettings& target, std::vector<TempoChange> newChanges,
+                            std::string description = "Change Tempo Changes");
+
+    std::string getName() const override        { return "set_tempo_changes"; }
+    std::string getDescription() const override { return description; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    ProjectSettings& settings;
+    std::vector<TempoChange> newChanges, oldChanges;
+    std::string description;
+};
+
 /** Changes the time signature. Command name: "set_time_signature". */
 class SetTimeSignatureCommand final : public commands::Command
 {

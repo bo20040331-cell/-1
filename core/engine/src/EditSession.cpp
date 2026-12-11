@@ -383,8 +383,37 @@ void EditSession::applySettings (const project::ProjectSettings& settings)
 {
     auto& tempos = impl->edit->tempoSequence;
 
-    if (auto* tempo = tempos.getTempo (0); tempo != nullptr && ! juce::exactlyEqual (tempo->getBpm(), settings.tempoBpm))
-        tempo->setBpm (settings.tempoBpm);
+    // The tempo map: the start tempo, then a step to each change. Rebuilt only
+    // when it differs, keeping every clip and automation point on its beat
+    // (Tracktion's remapper), as a tempo change in any DAW keeps clips on their bars.
+    // Tracktion plays 20-300 BPM; faster project tempos play at 300 (as before M3g).
+    auto playable = [] (double bpm) { return juce::jlimit (te::TempoSetting::minBPM, te::TempoSetting::maxBPM, bpm); };
+    std::vector<project::TempoChange> wanted { { 0.0, playable (settings.tempoBpm) } };
+    for (const auto& c : settings.tempoChanges)
+        wanted.push_back ({ c.beat, playable (c.bpm) });
+
+    bool same = tempos.getNumTempos() == (int) wanted.size();
+    for (int i = 0; same && i < tempos.getNumTempos(); ++i)
+    {
+        auto* t = tempos.getTempo (i);
+        same = juce::exactlyEqual (t->getStartBeat().inBeats(), wanted[(size_t) i].beat)
+            && juce::exactlyEqual (t->getBpm(), wanted[(size_t) i].bpm)
+            && (i == tempos.getNumTempos() - 1 || juce::exactlyEqual (t->getCurve(), 1.0f));   // 1 = step to the next
+    }
+
+    if (! same)
+    {
+        te::EditTimecodeRemapperSnapshot remapper;
+        remapper.savePreChangeState (*impl->edit);
+
+        for (int i = tempos.getNumTempos(); --i >= 1;)
+            tempos.removeTempo (i, false);
+        tempos.getTempo (0)->set (te::BeatPosition(), wanted[0].bpm, 1.0f, false);
+        for (size_t i = 1; i < wanted.size(); ++i)
+            tempos.insertTempo (te::BeatPosition::fromBeats (wanted[i].beat), wanted[i].bpm, 1.0f);
+
+        remapper.remapEdit (*impl->edit);
+    }
 
     if (auto* sig = tempos.getTimeSig (0); sig != nullptr
          && (sig->numerator.get() != settings.timeSignature.numerator

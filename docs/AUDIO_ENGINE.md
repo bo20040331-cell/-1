@@ -21,6 +21,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **內容變更只經由 Command。** `insertAudioClip`／`removeAudioClip` 只由命令呼叫，因此匯入可 Undo/Redo，之後 AI 也只能送命令。
 - **Undo 只用 AURORA 的 `CommandBus`。** Edit 建立時只保留 1 層 Tracktion Undo，每次變更後清空，避免兩套 Undo 互相干擾。
 - **Tempo、拍號以 `ProjectSettings` 為準。** `AppController` 在專案每次變更（含 Undo/Redo）後呼叫 `applySettings`，把值複製到 Edit。
+- **Tempo 變化（M3g）。** `applySettings` 把開頭 Tempo 與 `tempoChanges` 寫成 Tracktion 的 Tempo 序列：每一段是跳變（Tracktion 的 curve = 1），不是漸變。只有和目前序列不同時才重建；重建前後用 Tracktion 的 `EditTimecodeRemapperSnapshot`，讓每個片段與自動化點留在原本的拍上（音訊片段只移動，不變速），和一般 DAW 改 Tempo 時片段留在小節上一樣。Undo 把 Tempo 改回去，片段也回到原來的時間。Tracktion 一拍是拍號分母的音符，`project::TempoMap`（純 C++，給畫面用）照同樣的規則換算拍與秒，測試確認兩者一致。Tracktion 播放 20–300 BPM，專案中更快的 Tempo 以 300 播放（M3g 之前就是如此）。
 - **開著的 Edit 一律使用絕對路徑；只有寫出去的 `edit.tracktionedit` 使用相對路徑。** 細節見 PROJECT_FORMAT.md。
 - **存檔與開檔（`ProjectContent`）**：`saveContent` 在 Edit 狀態的**副本**上改寫路徑、複製聲音（相同內容沿用）、原子寫入 `edit.tracktionedit`，開著的 Edit 完全不變，所以存檔不需要經過 CommandBus；`loadContent` 先讀成新的 Edit（相對路徑轉成絕對路徑），成功才停止並換掉舊的，失敗時舊的照常播放；`writeSnapshot` 寫自動存檔用的副本（絕對路徑、不複製、不改目前的 Edit）。
 - **總音量**：Tracktion Edit 的 master volume 外掛。新 Edit 從 0 dB 開始（`defaultMasterVolumedB = 0`）。值存在 `edit.tracktionedit` 裡，所以隨專案存檔、開檔。只由 `SetMasterVolumeCommand` 修改。
@@ -44,7 +45,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
 
-- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
+- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步（M3g：`tests/engine/TempoTests.cpp` 另外確認 Tempo 變化後引擎的拍↔秒與 `TempoMap` 相同、6/8 一拍是八分音符、加入與 Undo Tempo 變化時 MIDI 與音訊片段留在原本的拍上並在新的時間發聲、存檔重開後 Tempo 變化還在、版本 2 專案開啟後沒有 Tempo 變化）、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
 - **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
 - **片段編輯**（`ClipEditTests.cpp`，M2b）：移動（含換音軌）後以離線渲染確認聲音跟著走、修剪後剪掉的部分無聲、超出檔案範圍被拒絕、分割後聲音不缺且 Redo 保持 id、刪除與 Undo、拖入到指定音軌、存檔重開後位置與檔案內起點不變、放回已滿的音軌失敗且不改任何東西。
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。

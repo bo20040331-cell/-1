@@ -13,7 +13,8 @@
 | **M2a** | 多軌時間軸：新增／刪除音軌、Mute／Solo（可 Undo）、波形、縮放、播放線 | 完成，已合併（PR #7）；開發者同意合併 |
 | **M2b** | 片段拖曳移動、修剪、分割、刪除；把檔案拖進時間軸 | 完成，已合併（PR #8）；開發者同意合併 |
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
-| **M3b** | 力度、量化、點音符試聽、框選 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3g** | Tempo 變化（專案格式版本 3 與遷移、時間軸尺規上新增／修改／刪除） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M3c | MIDI 檔匯入匯出、Tempo 變化 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
@@ -82,3 +83,8 @@
 - 驗證方式：雲端 Linux 編譯、91 個測試（M3a 的 89 個＋量化測試＋用虛擬音效卡確認試聽發聲的測試）、冒烟測試（改力度、量化與 Undo、全選）。尚未在開發者的 Windows 電腦上實機試用（試聽聲音與拖動手感只能實機確認）。
 - 刻意未做：複製貼上、量化長度與強度、MIDI 鍵盤輸入。
 
+## M3g 交付紀錄
+
+- 已完成：`ProjectSettings::tempoChanges`（跳變，依拍）、`validateTempoChanges`、`SetTempoChangesCommand`（可復原）、`project::TempoMap`；專案格式版本 3（`project.tempo_changes`），版本 1／2 開啟時遷移；`EditSession::applySettings` 寫成 Tracktion 的 Tempo 序列，片段留在原本的拍上；Arrange 的尺規、格線、貼齊、雙擊建立片段、MIDI 音符縮圖都照 Tempo 變化畫；在尺規按右鍵新增（第 2 小節起）、修改、刪除 Tempo 變化，各一個 Undo 步驟。
+- 驗證方式：雲端 Linux 編譯、99 個測試（M3b 的 92 個＋格式版本 2→3 遷移、`tempo_changes` 欄位檢查、命令驗證與 Undo/Redo、`TempoMap` 換算、引擎的 Tempo 序列與 `TempoMap` 一致、Tempo 變化後片段在新的時間發聲與 Undo、存檔重開）、冒烟測試（尺規選單、新增、修改、同一小節第二個變化被拒絕、刪除、Undo，片段時間跟著變），並看過尺規的畫面截圖。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：漸變（Ramp）、拖動 Tempo 標記、拍號變化、Tempo 變化寫進 MIDI 檔匯出（M3c 的 PR #14 目前只寫開頭 Tempo，兩個都合併後再補）。

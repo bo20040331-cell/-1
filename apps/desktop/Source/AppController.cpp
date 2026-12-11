@@ -95,6 +95,20 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::uint64 track, double start) { (void) importFiles (files, track, start); };
+    arrange.onAddTempoChange = [this] (double beat)
+    {
+        const auto& s = document.getSettings();
+        askForTempo ("Add Tempo Change", project::TempoMap (s).bpmAtBeat (beat),
+                     [this, beat] (double bpm) { (void) addTempoChange (beat, bpm); });
+    };
+    arrange.onEditTempoChange = [this] (int index)
+    {
+        const auto& changes = document.getSettings().tempoChanges;
+        if (index >= 0 && index < (int) changes.size())
+            askForTempo ("Change Tempo", changes[(size_t) index].bpm,
+                         [this, index] (double bpm) { (void) changeTempoChange (index, bpm); });
+    };
+    arrange.onDeleteTempoChange = [this] (int index) { (void) deleteTempoChange (index); };
     arrange.onPositionClicked = [this] (double seconds)
     {
         if (session.isRecording())
@@ -210,6 +224,7 @@ TimelineContent AppController::makeTimelineContent() const
 
     const auto& s = document.getSettings();
     content.tempoBpm = s.tempoBpm;
+    content.tempoChanges = s.tempoChanges;
     content.beatsPerBar = s.timeSignature.numerator;
     content.beatUnit = s.timeSignature.denominator;
     return content;
@@ -509,6 +524,74 @@ core::Result AppController::importFiles (const juce::StringArray& paths, engine:
 }
 
 //==============================================================================
+core::Result AppController::setTempoChanges (std::vector<project::TempoChange> changes, const juce::String& description)
+{
+    finishPendingEdit();
+    if (session.isRecording())
+    {
+        const auto refused = core::Result::fail ("Stop recording before changing the tempo");
+        reportResult (refused, {});
+        return refused;
+    }
+
+    const auto result = document.execute (std::make_unique<project::SetTempoChangesCommand> (
+        document.getSettingsForCommands(), std::move (changes), description.toStdString()));
+    reportResult (result, description);
+    refreshViews();
+    return result;
+}
+
+core::Result AppController::addTempoChange (double beat, double bpm)
+{
+    auto changes = document.getSettings().tempoChanges;
+    changes.push_back ({ beat, bpm });
+    std::sort (changes.begin(), changes.end(), [] (const auto& a, const auto& b) { return a.beat < b.beat; });
+    return setTempoChanges (std::move (changes), "Add Tempo Change");
+}
+
+core::Result AppController::changeTempoChange (int index, double bpm)
+{
+    auto changes = document.getSettings().tempoChanges;
+    if (index < 0 || index >= (int) changes.size())
+        return core::Result::fail ("No such tempo change");
+    changes[(size_t) index].bpm = bpm;
+    return setTempoChanges (std::move (changes), "Change Tempo");
+}
+
+core::Result AppController::deleteTempoChange (int index)
+{
+    auto changes = document.getSettings().tempoChanges;
+    if (index < 0 || index >= (int) changes.size())
+        return core::Result::fail ("No such tempo change");
+    changes.erase (changes.begin() + index);
+    return setTempoChanges (std::move (changes), "Delete Tempo Change");
+}
+
+void AppController::askForTempo (const juce::String& title, double initialBpm, std::function<void (double)> done)
+{
+    if (suppressDialogs)
+        return;   // smoke test: it calls addTempoChange() and friends directly
+
+    auto* window = new juce::AlertWindow (title, "Tempo in BPM (" + juce::String (project::formatTempo (project::limits::minTempoBpm))
+                                                     + " to " + juce::String (project::formatTempo (project::limits::maxTempoBpm)) + "):",
+                                          juce::MessageBoxIconType::NoIcon, &view);
+    window->addTextEditor ("bpm", juce::String (project::formatTempo (initialBpm)));
+    window->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([this, window, done] (int button)
+    {
+        const auto text = window->getTextEditorContents ("bpm").trim();
+        if (button != 1)
+            return;
+        if (text.isEmpty() || ! text.containsOnly ("0123456789.") || text.indexOfChar ('.') != text.lastIndexOfChar ('.'))
+        {
+            view.showStatusMessage ("Tempo must be a number", true);
+            return;
+        }
+        done (text.getDoubleValue());
+    }), true);   // deleted when dismissed
+}
+
 void AppController::setTempoFromText (const juce::String& text)
 {
     const auto trimmed = text.trim();

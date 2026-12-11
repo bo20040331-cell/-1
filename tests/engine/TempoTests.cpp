@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// M3g: tempo changes in the Edit.
+
+#include "aurora/commands/CommandBus.h"
+#include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/EditSession.h"
+#include "aurora/engine/MidiCommands.h"
+#include "aurora/engine/TrackCommands.h"
+#include "aurora/project/ProjectCommands.h"
+#include "aurora/project/ProjectDocument.h"
+#include "EngineTestHost.h"
+#include "EngineTestUtils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+using namespace aurora;
+using Catch::Approx;
+using tests::TempFolder;
+using tests::toPath;
+
+namespace
+{
+    engine::EngineHost& getHost()   { return tests::getEngineHost(); }
+
+    /** An instrument track with a MIDI clip at `startBeat` holding one note on its first beat. */
+    engine::ClipId addNoteClip (engine::EditSession& session, commands::CommandBus& bus, double startBeat)
+    {
+        auto track = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+        auto* rawTrack = track.get();
+        REQUIRE (bus.execute (std::move (track)).wasOk());
+
+        auto clip = std::make_unique<engine::CreateMidiClipCommand> (session, rawTrack->getTrackId(), startBeat, 4.0);
+        auto* rawClip = clip.get();
+        REQUIRE (bus.execute (std::move (clip)).wasOk());
+        REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, rawClip->getClipId(),
+                                                                         std::vector<engine::MidiNoteInfo> { { 69, 0.0, 0.5, 110 } })).wasOk());
+        return rawClip->getClipId();
+    }
+}
+
+TEST_CASE ("The Edit's tempo map follows the project's tempo changes", "[engine][tempo]")
+{
+    engine::EditSession session (getHost());
+    project::ProjectSettings settings;
+    settings.tempoChanges = { { 8.0, 60.0 }, { 12.0, 240.0 } };
+    session.applySettings (settings);
+
+    const project::TempoMap map (settings);
+    for (double beat : { 0.0, 4.0, 8.0, 10.0, 12.0, 16.0, 31.5 })
+        CHECK (session.beatsToSeconds (beat) == Approx (map.beatsToSeconds (beat)).margin (1.0e-9));
+    CHECK (session.beatsToSeconds (10.0) == Approx (6.0));   // a step at beat 8, not a ramp
+    CHECK (session.secondsToBeats (9.0) == Approx (16.0));
+    CHECK (session.getTempoBpm() == Approx (120.0));
+
+    // In 6/8 a beat is an eighth note, for the engine and for TempoMap alike.
+    settings.timeSignature = { 6, 8 };
+    settings.tempoChanges = { { 6.0, 60.0 } };
+    session.applySettings (settings);
+    const project::TempoMap eighths (settings);
+    for (double beat : { 3.0, 6.0, 9.0 })
+        CHECK (session.beatsToSeconds (beat) == Approx (eighths.beatsToSeconds (beat)).margin (1.0e-9));
+
+    // Removing them: one tempo again.
+    settings.timeSignature = { 4, 4 };
+    settings.tempoChanges.clear();
+    session.applySettings (settings);
+    CHECK (session.beatsToSeconds (16.0) == Approx (8.0));
+}
+
+TEST_CASE ("Clips keep their beats when a tempo change is added and undone", "[engine][tempo][render]")
+{
+    TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("tone.wav"), 1.0, 0.5f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    project::ProjectSettings settings;   // 120 BPM: a beat is 0.5 s
+    session.applySettings (settings);
+
+    // A MIDI note at beat 16 (8 s) and an audio clip at beat 12 (6 s).
+    const auto midiClip = addNoteClip (session, bus, 16.0);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    const auto audio = session.getAudioClips().at (0);
+    REQUIRE (bus.execute (std::make_unique<engine::MoveClipCommand> (session, audio.clipId, audio.trackId, 6.0)).wasOk());
+    CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (8.0));
+    CHECK (session.measureOutputPeak (8.0, 8.3) > 0.05f);
+
+    // From beat 8 on, 60 BPM: beat 12 is at 8 s, beat 16 at 12 s.
+    REQUIRE (bus.execute (std::make_unique<project::SetTempoChangesCommand> (settings, std::vector<project::TempoChange> { { 8.0, 60.0 } })).wasOk());
+    session.applySettings (settings);
+    CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (12.0).margin (1.0e-6));
+    CHECK (session.findMidiClip (midiClip)->startBeat == Approx (16.0).margin (1.0e-6));
+    CHECK (session.getAudioClips().at (0).startSeconds == Approx (8.0).margin (1.0e-6));
+    CHECK (session.getAudioClips().at (0).lengthSeconds == Approx (1.0).margin (1.0e-6));   // audio is not stretched
+    CHECK (session.measureOutputPeak (10.0, 11.5) < 0.001f);   // between the audio (8-9 s) and the note
+    CHECK (session.measureOutputPeak (12.0, 12.3) > 0.05f);   // the note plays at its beat
+    CHECK (session.measureOutputPeak (8.1, 8.9) > 0.3f);      // the audio at its beat
+
+    // Undo: back to one tempo and the old times.
+    REQUIRE (bus.undo().wasOk());
+    session.applySettings (settings);
+    CHECK (settings.tempoChanges.empty());
+    CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (8.0).margin (1.0e-6));
+    CHECK (session.getAudioClips().at (0).startSeconds == Approx (6.0).margin (1.0e-6));
+    CHECK (session.measureOutputPeak (8.0, 8.3) > 0.05f);
+
+    REQUIRE (bus.redo().wasOk());
+    session.applySettings (settings);
+    CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (12.0).margin (1.0e-6));
+}
+
+TEST_CASE ("Tempo changes survive save and reopen; version 2 projects open with none", "[engine][tempo][project]")
+{
+    TempFolder temp;
+    const auto folder = temp.folder.getChildFile ("Song.aurora");
+
+    {
+        engine::EditSession session (getHost());
+        project::ProjectDocument document;
+        document.setContent (&session);
+        document.addListener ([&] { session.applySettings (document.getSettings()); });
+        session.applySettings (document.getSettings());
+        const auto midiClip = addNoteClip (session, document.getCommandBus(), 16.0);
+        REQUIRE (document.execute (std::make_unique<project::SetTempoChangesCommand> (
+                     document.getSettingsForCommands(), std::vector<project::TempoChange> { { 8.0, 60.0 } })).wasOk());
+        CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (12.0).margin (1.0e-6));
+        REQUIRE (document.saveAs (toPath (folder)).wasOk());
+        document.setContent (nullptr);
+    }
+
+    {
+        engine::EditSession session (getHost());
+        project::ProjectDocument document;
+        document.setContent (&session);
+        REQUIRE (document.open (toPath (folder)).wasOk());
+        session.applySettings (document.getSettings());
+        REQUIRE (document.getSettings().tempoChanges == std::vector<project::TempoChange> { { 8.0, 60.0 } });
+        REQUIRE (session.getMidiClips().size() == 1);
+        CHECK (session.getMidiClips()[0].startSeconds == Approx (12.0).margin (1.0e-6));
+        CHECK (session.measureOutputPeak (12.0, 12.3) > 0.05f);
+        document.setContent (nullptr);
+    }
+
+    // The same project as format version 2 (before M3g): no tempo changes. Its
+    // Edit was written with one tempo, so the note is at 8 s again.
+    {
+        const auto json = folder.getChildFile ("project.json");
+        auto text = json.loadFileAsString();
+        REQUIRE (text.contains ("\"version\": 3"));
+        text = text.replace ("\"version\": 3", "\"version\": 2");
+        REQUIRE (json.replaceWithText (text));
+    }
+    {
+        engine::EditSession session (getHost());
+        project::ProjectDocument document;
+        document.setContent (&session);
+        REQUIRE (document.open (toPath (folder)).wasOk());
+        session.applySettings (document.getSettings());
+        CHECK (document.getSettings().tempoChanges.empty());
+        REQUIRE (session.getMidiClips().size() == 1);
+        CHECK (session.getMidiClips()[0].startBeat == Approx (16.0).margin (1.0e-6));   // on its beat
+        CHECK (session.getMidiClips()[0].startSeconds == Approx (8.0).margin (1.0e-6));
+        document.setContent (nullptr);
+    }
+}
