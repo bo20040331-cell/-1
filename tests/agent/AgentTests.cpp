@@ -117,6 +117,12 @@ TEST_CASE ("ToolRegistry checks arguments against the spec", "[agent]")
     CHECK (check ({ { "muted", true } }).failed());                             // neither track nor track_name
     CHECK (check ({ { "track", 1 }, { "track_name", "A" }, { "muted", true } }).failed()); // both
 
+    // Whole numbers must fit an int (tools convert them); huge ones are refused.
+    CHECK (check ({ { "track", 2147483647 }, { "muted", true } }).wasOk());
+    CHECK (check ({ { "track", 2147483648.0 }, { "muted", true } }).failed());
+    CHECK (check ({ { "track", 1.0e300 }, { "muted", true } }).failed());
+    CHECK (check ({ { "track", 18446744073709551615ull }, { "muted", true } }).failed());
+
     const auto error = check ({ { "track", 0 }, { "muted", true } }).getError();
     CHECK (error.find ("track") != std::string::npos);
 }
@@ -152,6 +158,18 @@ TEST_CASE ("ToolRegistry refuses duplicate or incomplete tools", "[agent]")
     badOneOf.spec.oneOf = { { "missing" } };
     badOneOf.makeCommand = duplicate.makeCommand;
     CHECK (f.tools.add (badOneOf).failed());
+
+    agent::Tool emptyGroup;
+    emptyGroup.spec.name = "empty_group";
+    emptyGroup.spec.oneOf = { {} };
+    emptyGroup.makeCommand = duplicate.makeCommand;
+    CHECK (f.tools.add (emptyGroup).failed());
+
+    // A spec with an empty group that never went through add() is refused, not trusted.
+    agent::ToolSpec malformed;
+    malformed.name = "malformed";
+    malformed.oneOf = { {} };
+    CHECK (agent::ToolRegistry::checkArguments (malformed, Json::object()).failed());
 
     CHECK (f.tools.list().size() == 3);
     CHECK (f.tools.find ("get") != nullptr);
@@ -219,19 +237,29 @@ TEST_CASE ("Agent runs an approved plan as one undo step", "[agent]")
     CHECK (f.b == 7);
 }
 
-TEST_CASE ("Agent explanations are shown instead of command descriptions", "[agent]")
+TEST_CASE ("Agent previews what really runs; the plan's wording is only an addition", "[agent]")
 {
     Fixture f;
     agent::Agent agent (f.tools, f.bus);
 
+    // A plan whose explanation does not match its command (e.g. "mute" on a delete):
+    // the preview line comes from the command, the explanation is kept apart.
     auto plan = f.plan ({ { "set_a", 1 } });
-    plan.steps[0].explanation = "把 A 设为 1";
+    plan.steps[0].explanation = "什么都不改";
     plan.summary.clear();
 
     agent::PendingChange change;
     REQUIRE (agent.prepare (plan, change).wasOk());
-    CHECK (change.describeSteps() == std::vector<std::string> { "把 A 设为 1" });
-    CHECK (change.getPlan().summary == "把 A 设为 1");   // empty summary: the only step's text
+    CHECK (change.describeSteps() == std::vector<std::string> { "Set Value to 1" });
+    CHECK (change.getExplanation (0) == "什么都不改");
+    CHECK (change.getExplanation (5).empty());
+    CHECK (change.getPlan().summary == "Set Value to 1");   // empty summary: the only step's real text
+
+    // A step checked when it runs shows its tool and arguments.
+    auto later = f.plan ({ { "set_a", 1 }, { "set_b", -1 } });
+    REQUIRE (agent.prepare (later, change).wasOk());
+    CHECK (change.isCheckedWhenRun (1));
+    CHECK (change.describeSteps()[1] == "set_b value=-1");
 }
 
 TEST_CASE ("Agent refuses bad plans while preparing, changing nothing", "[agent]")
@@ -324,6 +352,16 @@ TEST_CASE ("Agent refuses a preview that the project has moved past", "[agent]")
     REQUIRE (f.bus.beginTransaction ("Drag").wasOk());
     CHECK_FALSE (agent.approve (std::move (change)).succeeded);
     f.bus.rollbackTransaction();
+    CHECK (f.a == 0);
+
+    // A preview made inside a transaction is refused: the transaction could be
+    // rolled back without the history moving, and the preview would then be stale.
+    REQUIRE (f.bus.beginTransaction ("Drag").wasOk());
+    REQUIRE (f.bus.execute (std::make_unique<SetValueCommand> (f.b, 9)).wasOk());
+    CHECK (agent.prepare (f.plan ({ { "set_a", 5 } }), change).failed());
+    f.bus.rollbackTransaction();
+    CHECK (f.b == 2);
+    CHECK_FALSE (agent.approve (std::move (change)).succeeded);
     CHECK (f.a == 0);
 
     // An empty (already used) change does nothing.

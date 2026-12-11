@@ -28,9 +28,19 @@ public:
     bool isEmpty() const noexcept                 { return steps.empty(); }
     const Plan& getPlan() const noexcept          { return plan; }
 
-    /** One line per step: the plan's explanation if it has one, otherwise the
-        command's own description (e.g. "Mute Track 2"). */
+    /** One line per step, always from what will really run: the command's own
+        description (e.g. "Mute Track 2", "Delete Track \"Drums\""), or, for a
+        step that is checked when it runs, its tool and arguments
+        ("set_track_mute track=3, muted=true"). The plan's own wording can
+        never replace it (a plan could say "mute" while deleting). */
     std::vector<std::string> describeSteps() const;
+
+    /** The plan's explanation of a step, in the user's language; empty if it
+        has none. Only an addition to describeSteps(), never instead of it. */
+    std::string getExplanation (std::size_t step) const
+    {
+        return step < plan.steps.size() ? plan.steps[step].explanation : std::string();
+    }
 
     /** True for a step that could not be checked against the project as it is
         now, because it depends on an earlier step (e.g. a track that step adds).

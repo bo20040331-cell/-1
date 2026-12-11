@@ -2,6 +2,7 @@
 #include "aurora/agent/ToolRegistry.h"
 
 #include <algorithm>
+#include <limits>
 #include <cmath>
 #include <sstream>
 
@@ -78,6 +79,10 @@ Result ToolRegistry::add (Tool tool)
         return Result::fail ("Tool \"" + tool.spec.name + "\" is already registered");
     if (tool.spec.modifiesProject ? ! tool.makeCommand : ! tool.read)
         return Result::fail ("Tool \"" + tool.spec.name + "\" has no function to run");
+
+    for (const auto& group : tool.spec.oneOf)
+        if (group.empty())
+            return Result::fail ("Tool \"" + tool.spec.name + "\": a oneOf group is empty");
 
     for (const auto& group : tool.spec.oneOf)
         for (const auto& name : group)
@@ -159,6 +164,10 @@ Result ToolRegistry::checkArguments (const ToolSpec& spec, const Json& args)
                     return Result::fail (where (p.name) + " must be a finite number");
                 if (p.type == ParameterType::integer && std::floor (d) != d)
                     return Result::fail (where (p.name) + " must be a whole number");
+                // Tools convert whole numbers to int: anything outside its range is refused here.
+                if (p.type == ParameterType::integer
+                    && (d < static_cast<double> (std::numeric_limits<int>::min()) || d > static_cast<double> (std::numeric_limits<int>::max())))
+                    return Result::fail (where (p.name) + " is far too large");
                 if (p.minimum && d < *p.minimum)
                     return Result::fail (where (p.name) + " must be at least " + formatNumber (*p.minimum));
                 if (p.maximum && d > *p.maximum)
@@ -174,6 +183,9 @@ Result ToolRegistry::checkArguments (const ToolSpec& spec, const Json& args)
 
         for (const auto& group : spec.oneOf)
         {
+            if (group.empty())
+                return Result::fail (spec.name + ": the tool's argument groups are malformed");
+
             const bool all = std::all_of (group.begin(), group.end(), [&] (const std::string& n) { return isGiven (args, n); });
             const bool any = std::any_of (group.begin(), group.end(), [&] (const std::string& n) { return isGiven (args, n); });
 

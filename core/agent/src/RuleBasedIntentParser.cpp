@@ -264,6 +264,16 @@ namespace
         std::size_t end = 0;               ///< where the reference ends in the text
     };
 
+    /** A parsed number as an int, kept far inside int's range: larger values
+        stay larger than any valid value, so the later checks refuse them. */
+    int toBoundedInt (double v)
+    {
+        constexpr double limit = 1.0e9;
+        if (! std::isfinite (v))
+            return static_cast<int> (limit);
+        return static_cast<int> (std::clamp (v, -limit, limit));
+    }
+
     std::optional<TrackReference> findQuotedName (const std::string& s)
     {
         static const std::pair<std::string_view, std::string_view> quotes[] = {
@@ -307,7 +317,7 @@ namespace
                 return std::nullopt;
 
             TrackReference ref;
-            ref.arguments = { { "track", static_cast<int> (n) } };
+            ref.arguments = { { "track", toBoundedInt (n) } };
             ref.zh = "第 " + formatNumber (n) + " 轨";
             ref.en = "track " + formatNumber (n);
             ref.end = end;
@@ -553,9 +563,10 @@ namespace
                     ++after;
 
                 if (start < before)
-                    numerator = std::atoi (s.substr (start, before - start).c_str());
+                    numerator = before - start > 6 ? -1   // far too long: invalid, never overflowed
+                                                   : std::atoi (s.substr (start, before - start).c_str());
                 if (auto d = findNumber (s, after); d && d->begin == after)
-                    denominator = static_cast<int> (d->value);
+                    denominator = toBoundedInt (d->value);
             }
             else
             {
@@ -766,13 +777,59 @@ namespace
         //==============================================================================
         bool mentionsTrack() const   { return containsAny (s, { "轨" }) || containsAnyWord (s, { "track", "tracks" }); }
 
-        bool isDelete() const
+        bool saysDeleteVerb() const
         {
-            return mentionsTrack() && saysRemove() && ! containsAny (s, { "不要", "关掉" });
+            return containsAny (s, { "删", "移除", "去掉", "拿掉" }) || containsAnyWord (s, { "delete", "remove" });
+        }
+
+        bool isDelete() const   { return mentionsTrack() && saysDeleteVerb(); }
+
+        /** Deleting a whole track (and its clips) is only done when the sentence
+            says exactly that: a delete word, the track, and nothing else.
+            "把第二轨上的人声去掉" (remove something ON the track) or "别删第二轨"
+            (a negation) are refused, never read as deleting the track. */
+        bool onlyDeletesTheTrack() const
+        {
+            if (containsAny (s, { "别", "不", "勿", "没", "先" }) || containsAnyWord (s, { "don't", "dont", "not", "never", "no" }))
+                return false;
+
+            auto rest = s;
+
+            // A quoted track name may contain anything.
+            for (auto [open, close] : { std::pair<std::string_view, std::string_view> { "\xE2\x80\x9C", "\xE2\x80\x9D" },
+                                        { "\xE3\x80\x8C", "\xE3\x80\x8D" }, { "\xE3\x80\x8E", "\xE3\x80\x8F" },
+                                        { "\"", "\"" }, { "'", "'" } })
+            {
+                const auto a = rest.find (open);
+                const auto b = a == std::string::npos ? std::string::npos : rest.find (close, a + open.size());
+                if (b != std::string::npos)
+                    rest.erase (a, b + close.size() - a);
+            }
+
+            // Longest first, so "删除" goes before "删".
+            static const char* const allowed[] = {
+                "帮我", "帮忙", "麻烦", "这条", "那条", "整条", "一条", "轨道", "音轨", "删除", "删掉", "删去", "移除", "去掉", "拿掉",
+                "please", "delete", "remove", "tracks", "track", "the", "this", "that",
+                "请", "把", "将", "给", "条", "个", "轨", "第", "删", "掉", "吧", "了", "啊", "呢",
+                "零", "一", "二", "两", "三", "四", "五", "六", "七", "八", "九", "十", "百",
+                "，", "。", "！", "、", ",", ".", "!", "#", " ", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" };
+
+            for (const auto* token : allowed)
+                replaceAll (rest, token, "");
+
+            for (auto word : { "first", "second", "third", "fourth", "fifth", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten" })
+                replaceAll (rest, word, "");
+
+            return rest.empty();
         }
 
         Result deleteTrack (std::vector<PlanStep>& steps) const
         {
+            if (! onlyDeletesTheTrack())
+                return Result::fail (say ("为了安全，删除音轨要说得很明确，例如“删除第二轨”（会连同轨上的片段一起删除）。轨上的单个内容请在 Arrange 页面里删除。",
+                                          "To be safe, deleting a track must be said plainly, e.g. \"delete track 2\" (its clips go with it). "
+                                          "Remove single things on a track in the Arrange workspace."));
+
             if (auto r = needsTool ("delete_track", "删除音轨", "delete tracks"); r.failed())
                 return r;
 
@@ -800,7 +857,7 @@ namespace
             int count = 1;
 
             if (auto n = findNumber (s))
-                count = static_cast<int> (n->value);
+                count = toBoundedInt (n->value);
             else if (containsAnyWord (s, { "two" }))
                 count = 2;
             else if (containsAnyWord (s, { "three" }))

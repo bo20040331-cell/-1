@@ -154,6 +154,28 @@ TEST_CASE ("Parser: refuses what it does not understand or cannot do", "[agent][
     // Removing an effect must never turn into deleting the track.
     CHECK (failure ("去掉第二轨的混响").find ("效果器") != std::string::npos);
 
+    // Deleting a whole track only when the sentence says exactly that.
+    for (const auto* text : { "把第二轨上的人声去掉", "别删第二轨", "不要删除第二轨", "先别删第 2 轨",
+                              "删掉第二轨的最后一段", "remove the vocal from track 2", "don't delete track 2",
+                              "do not remove track 2" })
+    {
+        INFO (text);
+        const auto why = failure (text);
+        CHECK ((why.find ("明确") != std::string::npos || why.find ("plainly") != std::string::npos));
+    }
+
+    for (const auto* text : { "删除第二轨", "请把第二轨删掉", "删掉第 2 条音轨吧", "把“鼓”轨删除", "delete track 2",
+                              "please remove track 3", "Delete the track 4" })
+    {
+        INFO (text);
+        CHECK (parse (text).steps.at (0).tool == "delete_track");
+    }
+
+    // Huge numbers never overflow: they become values the checks refuse.
+    CHECK (parse ("把第 99999999999999 轨静音").steps.at (0).arguments["track"].get<double>() <= 1.0e9);
+    CHECK_FALSE (failure ("加 99999999999 条轨").empty());
+    CHECK_FALSE (failure ("拍号改成 99999999999/4").empty());
+
     // A tool the registry lacks (e.g. the mixer is not merged yet).
     const auto noMixer = registryWith ({ "set_tempo", "set_track_mute" });
     CHECK (failure ("把第二轨调小声", noMixer).find ("还不能") != std::string::npos);

@@ -45,8 +45,25 @@ Result Agent::buildStep (const PlanStep& step, std::unique_ptr<commands::Command
     return Result::ok();
 }
 
+namespace
+{
+    /** "set_track_mute track=3, muted=true" */
+    std::string describeCall (const PlanStep& step)
+    {
+        std::string args;
+        if (step.arguments.is_object())
+            for (const auto& [key, value] : step.arguments.items())
+                args += (args.empty() ? " " : ", ") + key + "=" + value.dump (-1, ' ', false, Json::error_handler_t::replace);
+        return step.tool + args;
+    }
+}
+
 Result Agent::prepare (const Plan& plan, PendingChange& out) const
 {
+    // A preview made inside a transaction could be rolled back without the
+    // history moving, and then be approved against a different project.
+    if (bus.isInTransaction())
+        return Result::fail ("Another change is still in progress; try again when it is finished");
     if (plan.steps.empty())
         return Result::fail ("The plan has no steps");
     if (plan.steps.size() > maxSteps)
@@ -79,7 +96,6 @@ Result Agent::prepare (const Plan& plan, PendingChange& out) const
             r = command->validate();
 
         PendingChange::Step preview;
-        preview.text = step.explanation;
 
         if (r.failed())
         {
@@ -89,8 +105,8 @@ Result Agent::prepare (const Plan& plan, PendingChange& out) const
             preview.checkedWhenRun = true;
         }
 
-        if (preview.text.empty())
-            preview.text = command != nullptr ? command->getDescription() : step.tool + " " + step.arguments.dump();
+        // What will really run, never the plan's own wording.
+        preview.text = command != nullptr && r.wasOk() ? command->getDescription() : describeCall (step);
 
         change.steps.push_back (std::move (preview));
     }
