@@ -189,4 +189,44 @@ Result ChangeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::ve
     return Result::ok();
 }
 
+//==============================================================================
+QuantizeNotesCommand::QuantizeNotesCommand (EditSession& s, ClipId c, double grid, std::vector<MidiNoteInfo> n)
+    : NoteEditCommand (s, c), gridBeats (grid), notes (std::move (n))
+{
+}
+
+Result QuantizeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const
+{
+    if (! std::isfinite (gridBeats) || gridBeats < EditSession::minNoteBeats - 1.0e-9 || gridBeats > 16.0)
+        return Result::fail ("The quantize grid must be between 1/64 and 16 beats");
+
+    const auto clip = session.findMidiClip (clipId);
+    if (! clip)
+        return Result::fail ("The MIDI clip no longer exists");
+
+    // Project beat of content beat 0: notes snap to the project's grid.
+    const auto origin = clip->startBeat - clip->contentStartBeat;
+
+    for (const auto& n : notes)
+        if (findNote (current, n) == current.end())
+            return Result::fail ("The note no longer exists");
+
+    for (auto& n : current)
+    {
+        if (! notes.empty() && std::none_of (notes.begin(), notes.end(), [&n] (const MidiNoteInfo& x) { return samePlace (x, n); }))
+            continue;
+
+        // Nearest grid line; if that is before the content start (the clip
+        // starts off the grid), the first grid line inside the content.
+        const auto projectBeat = origin + n.startBeat;
+        auto line = std::round (projectBeat / gridBeats);
+        if (line * gridBeats - origin < -1.0e-9)
+            line = std::ceil ((origin - 1.0e-9) / gridBeats);
+        n.startBeat = std::max (0.0, line * gridBeats - origin);
+    }
+
+    after = std::move (current);
+    return Result::ok();
+}
+
 } // namespace aurora::engine

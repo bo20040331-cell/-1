@@ -213,6 +213,14 @@ public:
             g.setColour (isSelected ? theme::text : juce::Colour (0xff0e0f13));
             g.drawRoundedRectangle (box.reduced (0.5f), 2.0f, isSelected ? 2.0f : 1.0f);
         }
+
+        if (band)
+        {
+            g.setColour (theme::accent.withAlpha (0.15f));
+            g.fillRect (*band);
+            g.setColour (theme::accent);
+            g.drawRect (*band, 1.0f);
+        }
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -237,16 +245,10 @@ public:
             if (e.mods.isPopupMenu())
                 return;
 
-            // Add a note where the user clicked.
-            PianoRollNote n;
-            n.pitch = juce::jlimit (0, 127, owner.yToPitch (e.position.y));
-            n.startBeat = std::max (0.0, e.mods.isAltDown() ? owner.xToBeat (e.position.x) : owner.snapBeat (owner.xToBeat (e.position.x)));
-            n.lengthBeats = owner.lastLengthBeats;
-            if (n.startBeat < owner.content.contentStartBeat - tolerance || n.startBeat >= owner.content.contentEndBeat - tolerance)
-                return;   // outside the part the clip plays: the note would not be heard
-            owner.selected = { n };
-            if (owner.onAddNote)
-                owner.onAddNote (clipId, n);
+            // Add a note on release, or select with a rectangle if the mouse is dragged.
+            emptyClick = EmptyClick { e.position, e.mods.isAltDown(), e.mods.isShiftDown() ? owner.selected : std::vector<PianoRollNote>{}, false };
+            const auto pitch = juce::jlimit (0, 127, owner.yToPitch (e.position.y));
+            previewPitch (pitch, 100);
             return;
         }
 
@@ -279,6 +281,7 @@ public:
 
         if (! moving.empty() && containsNote (moving, hit))
             drag = Drag { edge, hit, moving, moving, false };
+        previewPitch (hit.pitch, hit.velocity);
         repaint();
     }
 
@@ -290,6 +293,23 @@ public:
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (emptyClick)
+        {
+            if (! emptyClick->selecting && e.getDistanceFromDragStart() < 3)
+                return;
+
+            emptyClick->selecting = true;
+            stopPreview();
+            band = juce::Rectangle<float> (emptyClick->start, e.position);
+            auto selection = emptyClick->keep;
+            for (const auto& n : owner.content.notes)
+                if (noteBox (n).intersects (*band) && ! containsNote (selection, n))
+                    selection.push_back (n);
+            owner.selected = std::move (selection);
+            repaint();
+            return;
+        }
+
         if (! drag || (! drag->moved && e.getDistanceFromDragStart() < 3))
             return;
 
@@ -328,12 +348,29 @@ public:
                 drag->preview[i].startBeat = drag->original[i].startBeat + timeDelta;
                 drag->preview[i].pitch = drag->original[i].pitch + pitchDelta;
             }
+
+            if (anchor.pitch + pitchDelta != previewingPitch)
+                previewPitch (anchor.pitch + pitchDelta, anchor.velocity);   // hear the new pitch
         }
         repaint();
     }
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        stopPreview();
+
+        if (emptyClick)
+        {
+            const auto click = *emptyClick;
+            emptyClick.reset();
+            band.reset();
+            repaint();
+
+            if (! click.selecting)
+                addNoteAt (click.start, click.noSnap);
+            return;
+        }
+
         if (! drag)
             return;
 
@@ -375,6 +412,41 @@ public:
     }
 
 private:
+    struct EmptyClick
+    {
+        juce::Point<float> start;
+        bool noSnap;
+        std::vector<PianoRollNote> keep;   ///< Shift: the selection to add to
+        bool selecting;
+    };
+
+    void addNoteAt (juce::Point<float> p, bool noSnap)
+    {
+        PianoRollNote n;
+        n.pitch = juce::jlimit (0, 127, owner.yToPitch (p.y));
+        n.startBeat = std::max (0.0, noSnap ? owner.xToBeat (p.x) : owner.snapBeat (owner.xToBeat (p.x)));
+        n.lengthBeats = owner.lastLengthBeats;
+        if (n.startBeat < owner.content.contentStartBeat - tolerance || n.startBeat >= owner.content.contentEndBeat - tolerance)
+            return;   // outside the part the clip plays: the note would not be heard
+        owner.selected = { n };
+        if (owner.onAddNote)
+            owner.onAddNote (owner.content.clipId, n);
+    }
+
+    void previewPitch (int pitch, int velocity)
+    {
+        previewingPitch = pitch;
+        if (owner.onPreviewNote)
+            owner.onPreviewNote (pitch, velocity);
+    }
+
+    void stopPreview()
+    {
+        if (previewingPitch >= 0 && owner.onStopPreview)
+            owner.onStopPreview();
+        previewingPitch = -1;
+    }
+
     struct Drag
     {
         bool resize;
@@ -437,11 +509,132 @@ private:
 
     PianoRollView& owner;
     std::optional<Drag> drag;
+    std::optional<EmptyClick> emptyClick;
+    std::optional<juce::Rectangle<float>> band;
+    int previewingPitch = -1;
+};
+
+//==============================================================================
+/** One bar per note: its velocity. Drag a bar to change it. */
+class PianoRollView::VelocityLane final : public juce::Component
+{
+public:
+    explicit VelocityLane (PianoRollView& o) : owner (o) {}
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (theme::panelRaised.darker (0.3f));
+        g.setColour (theme::outline);
+        g.drawHorizontalLine (0, 0.0f, (float) getWidth());
+
+        for (const auto& n : notesToDraw())
+        {
+            const auto x = owner.beatToX (n.startBeat);
+            if (x < -6.0f || x > (float) getWidth())
+                continue;
+            const auto h = (float) (getHeight() - 6) * (float) n.velocity / 127.0f;
+            const bool sel = containsNote (owner.selected, n);
+            g.setColour (sel ? theme::text : noteColour.withMultipliedBrightness (0.45f + 0.55f * (float) n.velocity / 127.0f));
+            g.fillRect (x, (float) getHeight() - h, 4.0f, h);
+            g.fillEllipse (x - 2.0f, (float) getHeight() - h - 3.0f, 8.0f, 6.0f);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        drag.reset();
+        const auto* hit = noteAt (e.position.x);
+        if (hit == nullptr || owner.content.clipId == 0)
+            return;
+
+        std::vector<PianoRollNote> targets;
+        if (containsNote (owner.selected, *hit))
+        {
+            for (const auto& n : owner.content.notes)
+                if (containsNote (owner.selected, n))
+                    targets.push_back (n);
+        }
+        else
+        {
+            targets = { *hit };
+            owner.selected = { *hit };
+            owner.repaint();
+        }
+        drag = Drag { *hit, targets, targets };
+        mouseDrag (e);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! drag)
+            return;
+
+        const auto value = juce::jlimit (1, 127, (int) std::round (127.0 * (1.0 - (e.position.y - 3.0) / (getHeight() - 6))));
+        const auto delta = value - drag->anchor.velocity;
+        for (size_t i = 0; i < drag->original.size(); ++i)
+            drag->preview[i].velocity = juce::jlimit (1, 127, drag->original[i].velocity + delta);
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (! drag)
+            return;
+        const auto finished = *drag;
+        drag.reset();
+        repaint();
+
+        if (finished.preview == finished.original)
+            return;
+        owner.selected = finished.preview;
+        if (owner.onChangeNotes)
+            owner.onChangeNotes (owner.content.clipId, finished.original, finished.preview);
+    }
+
+private:
+    struct Drag
+    {
+        PianoRollNote anchor;
+        std::vector<PianoRollNote> original, preview;
+    };
+
+    std::vector<PianoRollNote> notesToDraw() const
+    {
+        if (! drag)
+            return owner.content.notes;
+        std::vector<PianoRollNote> result;
+        for (const auto& n : owner.content.notes)
+            if (! containsNote (drag->original, n))
+                result.push_back (n);
+        result.insert (result.end(), drag->preview.begin(), drag->preview.end());
+        return result;
+    }
+
+    /** The note whose bar is nearest to x (within 6 pixels), preferring selected ones. */
+    const PianoRollNote* noteAt (float x) const
+    {
+        const PianoRollNote* best = nullptr;
+        float bestDistance = 6.0f;
+        for (const auto& n : owner.content.notes)
+        {
+            const auto d = std::abs (owner.beatToX (n.startBeat) + 2.0f - x);
+            if (d < bestDistance || (best != nullptr && d <= bestDistance + 0.01f && containsNote (owner.selected, n)))
+            {
+                best = &n;
+                bestDistance = d;
+            }
+        }
+        return best;
+    }
+
+    PianoRollView& owner;
+    std::optional<Drag> drag;
 };
 
 //==============================================================================
 PianoRollView::PianoRollView()
-    : grid (std::make_unique<Grid> (*this)), keyboard (std::make_unique<Keyboard> (*this)), ruler (std::make_unique<Ruler> (*this))
+    : grid (std::make_unique<Grid> (*this)), keyboard (std::make_unique<Keyboard> (*this)), ruler (std::make_unique<Ruler> (*this)),
+      velocityLane (std::make_unique<VelocityLane> (*this))
 {
     titleLabel.setFont (juce::FontOptions (15.0f, juce::Font::bold));
     titleLabel.setColour (juce::Label::textColourId, theme::text);
@@ -457,7 +650,14 @@ PianoRollView::PianoRollView()
     gridBox.onChange = [this] { setGridBeats (1.0 / (1 << (gridBox.getSelectedId() - 1))); };
     addAndMakeVisible (gridBox);
 
-    for (auto* b : { &zoomOutButton, &zoomInButton })
+    quantizeButton.setTooltip ("Move the selected notes (all notes if none is selected) to the grid (Q)");
+    quantizeButton.onClick = [this]
+    {
+        if (content.clipId != 0 && onQuantize)
+            onQuantize (content.clipId, selected, gridBeats);
+    };
+
+    for (auto* b : { &zoomOutButton, &zoomInButton, &quantizeButton })
     {
         setupButton (*b);
         addAndMakeVisible (*b);
@@ -470,6 +670,7 @@ PianoRollView::PianoRollView()
     addAndMakeVisible (*ruler);
     addAndMakeVisible (*keyboard);
     addAndMakeVisible (*grid);
+    addAndMakeVisible (*velocityLane);
 
     for (auto* s : { &hScroll, &vScroll })
     {
@@ -528,6 +729,12 @@ void PianoRollView::setSelectedNotes (std::vector<PianoRollNote> notes)
     repaint();
 }
 
+void PianoRollView::selectAll()
+{
+    selected = content.notes;
+    repaint();
+}
+
 void PianoRollView::setGridBeats (double beats)
 {
     gridBeats = juce::jlimit (1.0 / 64.0, 4.0, beats);
@@ -544,6 +751,9 @@ float PianoRollView::beatToX (double beat) const   { return (float) ((beat - vie
 int PianoRollView::yToPitch (float y) const       { return 127 - (int) std::floor ((y + (float) scrollY) / rowHeight); }
 float PianoRollView::pitchToY (int pitch) const    { return (float) ((127 - pitch) * rowHeight - scrollY); }
 
+juce::Component& PianoRollView::getGridComponent() noexcept      { return *grid; }
+juce::Component& PianoRollView::getVelocityComponent() noexcept  { return *velocityLane; }
+
 void PianoRollView::centreOnPitch (int pitch)
 {
     pitchToCentre = pitch;
@@ -555,7 +765,7 @@ void PianoRollView::centreOnPitch (int pitch)
 }
 
 int PianoRollView::gridWidth() const    { return std::max (0, getWidth() - keyboardWidth - scrollBarSize); }
-int PianoRollView::gridHeight() const   { return std::max (0, getHeight() - toolbarHeight - rulerHeight - scrollBarSize); }
+int PianoRollView::gridHeight() const   { return std::max (0, getHeight() - toolbarHeight - rulerHeight - scrollBarSize - velocityHeight); }
 
 void PianoRollView::updateScrollBars()
 {
@@ -585,9 +795,13 @@ void PianoRollView::resized()
     zoomOutButton.setBounds (toolbar.removeFromRight (28));
     toolbar.removeFromRight (10);
     gridBox.setBounds (toolbar.removeFromRight (110));
+    toolbar.removeFromRight (6);
+    quantizeButton.setBounds (toolbar.removeFromRight (80));
     titleLabel.setBounds (toolbar);
 
     hScroll.setBounds (area.removeFromBottom (scrollBarSize).withTrimmedLeft (keyboardWidth).withTrimmedRight (scrollBarSize));
+    velocityLabelArea = area.removeFromBottom (velocityHeight).withWidth (keyboardWidth);
+    velocityLane->setBounds (velocityLabelArea.withX (keyboardWidth).withWidth (std::max (0, getWidth() - keyboardWidth - scrollBarSize)));
     vScroll.setBounds (area.removeFromRight (scrollBarSize).withTrimmedTop (rulerHeight));
     ruler->setBounds (area.removeFromTop (rulerHeight).withTrimmedLeft (keyboardWidth));
     keyboard->setBounds (area.removeFromLeft (keyboardWidth));
@@ -602,6 +816,9 @@ void PianoRollView::resized()
 void PianoRollView::paint (juce::Graphics& g)
 {
     g.fillAll (theme::panel);
+    g.setColour (theme::dimText);
+    g.setFont (juce::FontOptions (11.0f));
+    g.drawText ("Velocity", velocityLabelArea.reduced (4), juce::Justification::centred, false);
 }
 
 } // namespace aurora::desktop

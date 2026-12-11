@@ -53,7 +53,9 @@ public:
         zoomToFit,
         splitAtPlayheadCommand,
         deleteClipCommand,
-        addInstrumentTrackCommand
+        addInstrumentTrackCommand,
+        quantizeNotesCommand,
+        selectAllNotesCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -112,6 +114,11 @@ public:
     core::Result deleteNotes (engine::ClipId, const std::vector<PianoRollNote>&);
     /** Delete key in the Compose workspace. */
     core::Result deleteSelectedNotes();
+    /** Quantize (M3b): the given notes, or every note of the clip if empty, to the grid. */
+    core::Result quantizeNotes (engine::ClipId, const std::vector<PianoRollNote>&, double gridBeats);
+    /** Plays a note of the open clip's track while the mouse holds it (not a command). */
+    void previewNote (int pitch, int velocity);
+    void stopNotePreview();
 
     /** Clip changes from the Arrange timeline (M2b), each one undo step. */
     core::Result moveClip (engine::ClipId, engine::TrackId, double startSeconds);
