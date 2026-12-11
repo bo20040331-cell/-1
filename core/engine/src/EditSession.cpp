@@ -63,6 +63,24 @@ struct EditSession::Impl
     te::EditItemID recordTrackId;
     te::WaveInputDevice* recordInput = nullptr;
 
+    /** Meter clients, one per track's level meter plugin and one for the
+        master, registered while the measurer exists (weak references: a
+        deleted track takes its measurer with it). */
+    struct Meter
+    {
+        te::LevelMeasurer::Client client;
+        juce::WeakReference<te::LevelMeasurer> measurer;
+    };
+    std::map<juce::uint64, std::unique_ptr<Meter>> meters;   ///< key: track id, 0 = master
+
+    void removeMeters()
+    {
+        for (auto& [id, m] : meters)
+            if (auto* lm = m->measurer.get())
+                lm->removeClient (m->client);
+        meters.clear();
+    }
+
     /** The note being previewed (startNotePreview), to stop it again. */
     te::EditItemID previewTrackId;
     int previewPitch = -1;
@@ -179,6 +197,7 @@ EditSession::EditSession (EngineHost& h)
 
 EditSession::~EditSession()
 {
+    impl->removeMeters();
     if (impl->edit != nullptr)
     {
         (void) stopRecording();
@@ -190,6 +209,7 @@ void EditSession::reset()
 {
     (void) stopRecording();   // a running recording is thrown away with the Edit
     impl->edit->getTransport().stop (false, true);
+    impl->removeMeters();
     impl->edit.reset();
     impl->savedCopies.clear();
     impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
@@ -320,6 +340,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     // Only now, with the new Edit ready, stop and replace the old one.
     (void) stopRecording();
     impl->edit->getTransport().stop (false, true);
+    impl->removeMeters();
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
     return Result::ok();
@@ -590,8 +611,13 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
 {
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
+    {
+        auto* vol = t->getVolumePlugin();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
-                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty() });
+                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty(),
+                            vol != nullptr ? vol->getVolumeDb() : 0.0f,
+                            vol != nullptr ? vol->getPan() : 0.0f });
+    }
     return result;
 }
 
@@ -1133,6 +1159,96 @@ float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
                                                           te::TimePosition::fromSeconds (endSeconds) },
                                                         allTracks, 512, 44100.0);
     return stats.peak;
+}
+
+//==============================================================================
+Result EditSession::setTrackVolumeDb (TrackId id, float db)
+{
+    if (! std::isfinite (db) || db < minTrackVolumeDb || db > maxTrackVolumeDb)
+        return Result::fail ("Track volume must be between -60 dB and +6 dB");
+
+    auto* track = findAudioTrack (*impl->edit, id);
+    auto* vol = track != nullptr ? track->getVolumePlugin() : nullptr;
+    if (vol == nullptr)
+        return Result::fail ("The track no longer exists");
+
+    vol->setVolumeDb (db);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::setTrackPan (TrackId id, float pan)
+{
+    if (! std::isfinite (pan) || pan < -1.0f || pan > 1.0f)
+        return Result::fail ("Pan must be between -1 (left) and +1 (right)");
+
+    auto* track = findAudioTrack (*impl->edit, id);
+    auto* vol = track != nullptr ? track->getVolumePlugin() : nullptr;
+    if (vol == nullptr)
+        return Result::fail ("The track no longer exists");
+
+    vol->setPan (pan);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+std::vector<MeterLevel> EditSession::getMeterLevels()
+{
+    auto& edit = *impl->edit;
+    std::map<juce::uint64, te::LevelMeasurer*> wanted;
+
+    for (auto* t : te::getAudioTracks (edit))
+        if (auto* meter = t->getLevelMeterPlugin())
+            wanted[t->itemID.getRawID()] = &meter->measurer;
+
+    if (auto* context = edit.getTransport().getCurrentPlaybackContext())
+        wanted[0] = &context->masterLevels;
+
+    // Drop clients whose measurer went away or changed; add missing ones.
+    for (auto it = impl->meters.begin(); it != impl->meters.end();)
+    {
+        auto found = wanted.find (it->first);
+        auto* current = it->second->measurer.get();
+        if (found == wanted.end() || current != found->second)
+        {
+            if (current != nullptr)
+                current->removeClient (it->second->client);
+            it = impl->meters.erase (it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+
+    for (auto& [id, measurer] : wanted)
+    {
+        if (impl->meters.count (id) == 0)
+        {
+            auto meter = std::make_unique<Impl::Meter>();
+            meter->measurer = measurer;
+            measurer->addClient (meter->client);
+            impl->meters[id] = std::move (meter);
+        }
+    }
+
+    std::vector<MeterLevel> levels;
+    auto read = [&levels, this] (juce::uint64 id)
+    {
+        MeterLevel level;
+        level.trackId = id;
+        if (auto it = impl->meters.find (id); it != impl->meters.end())
+        {
+            level.leftDb = it->second->client.getAndClearAudioLevel (0).dB;
+            level.rightDb = it->second->client.getAndClearAudioLevel (1).dB;
+        }
+        levels.push_back (level);
+    };
+
+    for (auto* t : te::getAudioTracks (edit))
+        read (t->itemID.getRawID());
+    read (0);
+    return levels;
 }
 
 //==============================================================================

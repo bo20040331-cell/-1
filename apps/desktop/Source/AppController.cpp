@@ -88,6 +88,23 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
     pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
     pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid) { (void) quantizeNotes (clip, notes, grid); };
+    auto& mix = view.getWorkspaces().getMixView();
+    mix.onDragStarted = [this] (juce::uint64 track, bool isPan)
+    {
+        beginFaderDrag (track == 0 ? "Set Master Volume" : isPan ? "Set Track Pan" : "Set Track Volume");
+    };
+    mix.onVolumeChanged = [this] (juce::uint64 track, float db)
+    {
+        if (track == 0)
+            (void) setMasterVolume (db);
+        else
+            (void) setTrackVolume (track, db);
+    };
+    mix.onPanChanged = [this] (juce::uint64 track, float pan) { (void) setTrackPan (track, pan); };
+    mix.onDragEnded = [this] { endMasterVolumeDrag(); };
+    mix.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
+    mix.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+
     pianoRoll.onPreviewNote = [this] (int pitch, int velocity) { previewNote (pitch, velocity); };
     pianoRoll.onStopPreview = [this] { stopNotePreview(); };
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
@@ -173,6 +190,8 @@ void AppController::refreshViews()
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    if (! masterDragOpen)
+        view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -235,6 +254,26 @@ PianoRollContent AppController::makePianoRollContent() const
     for (const auto& n : clip->notes)
         content.notes.push_back ({ n.pitch, n.startBeat, n.lengthBeats, n.velocity });
     return content;
+}
+
+MixContent AppController::makeMixContent() const
+{
+    MixContent content;
+    for (const auto& t : session.getAudioTracks())
+        content.strips.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo });
+    content.masterDb = session.getMasterVolumeDb();
+    return content;
+}
+
+void AppController::updateMeters()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() != Workspace::mix)
+        return;
+
+    std::vector<std::tuple<juce::uint64, float, float>> levels;
+    for (const auto& l : session.getMeterLevels())
+        levels.emplace_back (l.trackId, l.leftDb, l.rightDb);
+    view.getWorkspaces().getMixView().setMeterLevels (levels);
 }
 
 //==============================================================================
@@ -647,11 +686,52 @@ core::Result AppController::finishRecording()
 
 void AppController::beginMasterVolumeDrag()
 {
+    beginFaderDrag ("Set Master Volume");
+}
+
+void AppController::beginFaderDrag (const std::string& description)
+{
     auto& bus = document.getCommandBus();
-    if (masterDragOpen || bus.isInTransaction())
+    if (masterDragOpen || bus.isInTransaction() || session.isRecording())
         return;
 
-    masterDragOpen = bus.beginTransaction ("Set Master Volume").wasOk();
+    masterDragOpen = bus.beginTransaction (description).wasOk();
+}
+
+core::Result AppController::setTrackVolume (engine::TrackId track, float db)
+{
+    for (const auto& t : session.getAudioTracks())
+        if (t.trackId == track && std::abs (t.volumeDb - db) < 0.01f)
+            return core::Result::ok();   // no change: no undo step
+
+    const auto result = document.execute (std::make_unique<engine::SetTrackVolumeCommand> (session, track, db));
+    if (result.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        if (! document.getCommandBus().isInTransaction())
+            masterDragOpen = false;
+    }
+    if (! masterDragOpen)
+        refreshViews();
+    return result;
+}
+
+core::Result AppController::setTrackPan (engine::TrackId track, float pan)
+{
+    for (const auto& t : session.getAudioTracks())
+        if (t.trackId == track && std::abs (t.pan - pan) < 0.001f)
+            return core::Result::ok();
+
+    const auto result = document.execute (std::make_unique<engine::SetTrackPanCommand> (session, track, pan));
+    if (result.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        if (! document.getCommandBus().isInTransaction())
+            masterDragOpen = false;
+    }
+    if (! masterDragOpen)
+        refreshViews();
+    return result;
 }
 
 void AppController::endMasterVolumeDrag()
@@ -665,7 +745,7 @@ void AppController::endMasterVolumeDrag()
     if (const auto r = document.getCommandBus().commitTransaction(); r.failed())
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
     else
-        view.showStatusMessage ("Master volume " + juce::String (session.getMasterVolumeDb(), 1) + " dB");
+        view.showStatusMessage ("Mix changed (Ctrl+Z undoes the whole drag)");
 
     refreshViews();
 }
@@ -848,6 +928,7 @@ void AppController::refreshPosition()
 void AppController::timerCallback()
 {
     updateTransport();
+    updateMeters();
 
     const auto now = juce::Time::getMillisecondCounter();
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)

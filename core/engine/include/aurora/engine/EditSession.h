@@ -33,6 +33,15 @@ struct AudioTrackInfo
     bool muted = false;
     bool solo = false;
     bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
+    float volumeDb = 0.0f;           ///< the track's fader (M4a)
+    float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
+};
+
+/** Current output level of a track (or the master), for meters. */
+struct MeterLevel
+{
+    TrackId trackId = 0;             ///< 0 = master
+    float leftDb = -100.0f, rightDb = -100.0f;   ///< peak since the last call; -100 = silence
 };
 
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
@@ -343,6 +352,25 @@ public:
         silence. The master volume is NOT applied (use exportWav() to hear the
         final mix). Blocks the calling thread; never call it from the audio thread. */
     float measureOutputPeak (double startSeconds, double endSeconds);
+
+    //==============================================================================
+    // Track volume and pan (M4a, set by SetTrackVolumeCommand / SetTrackPanCommand only)
+
+    static constexpr float minTrackVolumeDb = -60.0f;
+    static constexpr float maxTrackVolumeDb = 6.0f;
+
+    /** Fail, changing nothing, if there is no such track or the value is out
+        of range (volume minTrackVolumeDb..maxTrackVolumeDb, pan -1..1). Saved
+        with the project (part of the Edit). */
+    core::Result setTrackVolumeDb (TrackId, float db);
+    core::Result setTrackPan (TrackId, float pan);
+
+    /** Peak levels of every track and the master (trackId 0, last) since the
+        previous call, read from Tracktion's level meters on the message
+        thread. Not a command: nothing changes. A meter is registered on its
+        first call, so a new track (or the master, once playback has started)
+        reads -100 dB once; the UI polls this, so that is not visible. */
+    std::vector<MeterLevel> getMeterLevels();
 
     //==============================================================================
     // Master volume (set by SetMasterVolumeCommand only)

@@ -81,6 +81,11 @@ WorkspaceTabs::WorkspaceTabs()
             arrangeView = new ArrangeView();
             addTab (getWorkspaceName (w), theme::panel, arrangeView, true);
         }
+        else if (w == Workspace::mix)
+        {
+            mixView = new MixView();
+            addTab (getWorkspaceName (w), theme::panel, mixView, true);
+        }
         else if (w == Workspace::compose)
         {
             pianoRoll = new PianoRollView();
