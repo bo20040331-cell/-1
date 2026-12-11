@@ -365,6 +365,50 @@ private:
                 pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
                 pianoRoll.onStopPreview();
 
+                // M3e: copy and paste (Ctrl+C, Ctrl+V), cut (Ctrl+X), quantize strength and lengths.
+                {
+                    const auto clipNotes = pianoRoll.getContent().notes;
+                    auto has = [&pianoRoll] (int pitch, double start)
+                    {
+                        for (const auto& n : pianoRoll.getContent().notes)
+                            if (n.pitch == pitch && std::abs (n.startBeat - start) < 1.0e-6)
+                                return true;
+                        return false;
+                    };
+                    pianoRoll.setSelectedNotes ({ { 62, 0.5, 1.0, 100 } });
+                    check (commands.invokeDirectly (AppController::copyNotesCommand, false)
+                             && controller->getNoteClipboard().notes.size() == 1 && pianoRoll.getContent().notes == clipNotes,
+                           "copy a note (Ctrl+C) changes nothing");
+                    arrange.onPositionClicked (1.5);   // beat 3, inside the one-bar clip
+                    check (commands.invokeDirectly (AppController::pasteNotesCommand, false)
+                             && pianoRoll.getContent().notes.size() == clipNotes.size() + 1 && has (62, 3.0)
+                             && pianoRoll.getSelectedNotes().size() == 1 && pianoRoll.getSelectedNotes()[0].startBeat == 3.0
+                             && document->getCommandBus().getUndoDescription() == "Add Note",
+                           "paste at the playback position (Ctrl+V), one undo step, pasted note selected");
+                    check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes == clipNotes, "undo paste");
+                    arrange.onPositionClicked (0.0);
+
+                    pianoRoll.setSelectedNotes ({ { 67, 2.0, 2.0, 100 } });
+                    check (commands.invokeDirectly (AppController::cutNotesCommand, false)
+                             && pianoRoll.getContent().notes.size() == clipNotes.size() - 1 && ! has (67, 2.0)
+                             && controller->getNoteClipboard().notes.size() == 1 && controller->getNoteClipboard().notes[0].pitch == 67,
+                           "cut a note (Ctrl+X)");
+                    check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes == clipNotes, "undo cut");
+
+                    // 50% with lengths, grid 1 beat: start 0.5 -> 0.75 (halfway to 1), end 1.5 -> 1.75 (halfway to 2).
+                    pianoRoll.setSelectedNotes ({ { 62, 0.5, 1.0, 100 } });
+                    pianoRoll.setGridBeats (1.0);
+                    pianoRoll.setQuantizeOptions (0.5, true);
+                    check (std::abs (pianoRoll.getQuantizeStrength() - 0.5) < 1.0e-9 && pianoRoll.getQuantizeLengths(), "quantize options shown");
+                    check (commands.invokeDirectly (AppController::quantizeNotesCommand, false) && has (62, 0.75)
+                             && std::abs (pianoRoll.getContent().notes.at (0).lengthBeats - 1.0) < 1.0e-6,
+                           "quantize at 50% with lengths");
+                    check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes == clipNotes,
+                           "undo quantize with options");
+                    pianoRoll.setQuantizeOptions (1.0, false);
+                    pianoRoll.setGridBeats (0.25);
+                }
+
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");

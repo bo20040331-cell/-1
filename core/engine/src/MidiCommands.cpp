@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace aurora::engine
 {
@@ -190,8 +191,8 @@ Result ChangeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::ve
 }
 
 //==============================================================================
-QuantizeNotesCommand::QuantizeNotesCommand (EditSession& s, ClipId c, double grid, std::vector<MidiNoteInfo> n)
-    : NoteEditCommand (s, c), gridBeats (grid), notes (std::move (n))
+QuantizeNotesCommand::QuantizeNotesCommand (EditSession& s, ClipId c, double grid, std::vector<MidiNoteInfo> n, QuantizeOptions o)
+    : NoteEditCommand (s, c), gridBeats (grid), notes (std::move (n)), options (o)
 {
 }
 
@@ -199,6 +200,8 @@ Result QuantizeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::
 {
     if (! std::isfinite (gridBeats) || gridBeats < EditSession::minNoteBeats - 1.0e-9 || gridBeats > 16.0)
         return Result::fail ("The quantize grid must be between 1/64 and 16 beats");
+    if (! std::isfinite (options.strength) || options.strength < 0.0 || options.strength > 1.0)
+        return Result::fail ("The quantize strength must be between 0% and 100%");
 
     const auto clip = session.findMidiClip (clipId);
     if (! clip)
@@ -222,11 +225,59 @@ Result QuantizeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::
         auto line = std::round (projectBeat / gridBeats);
         if (line * gridBeats - origin < -1.0e-9)
             line = std::ceil ((origin - 1.0e-9) / gridBeats);
-        n.startBeat = std::max (0.0, line * gridBeats - origin);
+        const auto target = std::max (0.0, line * gridBeats - origin);
+        const auto oldEnd = n.startBeat + n.lengthBeats;
+        n.startBeat = std::max (0.0, n.startBeat + (target - n.startBeat) * options.strength);
+
+        if (options.lengths)
+        {
+            // The end goes to its nearest grid line, at least one grid step after the start's grid line.
+            auto endLine = std::round ((origin + oldEnd) / gridBeats);
+            endLine = std::max (endLine, std::round ((origin + target) / gridBeats) + 1.0);
+            const auto targetEnd = endLine * gridBeats - origin;
+            const auto end = oldEnd + (targetEnd - oldEnd) * options.strength;
+            n.lengthBeats = std::max (EditSession::minNoteBeats, end - n.startBeat);
+        }
     }
 
     after = std::move (current);
     return Result::ok();
+}
+
+//==============================================================================
+NoteClipboard NoteClipboard::copy (ClipId clip, const std::vector<MidiNoteInfo>& notes)
+{
+    NoteClipboard result;
+    if (notes.empty())
+        return result;
+
+    result.sourceClip = clip;
+    result.sourceStartBeat = notes.front().startBeat;
+    result.sourceEndBeat = notes.front().startBeat + notes.front().lengthBeats;
+    for (const auto& n : notes)
+    {
+        result.sourceStartBeat = std::min (result.sourceStartBeat, n.startBeat);
+        result.sourceEndBeat = std::max (result.sourceEndBeat, n.startBeat + n.lengthBeats);
+    }
+
+    for (auto n : notes)
+    {
+        n.startBeat -= result.sourceStartBeat;
+        result.notes.push_back (n);
+    }
+    std::sort (result.notes.begin(), result.notes.end(), [] (const MidiNoteInfo& a, const MidiNoteInfo& b)
+    {
+        return std::tie (a.startBeat, a.pitch) < std::tie (b.startBeat, b.pitch);
+    });
+    return result;
+}
+
+std::vector<MidiNoteInfo> NoteClipboard::placedAt (double atBeat) const
+{
+    auto result = notes;
+    for (auto& n : result)
+        n.startBeat += std::max (0.0, atBeat);
+    return result;
 }
 
 } // namespace aurora::engine

@@ -118,15 +118,47 @@ private:
     std::string description;
 };
 
-/** Moves note starts to the nearest grid line (in project beats, so the grid
-    lines up with the bars even if the clip starts off the grid). Lengths stay.
+/** Copied notes, for copy, cut and paste in the piano roll (M3e). Not a
+    command: copying changes nothing; cut is a DeleteNotesCommand and paste an
+    AddNotesCommand with placedAt()'s notes, so each is one undo step. */
+struct NoteClipboard
+{
+    std::vector<MidiNoteInfo> notes;   ///< starts relative to the earliest copied note (which starts at 0), sorted
+    ClipId sourceClip = 0;
+    double sourceStartBeat = 0.0;      ///< where the earliest copied note started in its clip (content beats)
+    double sourceEndBeat = 0.0;        ///< where the last copied note ended
+
+    bool empty() const noexcept   { return notes.empty(); }
+
+    /** The given notes of a clip; an empty list gives an empty clipboard. */
+    static NoteClipboard copy (ClipId, const std::vector<MidiNoteInfo>&);
+
+    /** The copied notes moved so that the earliest starts at atBeat (content beats, >= 0). */
+    std::vector<MidiNoteInfo> placedAt (double atBeat) const;
+};
+
+/** How QuantizeNotesCommand moves notes (M3e). */
+struct QuantizeOptions
+{
+    /** 0-1: how far a start moves towards its grid line (1 = onto it,
+        0.5 = halfway). */
+    double strength = 1.0;
+    /** Also move each note's end to its nearest grid line (by the same
+        strength); a note stays at least one grid step long. */
+    bool lengths = false;
+};
+
+/** Moves note starts towards the nearest grid line (in project beats, so the
+    grid lines up with the bars even if the clip starts off the grid). By
+    default lengths stay and starts land on the grid (QuantizeOptions).
     Command name: "quantize_notes". With no notes given, every note of the
     clip is quantized. Fails, changing nothing, if two notes of the same pitch
-    would land on the same start. */
+    would land on the same start, or the options are out of range. */
 class QuantizeNotesCommand final : public NoteEditCommand
 {
 public:
-    QuantizeNotesCommand (EditSession&, ClipId, double gridBeats, std::vector<MidiNoteInfo> notes = {});
+    QuantizeNotesCommand (EditSession&, ClipId, double gridBeats, std::vector<MidiNoteInfo> notes = {},
+                          QuantizeOptions options = {});
 
     std::string getName() const override         { return "quantize_notes"; }
     std::string getDescription() const override  { return "Quantize Notes"; }
@@ -135,6 +167,7 @@ private:
     core::Result makeNotes (std::vector<MidiNoteInfo> current, std::vector<MidiNoteInfo>& after) const override;
     double gridBeats;
     std::vector<MidiNoteInfo> notes;
+    QuantizeOptions options;
 };
 
 } // namespace aurora::engine
