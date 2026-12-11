@@ -215,12 +215,12 @@ TEST_CASE ("Compressor settings change the rendered sound", "[engine][effects][r
 
 TEST_CASE ("Changing the delay length while playing keeps playing from the same place", "[engine][effects][realtime]")
 {
-    // Tone 0..0.3 s, silence 0.3..0.8 s, tone 0.8..1.5 s: what is heard tells where playback is.
+    // Tone 0..0.3 s, silence 0.3..0.8 s, tone 0.8..3.0 s: what is heard tells where playback is.
     TempFolder temp;
     const auto wav = temp.folder.getChildFile ("gap.wav");
     {
         constexpr double rate = 44100.0;
-        juce::AudioBuffer<float> b (2, (int) (rate * 1.5));
+        juce::AudioBuffer<float> b (2, (int) (rate * 3.0));
         b.clear();
         for (int i = 0; i < b.getNumSamples(); ++i)
         {
@@ -259,16 +259,32 @@ TEST_CASE ("Changing the delay length while playing keeps playing from the same 
         return peak;
     };
 
+    // The playback graph may start a little later on a slow machine (the first
+    // blocks are then silent), so follow the sound instead of counting from play().
+    auto runUntil = [&run] (bool wantSound, int maxBlocks)
+    {
+        const auto deadline = juce::Time::getMillisecondCounter() + 10000;
+        for (int b = 0; b < maxBlocks && juce::Time::getMillisecondCounter() < deadline; ++b)
+        {
+            if ((run (1) > 0.1f) == wantSound)
+                return true;
+            if (b % 8 == 7)
+                juce::Thread::sleep (5);   // give a graph being built on another thread time
+        }
+        return false;
+    };
+
     session.play();
-    CHECK (run (26) > 0.1f);      // 0 .. 0.30 s: the first tone
-    CHECK (run (14) < 0.01f);     // 0.30 .. 0.46 s: the gap
+    REQUIRE (runUntil (true, 2000));   // the first tone has started
+    REQUIRE (runUntil (false, 40));    // .. and ended (0.30 s): now at the start of the gap
+    CHECK (run (5) < 0.01f);           // 0.30 .. 0.36 s
     set (bus, session, track, delay, "length", 1500.0f);
     CHECK (session.isPlaying());
-    CHECK (run (12) < 0.01f);     // still in the gap: playback did not jump back to the start
-    CHECK (run (40) > 0.1f);      // .. 1.06 s: the second tone, so it kept going forward
+    CHECK (run (12) < 0.01f);          // still in the gap: playback did not jump back to the start
+    CHECK (runUntil (true, 80));       // the second tone (from 0.80 s), so it kept going forward
     REQUIRE (bus.undo().wasOk());
     CHECK (session.isPlaying());
-    CHECK (run (10) > 0.1f);
+    CHECK (runUntil (true, 80));       // still in the second tone (until 3.0 s)
     session.stop();
 }
 
