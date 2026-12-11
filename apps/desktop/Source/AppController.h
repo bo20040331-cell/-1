@@ -89,6 +89,14 @@ public:
         (undoable). Used by File > Import Audio and by the smoke test. */
     core::Result importAudioFile (const juce::File&);
 
+    /** M4a: a track's fader and pan, each through its command (undoable). Inside
+        a fader drag (beginFaderDrag) the whole drag is one undo step. */
+    core::Result setTrackVolume (engine::TrackId, float db);
+    core::Result setTrackPan (engine::TrackId, float pan);
+    /** Opens the CommandBus transaction of a fader or knob drag; ended by
+        endMasterVolumeDrag() (any fader), also before any other action. */
+    void beginFaderDrag (const std::string& description);
+
     /** Sets the master volume through SetMasterVolumeCommand (undoable).
         Used by the fader (outside a drag) and by the smoke test. */
     core::Result setMasterVolume (float db);
@@ -238,6 +246,8 @@ private:
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
     PianoRollContent makePianoRollContent() const;
+    MixContent makeMixContent() const;
+    void updateMeters();
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot

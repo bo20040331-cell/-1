@@ -20,6 +20,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/ArrangeView.cpp
     Source/PianoRollView.h
     Source/PianoRollView.cpp
+    Source/MixView.h
+    Source/MixView.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h
