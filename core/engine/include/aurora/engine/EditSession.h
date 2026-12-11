@@ -33,6 +33,14 @@ struct AudioTrackInfo
     bool muted = false;
     bool solo = false;
     bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
+    std::string instrumentPreset;    ///< instrument tracks: id of the synth's sound (M3d), else empty
+};
+
+/** One of the built-in synth's sounds (M3d). */
+struct InstrumentPresetInfo
+{
+    std::string id;                  ///< stable, saved in projects, e.g. "saw-lead"
+    std::string name;                ///< shown to the user, e.g. "Saw Lead"
 };
 
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
@@ -275,6 +283,27 @@ public:
 
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
+
+    /** The built-in synth's sounds (M3d), in menu order. The first one,
+        "sine", is the sound a new instrument track starts with. */
+    static const std::vector<InstrumentPresetInfo>& getInstrumentPresets();
+    static constexpr const char* defaultInstrumentPreset = "sine";
+
+    /** Id of the sound the track's synth plays (projects from before M3d:
+        "sine"). Empty if the track is not an instrument track. */
+    std::string getInstrumentPreset (TrackId) const;
+
+    /** Gives the track's synth one of getInstrumentPresets(): every synth
+        setting is set, so the result does not depend on the sound before.
+        Fails, changing nothing, if the track is not an instrument track or
+        the id is unknown. Called by SetInstrumentPresetCommand. */
+    core::Result setInstrumentPreset (TrackId, const std::string& presetId);
+
+    /** All settings of the track's synth as text (for undo); empty if the
+        track is not an instrument track. restoreInstrumentState() puts them
+        back exactly. */
+    std::string getInstrumentState (TrackId) const;
+    core::Result restoreInstrumentState (TrackId, const std::string& state);
 
     /** Shortest note and shortest MIDI clip, in beats. */
     static constexpr double minNoteBeats = 1.0 / 64.0;

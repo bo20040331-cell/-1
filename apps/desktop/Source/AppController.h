@@ -101,6 +101,8 @@ public:
     core::Result deleteTrack (engine::TrackId);
     core::Result setTrackMute (engine::TrackId, bool muted);
     core::Result setTrackSolo (engine::TrackId, bool solo);
+    /** The synth sound of an instrument track (M3d): one undo step. */
+    core::Result setInstrumentSound (engine::TrackId, const std::string& presetId);
 
     /** MIDI (M3a), each one undo step through its command. */
     core::Result addInstrumentTrack();

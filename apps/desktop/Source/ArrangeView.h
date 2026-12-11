@@ -24,6 +24,14 @@ struct TimelineContent
         bool muted = false;
         bool solo = false;
         bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
+        juce::String instrumentPreset;   ///< instrument tracks: id of the synth's sound (M3d)
+    };
+
+    /** The built-in synth's sounds, in menu order (M3d). */
+    struct Sound
+    {
+        juce::String id, name;
+        bool operator== (const Sound& o) const   { return id == o.id && name == o.name; }
     };
 
     /** A note drawn inside a MIDI clip (pitch, and beats from the content start). */
@@ -49,6 +57,7 @@ struct TimelineContent
 
     std::vector<Track> tracks;
     std::vector<Clip> clips;
+    std::vector<Sound> sounds;
     double tempoBpm = 120.0;
     int beatsPerBar = 4, beatUnit = 4;
 
@@ -106,6 +115,8 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    /** A sound was picked from an instrument track's sound menu (M3d). */
+    std::function<void (juce::uint64 trackId, juce::String soundId)> onSetInstrumentSound;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
     /** A clip was dragged to another time and/or track. */
@@ -114,6 +125,11 @@ public:
     std::function<void (juce::uint64 clipId, double startSeconds, double lengthSeconds)> onTrimClip;
     /** Audio files were dropped: onto a track (trackId), or below the last one (trackId 0: new tracks). */
     std::function<void (const juce::StringArray& files, juce::uint64 trackId, double startSeconds)> onFilesDropped;
+
+    /** The sound button of an instrument track's header (for the smoke test), or nullptr. */
+    juce::Button* getSoundButton (juce::uint64 trackId);
+    /** The sound menu of a track, as shown when its sound button is clicked: (item id, sound id) pairs, ticked item id. */
+    std::vector<std::pair<int, juce::String>> getSoundMenuItems (juce::uint64 trackId, int& tickedItemId) const;
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }

@@ -15,6 +15,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+
 using namespace aurora;
 using Catch::Approx;
 using tests::TempFolder;
@@ -73,6 +75,38 @@ namespace
                 ++crossings;
 
         return crossings / 2.0 / (to - from);
+    }
+
+    /** Exports the project and returns how bright [from, to) seconds of the
+        left channel sound: RMS of the sample-to-sample difference divided by
+        the RMS. A 440 Hz sine gives about 0.06; a saw, with its many
+        harmonics, several times more. */
+    double renderedBrightness (engine::EditSession& s, const juce::File& wavFile, double from, double to)
+    {
+        REQUIRE (s.exportWav (wavFile, { 44100.0, 24 }).wasOk());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (wavFile.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+
+        const auto first = (juce::int64) (from * reader->sampleRate);
+        const auto count = (int) ((to - from) * reader->sampleRate);
+        juce::AudioBuffer<float> buffer (2, count);
+        REQUIRE (reader->read (&buffer, 0, count, first, true, true));
+
+        double sum = 0.0, diffSum = 0.0;
+        for (int i = 1; i < count; ++i)
+        {
+            const double x = buffer.getSample (0, i), d = x - buffer.getSample (0, i - 1);
+            sum += x * x;
+            diffSum += d * d;
+        }
+        REQUIRE (sum > 0.0);
+        return std::sqrt (diffSum / sum);
+    }
+
+    void setSound (engine::EditSession& s, commands::CommandBus& bus, engine::TrackId track, const std::string& preset)
+    {
+        REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (s, track, preset)).wasOk());
     }
 }
 
@@ -465,4 +499,144 @@ TEST_CASE ("Previewing a note plays it on the track's synth without changing the
     REQUIRE (bus.undo().wasOk());
     runPeak (0.5);   // release
     CHECK (runPeak (0.2) < 0.001f);
+}
+
+//==============================================================================
+// M3d: sounds of the built-in synth
+
+TEST_CASE ("The built-in synth has a list of sounds; a new instrument track starts with Sine", "[engine][midi][sound]")
+{
+    const auto& presets = engine::EditSession::getInstrumentPresets();
+    REQUIRE (presets.size() >= 4);
+    CHECK (presets.front().id == engine::EditSession::defaultInstrumentPreset);
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        CHECK_FALSE (presets[i].name.empty());
+        for (size_t j = i + 1; j < presets.size(); ++j)
+            CHECK (presets[i].id != presets[j].id);
+    }
+
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto synthTrack = addInstrumentTrack (session, bus);
+    auto addAudio = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::audio);
+    auto* addAudioRaw = addAudio.get();
+    REQUIRE (bus.execute (std::move (addAudio)).wasOk());
+    const auto audioTrack = addAudioRaw->getTrackId();
+
+    CHECK (session.getInstrumentPreset (synthTrack) == "sine");
+    CHECK (session.getInstrumentPreset (audioTrack).empty());
+    const auto tracks = session.getAudioTracks();
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].instrumentPreset == "sine");
+    CHECK (tracks[1].instrumentPreset.empty());
+}
+
+TEST_CASE ("Changing the sound changes how the notes sound; undo puts the old sound back exactly", "[engine][midi][sound][render]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    // A4 from 1 s to 3 s (beats 2-6 at 120 BPM).
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (69, 2.0, 4.0) })).wasOk());
+
+    const auto sineState = session.getInstrumentState (track);
+    const auto sine = renderedBrightness (session, temp.folder.getChildFile ("sine.wav"), 1.5, 2.5);
+    CHECK (sine < 0.1);
+    const auto steps = bus.getNumUndoSteps();
+
+    // Saw Lead: much brighter, same pitch range (still a note, still sounding).
+    setSound (session, bus, track, "saw-lead");
+    CHECK (session.getInstrumentPreset (track) == "saw-lead");
+    CHECK (bus.getNumUndoSteps() == steps + 1);
+    CHECK (bus.getUndoDescription() == "Change Sound");
+    const auto saw = renderedBrightness (session, temp.folder.getChildFile ("saw.wav"), 1.5, 2.5);
+    CHECK (saw > sine * 3.0);
+    CHECK (session.measureOutputPeak (1.5, 2.5) > 0.05f);
+
+    // Soft Pad: a slow attack, so the start of the note is much quieter than its middle.
+    setSound (session, bus, track, "soft-pad");
+    const auto padStart = session.measureOutputPeak (1.02, 1.1);
+    const auto padMiddle = session.measureOutputPeak (2.0, 2.5);
+    CHECK (padStart < padMiddle * 0.6f);
+    CHECK (padMiddle > 0.05f);
+
+    // Undo twice: back to the sine, exactly.
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getInstrumentPreset (track) == "saw-lead");
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getInstrumentPreset (track) == "sine");
+    CHECK (session.getInstrumentState (track) == sineState);
+    CHECK (renderedBrightness (session, temp.folder.getChildFile ("undo.wav"), 1.5, 2.5) == Approx (sine).epsilon (0.02));
+
+    // Redo: Saw Lead again.
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.getInstrumentPreset (track) == "saw-lead");
+    CHECK (renderedBrightness (session, temp.folder.getChildFile ("redo.wav"), 1.5, 2.5) == Approx (saw).epsilon (0.02));
+
+    // Choosing Sine again gives exactly the sound of a new track.
+    setSound (session, bus, track, "sine");
+    CHECK (renderedBrightness (session, temp.folder.getChildFile ("sine2.wav"), 1.5, 2.5) == Approx (sine).epsilon (0.02));
+}
+
+TEST_CASE ("A sound can only be chosen for an instrument track, from the list", "[engine][midi][sound]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    auto addAudio = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::audio);
+    auto* addAudioRaw = addAudio.get();
+    REQUIRE (bus.execute (std::move (addAudio)).wasOk());
+    const auto steps = bus.getNumUndoSteps();
+    const auto state = session.getInstrumentState (track);
+
+    CHECK (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, addAudioRaw->getTrackId(), "pluck")).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, track, "no-such-sound")).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, 987654, "pluck")).failed());
+    CHECK (session.setInstrumentPreset (track, "").failed());
+    CHECK (session.restoreInstrumentState (track, "not xml").failed());
+
+    CHECK (bus.getNumUndoSteps() == steps);
+    CHECK (session.getInstrumentPreset (track) == "sine");
+    CHECK (session.getInstrumentState (track) == state);
+}
+
+TEST_CASE ("The chosen sound is saved, reopened, and kept when a deleted track comes back", "[engine][midi][sound][project]")
+{
+    TempFolder temp;
+    const auto projectFolder = temp.folder.getChildFile ("Sound.aurora");
+
+    engine::EditSession session (getHost());
+    project::ProjectDocument document;
+    document.setContent (&session);
+
+    auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+    auto* addRaw = add.get();
+    REQUIRE (document.execute (std::move (add)).wasOk());
+    const auto track = addRaw->getTrackId();
+    auto create = std::make_unique<engine::CreateMidiClipCommand> (session, track, 0.0, 8.0);
+    auto* createRaw = create.get();
+    REQUIRE (document.execute (std::move (create)).wasOk());
+    REQUIRE (document.execute (std::make_unique<engine::AddNotesCommand> (session, createRaw->getClipId(),
+                                                                           std::vector { note (57, 2.0, 4.0) })).wasOk());
+    REQUIRE (document.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, track, "square-bass")).wasOk());
+    const auto bass = renderedBrightness (session, temp.folder.getChildFile ("bass.wav"), 1.5, 2.5);
+    REQUIRE (document.saveAs (toPath (projectFolder)).wasOk());
+
+    document.createNew();
+    REQUIRE (document.open (toPath (projectFolder)).wasOk());
+    const auto tracks = session.getAudioTracks();
+    REQUIRE (tracks.size() == 1);
+    CHECK (tracks[0].instrumentPreset == "square-bass");
+    CHECK (renderedBrightness (session, temp.folder.getChildFile ("reopened.wav"), 1.5, 2.5) == Approx (bass).epsilon (0.02));
+
+    // Delete the track and undo: same sound.
+    REQUIRE (document.execute (std::make_unique<engine::DeleteTrackCommand> (session, tracks[0].trackId)).wasOk());
+    REQUIRE (document.getCommandBus().undo().wasOk());
+    CHECK (session.getInstrumentPreset (tracks[0].trackId) == "square-bass");
+    CHECK (renderedBrightness (session, temp.folder.getChildFile ("restored.wav"), 1.5, 2.5) == Approx (bass).epsilon (0.02));
+
+    document.setContent (nullptr);
 }

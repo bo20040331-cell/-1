@@ -383,6 +383,29 @@ private:
                     }
                 }
 
+                // M3d: the track's sound, chosen from the menu of its header's sound button.
+                {
+                    check (commands.invokeDirectly (AppController::showArrange, false), "Arrange for the sound menu");
+                    auto* soundButton = arrange.getSoundButton (track);
+                    check (soundButton != nullptr && soundButton->isShowing() && soundButton->getButtonText().startsWith ("Sine"),
+                           "an instrument track shows its sound (Sine)");
+                    int ticked = 0;
+                    const auto items = arrange.getSoundMenuItems (track, ticked);
+                    check (items.size() == engine::EditSession::getInstrumentPresets().size() && ticked == 1,
+                           "the sound menu lists every sound, Sine ticked");
+                    for (const auto& [itemId, soundId] : items)
+                        if (soundId == "soft-pad")
+                            arrange.onSetInstrumentSound (track, soundId);   // as picking it in the menu reports it
+                    check (editSession->getInstrumentPreset (track) == "soft-pad"
+                             && arrange.getContent().tracks.at (0).instrumentPreset == "soft-pad"
+                             && document->getCommandBus().getUndoDescription() == "Change Sound",
+                           "choose Soft Pad: one undo step");
+                    soundButton = arrange.getSoundButton (track);
+                    check (soundButton != nullptr && soundButton->getButtonText().startsWith ("Soft Pad"), "the header shows Soft Pad");
+                    arrange.getSoundMenuItems (track, ticked);
+                    check (ticked == 4, "Soft Pad is ticked in the menu");
+                }
+
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty()
                      && commands.invokeDirectly (AppController::showArrange, false))
                 {
@@ -397,8 +420,8 @@ private:
                     }
                 }
 
-                check (document->getCommandBus().getNumUndoSteps() == steps + 8, "each MIDI edit is one undo step");
-                for (int i = 0; i < 8; ++i)
+                check (document->getCommandBus().getNumUndoSteps() == steps + 9, "each MIDI edit is one undo step");
+                for (int i = 0; i < 9; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo MIDI edit");
                 check (editSession->getNumAudioTracks() == 0 && pianoRoll.getContent().clipId == 0, "undo back to an empty project");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
