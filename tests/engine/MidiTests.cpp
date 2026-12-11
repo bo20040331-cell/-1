@@ -15,6 +15,8 @@
 #include "../../core/engine/src/SafeFileReplace.h"
 
 #include <catch2/catch_approx.hpp>
+#include <algorithm>
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace aurora;
@@ -470,6 +472,115 @@ TEST_CASE ("Previewing a note plays it on the track's synth without changing the
 }
 
 //==============================================================================
+// M3e: quantize strength and lengths, copy and paste
+
+TEST_CASE ("Quantize strength moves starts part of the way; 0% changes nothing", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    const std::vector played { note (60, 0.6, 0.4), note (64, 2.9, 0.5) };
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, played)).wasOk());
+
+    // 50%: halfway to the 1/2-beat grid line. Lengths stay.
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.5, std::vector<engine::MidiNoteInfo> {},
+                                                                         engine::QuantizeOptions { 0.5, false })).wasOk());
+    auto notes = notesOf (session, clip);
+    CHECK (notes[0].startBeat == Approx (0.55));   // 0.6 -> line 0.5
+    CHECK (notes[1].startBeat == Approx (2.95));   // 2.9 -> line 3.0
+    CHECK (notes[0].lengthBeats == Approx (0.4));
+    CHECK (notes[1].lengthBeats == Approx (0.5));
+
+    // Again at 50%: another half of the remaining distance.
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.5, std::vector<engine::MidiNoteInfo> {},
+                                                                         engine::QuantizeOptions { 0.5, false })).wasOk());
+    CHECK (notesOf (session, clip)[0].startBeat == Approx (0.525));
+
+    REQUIRE (bus.undo().wasOk());
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == played);
+
+    // 0%: nothing moves; out of range: refused without an undo step.
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.5, std::vector<engine::MidiNoteInfo> {},
+                                                                         engine::QuantizeOptions { 0.0, true })).wasOk());
+    CHECK (notesOf (session, clip) == played);
+    const auto steps = bus.getNumUndoSteps();
+    for (double bad : { -0.1, 1.5, std::nan ("") })
+        CHECK (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.5, std::vector<engine::MidiNoteInfo> {},
+                                                                           engine::QuantizeOptions { bad, false })).failed());
+    CHECK (bus.getNumUndoSteps() == steps);
+    CHECK (notesOf (session, clip) == played);
+}
+
+TEST_CASE ("Quantize lengths moves note ends to the grid; a note stays at least one grid step long", "[engine][midi][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    const std::vector played { note (60, 0.1, 0.8), note (62, 1.1, 0.1), note (64, 2.4, 1.2) };
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, played)).wasOk());
+
+    REQUIRE (bus.execute (std::make_unique<engine::QuantizeNotesCommand> (session, clip, 0.5, std::vector<engine::MidiNoteInfo> {},
+                                                                         engine::QuantizeOptions { 1.0, true })).wasOk());
+    auto notes = notesOf (session, clip);
+    REQUIRE (notes.size() == 3);
+    CHECK (notes[0].startBeat == Approx (0.0));   // 0.1 -> 0.0, end 0.9 -> 1.0
+    CHECK (notes[0].lengthBeats == Approx (1.0));
+    CHECK (notes[1].startBeat == Approx (1.0));   // 1.1 -> 1.0, end 1.2 would round to 1.0: one step, 1.5
+    CHECK (notes[1].lengthBeats == Approx (0.5));
+    CHECK (notes[2].startBeat == Approx (2.5));   // 2.4 -> 2.5, end 3.6 -> 3.5
+    CHECK (notes[2].lengthBeats == Approx (1.0));
+    CHECK (notes[2].velocity == 100);
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == played);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (notesOf (session, clip) == notes);
+}
+
+TEST_CASE ("Copied notes keep their spacing and paste as one undo step", "[engine][midi][commands]")
+{
+    // The clipboard itself.
+    CHECK (engine::NoteClipboard::copy (1, {}).empty());
+    const auto board = engine::NoteClipboard::copy (7, { note (64, 3.0, 0.5, 80), note (60, 2.0, 1.0), note (67, 2.0, 2.5, 30) });
+    REQUIRE (board.notes.size() == 3);
+    CHECK (board.sourceClip == 7);
+    CHECK (board.sourceStartBeat == Approx (2.0));
+    CHECK (board.sourceEndBeat == Approx (4.5));
+    CHECK (board.notes[0] == note (60, 0.0, 1.0));      // sorted by start, then pitch
+    CHECK (board.notes[1] == note (67, 0.0, 2.5, 30));
+    CHECK (board.notes[2] == note (64, 1.0, 0.5, 80));
+    CHECK (board.placedAt (4.5)[2] == note (64, 5.5, 0.5, 80));
+    CHECK (board.placedAt (-3.0)[0].startBeat == Approx (0.0));   // never before the content start
+
+    // Paste into a clip: one AddNotesCommand; undo removes exactly the pasted notes.
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 16.0);
+    const std::vector original { note (60, 0.0, 1.0), note (64, 1.0, 1.0, 90) };
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, original)).wasOk());
+    const auto copied = engine::NoteClipboard::copy (clip, notesOf (session, clip));
+    const auto steps = bus.getNumUndoSteps();
+
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, copied.placedAt (copied.sourceEndBeat))).wasOk());
+    CHECK (bus.getNumUndoSteps() == steps + 1);
+    auto notes = notesOf (session, clip);
+    REQUIRE (notes.size() == 4);
+    CHECK (std::find (notes.begin(), notes.end(), note (60, 2.0, 1.0)) != notes.end());
+    CHECK (std::find (notes.begin(), notes.end(), note (64, 3.0, 1.0, 90)) != notes.end());
+    CHECK (session.measureOutputPeak (1.05, 1.4) > 0.05f);   // the pasted C plays at beat 2 = 1 s
+
+    // Pasting on top of the same notes again is refused and changes nothing.
+    CHECK (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, copied.placedAt (0.0))).failed());
+    CHECK (notesOf (session, clip).size() == 4);
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (notesOf (session, clip) == original);
+}
+
 // M3c: MIDI files
 
 TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][file]")

@@ -4,6 +4,7 @@
 #include "MainComponent.h"
 
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/project/Autosave.h"
 #include "aurora/project/ProjectDocument.h"
 
@@ -55,6 +56,9 @@ public:
         deleteClipCommand,
         addInstrumentTrackCommand,
         quantizeNotesCommand,
+        copyNotesCommand,
+        cutNotesCommand,
+        pasteNotesCommand,
         selectAllNotesCommand,
         importMidiCommand,
         exportMidiCommand
@@ -116,8 +120,21 @@ public:
     core::Result deleteNotes (engine::ClipId, const std::vector<PianoRollNote>&);
     /** Delete key in the Compose workspace. */
     core::Result deleteSelectedNotes();
-    /** Quantize (M3b): the given notes, or every note of the clip if empty, to the grid. */
-    core::Result quantizeNotes (engine::ClipId, const std::vector<PianoRollNote>&, double gridBeats);
+    /** Quantize (M3b): the given notes, or every note of the clip if empty, to the grid.
+        M3e: with strength and lengths (the piano roll's options). */
+    core::Result quantizeNotes (engine::ClipId, const std::vector<PianoRollNote>&, double gridBeats,
+                                engine::QuantizeOptions options = {});
+
+    /** Copy, cut and paste of notes in the piano roll (M3e). Copy changes
+        nothing; cut deletes the selected notes and paste adds the copied ones,
+        one undo step each. Paste puts the earliest copied note at the
+        playback position (down to the grid) if that is inside the open clip,
+        otherwise right after the copied notes (same clip) or at the clip's
+        start; the pasted notes become the selection. */
+    core::Result copySelectedNotes();
+    core::Result cutSelectedNotes();
+    core::Result pasteNotes();
+    const engine::NoteClipboard& getNoteClipboard() const noexcept   { return noteClipboard; }
     /** M3c: each track of a MIDI file becomes an instrument track with one MIDI
         clip from `startSeconds` (rounded down to a bar), as long as its notes
         rounded up to whole bars. One undo step ("Import MIDI"). */
@@ -237,6 +254,7 @@ private:
     int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
+    engine::NoteClipboard noteClipboard;  ///< copied notes (M3e); kept while the app runs
     PianoRollContent makePianoRollContent() const;
 
     project::Autosave* autosave = nullptr;
