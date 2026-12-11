@@ -32,6 +32,8 @@ TEST_CASE ("Tempo of a drum groove with bass, at several sample rates", "[analys
         { 135.0, 44100.0 },
         { 110.0, 22050.0 },
         { 150.0, 96000.0 },
+        { 100.0, 8000.0 },
+        { 125.0, 384000.0 },
     }));
     const auto audio = sig::drumGroove (bpm, 30.0, sampleRate);
 
@@ -93,6 +95,8 @@ TEST_CASE ("Tempo analysis rejects invalid input", "[analysis][tempo]")
     auto audio = sig::clickTrack (120.0, 10.0, 44100.0);
 
     CHECK (estimateTempo (audio, 0.0).status == AnalysisStatus::invalidInput);
+    CHECK (estimateTempo (audio, 7999.0).status == AnalysisStatus::invalidInput);
+    CHECK (estimateTempo (audio, 384001.0).status == AnalysisStatus::invalidInput);
     CHECK (estimateTempo (audio, std::numeric_limits<double>::quiet_NaN()).status == AnalysisStatus::invalidInput);
 
     TempoOptions narrow;

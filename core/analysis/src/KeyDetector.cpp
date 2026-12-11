@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Key estimation (M5):
-//  1. Magnitude spectra of ~186 ms Hann frames (50 % overlap).
+//  1. Magnitude spectra of Hann frames of 2^n samples, the first power of two
+//     at or above 186 ms (e.g. 16384 samples = 371 ms at 44.1 kHz), 50 % overlap.
+//     Long frames resolve semitones down to about 65 Hz.
 //  2. Chroma: every spectral peak between 65 Hz and 2.1 kHz adds its
 //     magnitude to its nearest pitch class. Each non-silent frame is
 //     normalised before summing, so loud passages do not dominate.
@@ -83,7 +85,14 @@ KeyEstimate estimateKey (std::span<const float> samples, double sampleRate, cons
     const auto maxSamples = static_cast<std::size_t> (std::min (options.maxSeconds * sampleRate, 1.0e12));
     samples = samples.first (std::min (samples.size(), maxSamples));
 
-    if (! detail::allFinite (samples))
+    const auto scan = detail::scanSamples (samples, options.cancel);
+    if (scan.cancelled)
+    {
+        result.status = AnalysisStatus::cancelled;
+        return result;
+    }
+
+    if (! scan.allFinite)
     {
         result.status = AnalysisStatus::invalidInput;
         return result;
@@ -95,7 +104,7 @@ KeyEstimate estimateKey (std::span<const float> samples, double sampleRate, cons
         return result;
     }
 
-    if (detail::rms (samples) < 1.0e-5)
+    if (scan.rms < 1.0e-5)
     {
         result.status = AnalysisStatus::silent;
         return result;

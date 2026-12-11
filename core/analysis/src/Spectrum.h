@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include <atomic>
 #include <complex>
 #include <cstddef>
 #include <span>
@@ -39,10 +40,16 @@ private:
     float scale = 1.0f;
 };
 
-/** True when every sample is finite. */
-bool allFinite (std::span<const float> samples) noexcept;
+/** One pass over the input before analysing it. */
+struct SampleScan
+{
+    bool cancelled = false;   ///< cancel was set during the scan (the other fields are then meaningless)
+    bool allFinite = true;    ///< no NaN / infinite sample
+    double rms = 0.0;         ///< root mean square level (0 for no samples)
+};
 
-/** Root mean square level of the samples (0 for none). */
-double rms (std::span<const float> samples) noexcept;
+/** Checks the samples are finite and measures their level, polling `cancel`
+    (may be null) every 2^20 samples so a long input can be cancelled early. */
+SampleScan scanSamples (std::span<const float> samples, const std::atomic<bool>* cancel) noexcept;
 
 } // namespace aurora::analysis::detail

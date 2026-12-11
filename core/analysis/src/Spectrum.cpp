@@ -86,21 +86,30 @@ std::span<const float> FrameSpectrum::magnitudes (std::span<const float> frame)
     return mags;
 }
 
-bool allFinite (std::span<const float> samples) noexcept
+SampleScan scanSamples (std::span<const float> samples, const std::atomic<bool>* cancel) noexcept
 {
-    return std::all_of (samples.begin(), samples.end(), [] (float s) { return std::isfinite (s); });
-}
-
-double rms (std::span<const float> samples) noexcept
-{
-    if (samples.empty())
-        return 0.0;
-
+    SampleScan scan;
     double sum = 0.0;
-    for (auto s : samples)
-        sum += static_cast<double> (s) * s;
 
-    return std::sqrt (sum / static_cast<double> (samples.size()));
+    for (std::size_t i = 0; i < samples.size(); ++i)
+    {
+        if ((i & 0xFFFFF) == 0 && cancel != nullptr && cancel->load (std::memory_order_relaxed))
+        {
+            scan.cancelled = true;
+            return scan;
+        }
+
+        const float s = samples[i];
+        if (! std::isfinite (s))
+        {
+            scan.allFinite = false;
+            return scan;
+        }
+        sum += static_cast<double> (s) * s;
+    }
+
+    scan.rms = samples.empty() ? 0.0 : std::sqrt (sum / static_cast<double> (samples.size()));
+    return scan;
 }
 
 } // namespace aurora::analysis::detail

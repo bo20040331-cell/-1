@@ -73,7 +73,14 @@ TempoEstimate estimateTempo (std::span<const float> samples, double sampleRate, 
     const auto maxSamples = static_cast<std::size_t> (std::min (options.maxSeconds * sampleRate, 1.0e12));
     samples = samples.first (std::min (samples.size(), maxSamples));
 
-    if (! detail::allFinite (samples))
+    const auto scan = detail::scanSamples (samples, options.cancel);
+    if (scan.cancelled)
+    {
+        result.status = AnalysisStatus::cancelled;
+        return result;
+    }
+
+    if (! scan.allFinite)
     {
         result.status = AnalysisStatus::invalidInput;
         return result;
@@ -85,7 +92,7 @@ TempoEstimate estimateTempo (std::span<const float> samples, double sampleRate, 
         return result;
     }
 
-    if (detail::rms (samples) < 1.0e-5)   // about -100 dBFS
+    if (scan.rms < 1.0e-5)   // about -100 dBFS
     {
         result.status = AnalysisStatus::silent;
         return result;

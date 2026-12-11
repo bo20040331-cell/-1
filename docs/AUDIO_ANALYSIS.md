@@ -16,7 +16,7 @@ M5（MVP）的「本機 AI 分析」。程式在 `core/analysis`（CMake 目標 
 - `AnalysisStatus`：`ok`、`invalidInput`（取樣率不在 8–384 kHz、樣本有 NaN／無限大、選項不合理）、`tooShort`（速度少於 5 秒、調性少於 2 秒）、`silent`（約 -100 dBFS 以下）、`noClearResult`（分析了但沒有明顯的速度或調性，例如雜訊）、`cancelled`。
 - 只有 `status == ok` 時 `bpm`／`tonic`／`mode`／`name()` 才有意義；其他狀態 `bpm` 為 0、`name()` 為空字串。
 - `confidence` 0–1：速度是最佳候選高出平均候選多少；調性是最佳調與第二名的相關係數差（0.25 以上視為 1）。
-- `AnalysisOptions::maxSeconds`（預設 600）：只分析開頭這麼長；`AnalysisOptions::cancel`：指向 `std::atomic<bool>`，設為 true 後盡快回傳 `cancelled`。
+- `AnalysisOptions::maxSeconds`（預設 600）：只分析開頭這麼長；`AnalysisOptions::cancel`：指向 `std::atomic<bool>`，設為 true 後盡快回傳 `cancelled`（輸入檢查時每約 100 萬個樣本、分析時每幾百格檢查一次）。
 - `TempoOptions::minBpm`／`maxBpm`（預設 70–180）：答案一定落在這個範圍。範圍寬度至少要 1.9 倍，否則拒絕（`invalidInput`），因為太窄可能連速度的一半或兩倍都不在範圍內。
 
 ## 執行緒與即時安全
@@ -35,7 +35,7 @@ M5（MVP）的「本機 AI 分析」。程式在 `core/analysis`（CMake 目標 
 已知限制：任何節拍偵測都可能報出實際速度的一半或兩倍（例如 172 BPM 的鼓組可能報 86）。範圍外的速度會報成範圍內的兩倍或一半（60 BPM 在預設範圍報 120）。介面（M5b）會提供「×2」「÷2」。
 
 **調性**
-1. 約 186 ms 的 Hann 視窗、50% 重疊的頻譜。
+1. Hann 視窗、50% 重疊的頻譜；視窗長度是不小於 186 ms 的最小 2 的次方個樣本（44.1／48 kHz 時是 16384 個樣本，約 0.34–0.37 秒），低音也分得出半音。
 2. 65 Hz–2.1 kHz 之間每個頻譜峰（拋物線內插求真實頻率）把強度加到最接近的音名（12 個音級）；每一格先正規化再加總，讓大聲段落不會壓過其他段落；比最大聲格小 60 dB 的格略過。
 3. 與 Krumhansl–Kessler 大調、小調音級輪廓（共 24 個調）算 Pearson 相關，取最高者。
 

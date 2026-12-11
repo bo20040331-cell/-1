@@ -37,7 +37,7 @@ TEST_CASE ("Key of a minor chord progression in every key", "[analysis][key]")
 
 TEST_CASE ("Key does not change with loudness or sample rate", "[analysis][key]")
 {
-    for (const double sampleRate : { 22050.0, 44100.0, 96000.0 })
+    for (const double sampleRate : { 8000.0, 22050.0, 44100.0, 96000.0, 384000.0 })
     {
         auto audio = sig::chordProgression (7, false, 8.0, sampleRate);   // G major
         for (auto& s : audio)
@@ -79,6 +79,8 @@ TEST_CASE ("Key analysis rejects invalid input and stops when cancelled", "[anal
     auto audio = sig::chordProgression (0, false, 4.0, 44100.0);
 
     CHECK (estimateKey (audio, 1000.0).status == AnalysisStatus::invalidInput);
+    CHECK (estimateKey (audio, 7999.0).status == AnalysisStatus::invalidInput);
+    CHECK (estimateKey (audio, 384001.0).status == AnalysisStatus::invalidInput);
 
     std::atomic<bool> cancel { true };
     AnalysisOptions options;
