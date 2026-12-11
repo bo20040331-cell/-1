@@ -35,7 +35,7 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 `MidiFileIO.h`（只用 JUCE，不改專案）：
 - `readMidiFile`：讀 Standard MIDI File（type 0／1）。每個有音符的軌（type 0 的檔案則每個 MIDI 通道）變成一個 `MidiFileTrack`；tick 依檔案解析度換成拍，所以不論專案 Tempo，音符都留在小節中的同一位置。檔案裡的 Tempo 變化與控制器目前忽略；SMPTE 時間格式、type 2（各軌是獨立的樂句，不是同時播放）、不是 MIDI 的檔案、沒有音符的檔案都會被拒絕。音符開與關由 AURORA 自己配對：同一通道同一音高的 note-off 結束最早還開著的那個音（先進先出），所以同音高重疊的音符各自保有長度；力度 0 的 note-on 當作 note-off；沒有 note-off 的音符延續到該軌結尾。限制：檔案某一軌中途損壞時，JUCE 會保留損壞前讀到的事件，AURORA 會匯入那一部分（沒有辦法分辨）。
-- `writeMidiFile`：輸出 type 1 檔：第一軌是 Tempo 與拍號，之後每個有音符的樂器音軌一軌（軌名＝音軌名），只輸出片段實際播放的部分（在片段內容起點之前開始、延伸進來的音符從片段起點開始輸出，跟播放一致；超過片段結尾的部分被裁掉），位置是專案拍子。同一 tick 上 note-off 排在 note-on 前面，所以首尾相接的同音高音符不會互相截斷。先寫暫存檔；取代既有檔案時先把舊檔移到旁邊，新檔放不進去就把舊檔放回（`SafeFileReplace.h`，WAV 輸出與專案存檔也用它）。
+- `writeMidiFile`：輸出 type 1 檔：第一軌是 Tempo 與拍號（M3g 起也含每個 Tempo 變化，位置和音符一樣以拍計），之後每個有音符的樂器音軌一軌（軌名＝音軌名），只輸出片段實際播放的部分（在片段內容起點之前開始、延伸進來的音符從片段起點開始輸出，跟播放一致；超過片段結尾的部分被裁掉），位置是專案拍子。同一 tick 上 note-off 排在 note-on 前面，所以首尾相接的同音高音符不會互相截斷。先寫暫存檔；取代既有檔案時先把舊檔移到旁邊，新檔放不進去就把舊檔放回（`SafeFileReplace.h`，WAV 輸出與專案存檔也用它）。
 - 匯入走一般命令：File > Import MIDI（Ctrl+Shift+I）或把一個 .mid 拖進時間軸，每一軌變成新的樂器音軌加一個 MIDI 片段（從放開的小節開始，長度取整到小節），整次匯入是一個 Undo 步驟「Import MIDI」；中途失敗時只撤回這次匯入自己開的交易，什麼都不留下。File > Export MIDI 輸出。
 
 ## 介面（apps/desktop）

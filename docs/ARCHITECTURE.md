@@ -30,8 +30,8 @@ aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯�
 └── MixerCommands                       SetMasterVolumeCommand
 
 aurora_project (core/project)           純 C++20
-├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
-├── ProjectCommands                     SetTempo／SetTimeSignature／RenameProject
+├── ProjectSettings                     名稱、Tempo 與 Tempo 變化、拍號、取樣率與驗證規則；TempoMap（拍↔秒）
+├── ProjectCommands                     SetTempo／SetTempoChanges／SetTimeSignature／RenameProject
 ├── ProjectFile                         .aurora/project.json 讀寫（見 PROJECT_FORMAT.md）
 ├── ProjectContent                      介面：存在 project.json 旁邊的內容（Edit＋audio/），由 core/engine 實作
 ├── ProjectDocument                     目前開啟的專案：設定＋CommandBus＋檔案位置＋未存檔狀態；存檔／開檔時一併處理 ProjectContent

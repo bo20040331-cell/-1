@@ -41,6 +41,7 @@ namespace
         s.tempoBpm = 96.5;
         s.timeSignature = { 6, 8 };
         s.sampleRate = 44100;
+        s.tempoChanges = { { 12.0, 140.0 }, { 30.5, 72.25 } };
         return s;
     }
 }
@@ -53,7 +54,8 @@ TEST_CASE ("project.json has the documented shape", "[project][format]")
 
     const auto text = ProjectFile::toJson (ProjectSettings {});
     CHECK (text.find ("\"format\": \"aurora-project\"") != std::string::npos);
-    CHECK (text.find ("\"version\": 2") != std::string::npos);
+    CHECK (text.find ("\"version\": 3") != std::string::npos);
+    CHECK (text.find ("\"tempo_changes\": []") != std::string::npos);
     CHECK (text.find ("\"time_signature\"") != std::string::npos);
 }
 
@@ -79,11 +81,54 @@ TEST_CASE ("Invalid project.json is rejected with a reason", "[project][format]"
     CHECK (errorFor ("[]").find ("JSON object") != std::string::npos);
     CHECK (errorFor (R"({"format":"other","version":1})").find ("Not an AURORA project") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project"})").find ("version") != std::string::npos);
-    CHECK (errorFor (R"({"format":"aurora-project","version":3,"project":{}})").find ("newer AURORA") != std::string::npos);
+    CHECK (errorFor (R"({"format":"aurora-project","version":4,"project":{}})").find ("newer AURORA") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1})").find ("\"project\"") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"time_signature":[4,4]}})").find ("tempo") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4]}})").find ("time_signature") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"tempo":5,"time_signature":[4,4]}})").find ("Tempo must be") != std::string::npos);
+}
+
+TEST_CASE ("Format version 2 projects migrate to 3 with no tempo changes", "[project][format]")
+{
+    const auto parsed = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[3,4]}})");
+    REQUIRE (parsed);
+    CHECK (parsed.fileVersion == 2);   // what the file said, before migration
+    CHECK (parsed.settings->tempoBpm == 99.0);
+    CHECK (parsed.settings->tempoChanges.empty());
+
+    // A version 2 file with a stray "tempo_changes" is still treated as having none.
+    const auto stray = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[3,4],"tempo_changes":[{"beat":4,"bpm":100}]}})");
+    REQUIRE (stray);
+    CHECK (stray.settings->tempoChanges.empty());
+
+    // Saved again, it is version 3.
+    CHECK (ProjectFile::toJson (*parsed.settings).find ("\"version\": 3") != std::string::npos);
+}
+
+TEST_CASE ("Tempo changes in project.json are checked", "[project][format]")
+{
+    auto errorFor = [] (const std::string& changes)
+    {
+        const auto r = ProjectFile::fromJson (R"({"format":"aurora-project","version":3,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4,4],"tempo_changes":)"
+                                              + changes + "}}");
+        return r ? std::string() : r.error;
+    };
+
+    CHECK (errorFor (R"([])").empty());
+    CHECK (errorFor (R"([{"beat":8,"bpm":90},{"beat":16,"bpm":150}])").empty());
+    CHECK (errorFor (R"({})").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([[8,90]])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8}])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":"8","bpm":90}])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":0,"bpm":90}])").find ("Tempo changes must") != std::string::npos);    // the start has "tempo"
+    CHECK (errorFor (R"([{"beat":16,"bpm":90},{"beat":8,"bpm":90}])").find ("Tempo changes must") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8,"bpm":90},{"beat":8,"bpm":100}])").find ("Tempo changes must") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8,"bpm":5}])").find ("Tempo must be") != std::string::npos);
+
+    // A version 3 file must have the list (it is always written).
+    CHECK_FALSE (ProjectFile::fromJson (R"({"format":"aurora-project","version":3,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4,4]}})"));
 }
 
 TEST_CASE ("Saving and loading a project folder", "[project][format][file]")

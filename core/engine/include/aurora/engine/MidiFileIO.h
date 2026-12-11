@@ -30,7 +30,10 @@ core::Result readMidiFile (const juce::File&, std::vector<MidiFileTrack>& tracks
 /** Writes the project's MIDI clips as a type 1 Standard MIDI File: a tempo
     and time signature track, then one track per instrument track that has
     notes (only the notes each clip plays, at their project positions).
-    Written through a temporary file. Changes nothing in the project. */
-core::Result writeMidiFile (const EditSession&, const juce::File& target, double tempoBpm, int numerator, int denominator);
+    The conductor track has the start tempo and a tempo event for each
+    tempo change (M3g). Written through a temporary file. Changes nothing
+    in the project. */
+core::Result writeMidiFile (const EditSession&, const juce::File& target, double tempoBpm, int numerator, int denominator,
+                            const std::vector<project::TempoChange>& tempoChanges = {});
 
 } // namespace aurora::engine
