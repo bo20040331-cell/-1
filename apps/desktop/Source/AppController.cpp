@@ -86,6 +86,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         (void) changeNotes (clip, from, to);
     };
     pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
+    pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid) { (void) quantizeNotes (clip, notes, grid); };
+    pianoRoll.onPreviewNote = [this] (int pitch, int velocity) { previewNote (pitch, velocity); };
+    pianoRoll.onStopPreview = [this] { stopNotePreview(); };
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
@@ -337,9 +340,11 @@ core::Result AppController::changeNotes (engine::ClipId clip, const std::vector<
     for (size_t i = 0; i < from.size() && i < to.size(); ++i)
         changes.push_back ({ toEngine (from[i]), toEngine (to[i]) });
 
-    const bool resized = ! from.empty() && ! to.empty() && from[0].samePlace (to[0]);
-    const std::string what = resized ? (changes.size() == 1 ? "Resize Note" : "Resize Notes")
-                                     : (changes.size() == 1 ? "Move Note" : "Move Notes");
+    const bool samePlace = ! from.empty() && ! to.empty() && from[0].samePlace (to[0]);
+    const bool velocity = samePlace && std::abs (from[0].lengthBeats - to[0].lengthBeats) < 1.0e-9;
+    const std::string what = velocity ? "Change Velocity"
+                           : samePlace ? (changes.size() == 1 ? "Resize Note" : "Resize Notes")
+                                       : (changes.size() == 1 ? "Move Note" : "Move Notes");
     return executeTrackCommand (std::make_unique<engine::ChangeNotesCommand> (session, clip, std::move (changes), what),
                                 juce::String (what));
 }
@@ -362,6 +367,25 @@ core::Result AppController::deleteSelectedNotes()
     }
     pianoRoll.setSelectedNotes ({});
     return deleteNotes (pianoRoll.getContent().clipId, selected);
+}
+
+core::Result AppController::quantizeNotes (engine::ClipId clip, const std::vector<PianoRollNote>& notes, double gridBeats)
+{
+    return executeTrackCommand (std::make_unique<engine::QuantizeNotesCommand> (session, clip, gridBeats, toEngine (notes)),
+                                notes.empty() ? "All notes quantized" : juce::String ((int) notes.size()) + " notes quantized");
+}
+
+void AppController::previewNote (int pitch, int velocity)
+{
+    if (session.isRecording())
+        return;
+    if (const auto clip = session.findMidiClip (openMidiClipId))
+        (void) session.startNotePreview (clip->trackId, pitch, velocity);
+}
+
+void AppController::stopNotePreview()
+{
+    session.stopNotePreview();
 }
 
 //==============================================================================
@@ -532,6 +556,7 @@ core::Result AppController::setMasterVolume (float db)
 void AppController::finishPendingEdit()
 {
     endMasterVolumeDrag();
+    session.stopNotePreview();
 
     if (session.isRecording())
         (void) finishRecording();
@@ -1039,7 +1064,8 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
     commands.addArray ({ newProject, openProject, saveProject, saveProjectAs, undo, redo, playStop,
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
-                         splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand });
+                         splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
+                         quantizeNotesCommand, selectAllNotesCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1114,6 +1140,20 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case addInstrumentTrackCommand:
             info.setInfo ("Add Instrument Track", "Add a track with the built-in synth, for MIDI clips", "Edit", 0);
             info.addDefaultKeypress ('t', cmd | juce::ModifierKeys::shiftModifier);
+            break;
+        case quantizeNotesCommand:
+        {
+            auto& roll = view.getWorkspaces().getPianoRoll();
+            info.setInfo ("Quantize Notes", "Move the selected notes (all notes if none is selected) to the piano roll grid", "Edit", 0);
+            info.setActive (roll.getContent().clipId != 0 && ! roll.getContent().notes.empty());
+            info.addDefaultKeypress ('q', 0);
+            break;
+        }
+        case selectAllNotesCommand:
+            info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                            && ! view.getWorkspaces().getPianoRoll().getContent().notes.empty());
+            info.addDefaultKeypress ('a', cmd);
             break;
         case splitAtPlayheadCommand:
             info.setInfo ("Split at Playhead", "Cut the selected clip (or every clip) at the playback position", "Edit", 0);
@@ -1209,6 +1249,13 @@ bool AppController::perform (const InvocationInfo& info)
                 (void) deleteSelectedClip();
             return true;
         case addInstrumentTrackCommand: (void) addInstrumentTrack(); return true;
+        case quantizeNotesCommand:
+        {
+            auto& roll = view.getWorkspaces().getPianoRoll();
+            (void) quantizeNotes (roll.getContent().clipId, roll.getSelectedNotes(), roll.getGridBeats());
+            return true;
+        }
+        case selectAllNotesCommand: view.getWorkspaces().getPianoRoll().selectAll(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
@@ -1265,6 +1312,9 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addSeparator();
             menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
             menu.addCommandItem (&commandManager, deleteClipCommand);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, selectAllNotesCommand);
+            menu.addCommandItem (&commandManager, quantizeNotesCommand);
             break;
         case 2:
             for (auto id : { showArrange, showCompose, showMix, showAIStudio })
