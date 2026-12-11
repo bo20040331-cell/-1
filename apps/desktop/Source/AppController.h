@@ -59,7 +59,9 @@ public:
         copyNotesCommand,
         cutNotesCommand,
         pasteNotesCommand,
-        selectAllNotesCommand
+        selectAllNotesCommand,
+        importMidiCommand,
+        exportMidiCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -133,6 +135,13 @@ public:
     core::Result cutSelectedNotes();
     core::Result pasteNotes();
     const engine::NoteClipboard& getNoteClipboard() const noexcept   { return noteClipboard; }
+    /** M3c: each track of a MIDI file becomes an instrument track with one MIDI
+        clip from `startSeconds` (rounded down to a bar), as long as its notes
+        rounded up to whole bars. One undo step ("Import MIDI"). */
+    core::Result importMidiFile (const juce::File&, double startSeconds = 0.0);
+    /** Writes the project's MIDI notes to a .mid file (File > Export MIDI). */
+    core::Result exportMidiFile (const juce::File&);
+
     /** Plays a note of the open clip's track while the mouse holds it (not a command). */
     void previewNote (int pitch, int velocity);
     void stopNotePreview();
@@ -214,6 +223,8 @@ private:
     void setTempoFromText (const juce::String&);
     void togglePlayStop();
     void exportWavWithChooser();
+    void importMidiWithChooser();
+    void exportMidiWithChooser();
     void beginMasterVolumeDrag();
     void endMasterVolumeDrag();
 

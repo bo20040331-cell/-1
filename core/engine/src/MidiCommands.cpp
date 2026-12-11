@@ -43,8 +43,8 @@ namespace
 }
 
 //==============================================================================
-CreateMidiClipCommand::CreateMidiClipCommand (EditSession& s, TrackId t, double start, double length)
-    : session (s), trackId (t), startBeat (start), lengthBeats (length)
+CreateMidiClipCommand::CreateMidiClipCommand (EditSession& s, TrackId t, double start, double length, std::string n)
+    : session (s), trackId (t), startBeat (start), lengthBeats (length), name (std::move (n))
 {
 }
 
@@ -67,7 +67,7 @@ Result CreateMidiClipCommand::apply()
     if (! created.isEmpty())
         return session.restoreClip (created);   // redo: the same clip
 
-    if (auto r = session.insertMidiClip (trackId, startBeat, lengthBeats, clipId); r.failed())
+    if (auto r = session.insertMidiClip (trackId, startBeat, lengthBeats, clipId, name); r.failed())
         return r;
 
     created = session.snapshotClip (clipId);
