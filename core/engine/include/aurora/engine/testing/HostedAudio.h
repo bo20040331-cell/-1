@@ -27,6 +27,10 @@ public:
         output on return. Its size must be numInputChannels x blockSize. */
     void process (juce::AudioBuffer<float>& buffer);
 
+    /** The same, and `midi` arrives on the MIDI input the virtual device
+        offers (EditSession::getMidiInputs() lists it), as from a keyboard. */
+    void process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi);
+
     double getSampleRate() const noexcept   { return sampleRate; }
     int getBlockSize() const noexcept       { return blockSize; }
 

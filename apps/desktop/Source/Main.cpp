@@ -365,6 +365,28 @@ private:
                 pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
                 pianoRoll.onStopPreview();
 
+                // M3f: the MIDI keyboard plays the open clip's track; Transport > MIDI Keyboard picks the input.
+                {
+                    const auto inputs = editSession->getMidiInputs();
+                    check (inputs.empty() || ! controller->getMidiKeyboardInput().empty(), "a MIDI keyboard input is chosen by default");
+                    check (editSession->getLiveMidiTrack() == track, "the keyboard plays the open clip's instrument track");
+                    const auto transportMenu = controller->getMenuForIndex (3, "Transport");
+                    bool hasKeyboardMenu = false;
+                    for (juce::PopupMenu::MenuItemIterator it (transportMenu); it.next();)
+                        hasKeyboardMenu = hasKeyboardMenu || it.getItem().text == "MIDI Keyboard";
+                    check (hasKeyboardMenu, "Transport menu has MIDI Keyboard");
+                    const auto stepsBeforeKeyboard = document->getCommandBus().getNumUndoSteps();
+                    controller->menuItemSelected (AppController::midiInputMenuBase, 0);
+                    check (controller->getMidiKeyboardInput().empty(), "MIDI Keyboard > Off");
+                    if (! inputs.empty())
+                    {
+                        controller->menuItemSelected (AppController::midiInputMenuBase + 1, 0);
+                        check (controller->getMidiKeyboardInput() == inputs.front().id, "MIDI Keyboard > first input");
+                    }
+                    check (document->getCommandBus().getNumUndoSteps() == stepsBeforeKeyboard,
+                           "choosing the keyboard is not a project change");
+                }
+
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
@@ -401,6 +423,7 @@ private:
                 for (int i = 0; i < 8; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo MIDI edit");
                 check (editSession->getNumAudioTracks() == 0 && pianoRoll.getContent().clipId == 0, "undo back to an empty project");
+                check (editSession->getLiveMidiTrack() == 0, "no instrument track: the keyboard plays nothing");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
             }
 

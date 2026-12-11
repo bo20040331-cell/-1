@@ -36,6 +36,11 @@ HostedAudio::~HostedAudio()
 void HostedAudio::process (juce::AudioBuffer<float>& buffer)
 {
     juce::MidiBuffer midi;
+    process (buffer, midi);
+}
+
+void HostedAudio::process (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
     EngineHostAccess::getEngine (host).getDeviceManager().getHostedAudioDeviceInterface().processBlock (buffer, midi);
 }
 

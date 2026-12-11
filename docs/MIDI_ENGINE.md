@@ -1,4 +1,4 @@
-# MIDI 引擎（M3b 現況）
+# MIDI 引擎（M3f 現況）
 
 MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURORA 只在 `core/engine` 包一層，介面不出現 Tracktion 型別（AGENTS.md §12）。
 
@@ -31,6 +31,18 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 `EditSession::startNotePreview (trackId, pitch, velocity)`／`stopNotePreview()`：透過 Tracktion 的 `AudioTrack::injectLiveMidiMessage` 把 note-on／note-off 送進樂器音軌的合成器，不論是否在播放都聽得到。不是命令，專案不會改變。訊息由 Tracktion 的即時 MIDI 節點交給音訊執行緒，AURORA 不在音訊執行緒做任何事。
 
+## MIDI 鍵盤（M3f）
+
+接上 MIDI 鍵盤彈奏，聲音從一條樂器音軌的音源出來，不論是否在播放。
+
+- `EditSession::getMidiInputs()` 列出引擎看到的 MIDI 輸入（`MidiInputInfo {id, name}`，不含 Tracktion 內部的音軌裝置）。Tracktion 另有一個虛擬輸入「All MIDI Ins」，收所有已接上的鍵盤。
+- `setLiveMidiInput (id)`：彈奏用的輸入（`""` = 關）。會開啟該裝置，監聽模式設為「一直開」（不必按錄音也聽得到）。不存在的 id 會拒絕，什麼都不改。
+- `setLiveMidiTrack (trackId)`：發聲的樂器音軌（0 = 無）。不是樂器音軌會拒絕。換音軌時先對舊音軌送 All Notes Off，按住的音不會卡住。
+- 路由走 Tracktion 自己的 MIDI 輸入路徑（`InputDeviceInstance::setTarget`，不給 UndoManager）。MIDI 訊息由 Tracktion 交給音訊執行緒，AURORA 不在音訊執行緒做任何事。路由改變後立刻用 Tracktion 的 `TransportControl::editHasChanged()` 重建播放圖（它在被禁止重建時會延後），下一個音訊區塊就聽得到。
+- 不是命令，也不是專案內容：不進 Undo 歷史，不讓專案變成「未存檔」。Tracktion 把路由記在 Edit 的 `INPUTDEVICES` 裡，所以存檔、自動備份都會把它拿掉，開專案時也會拿掉（裝置是這台電腦的，不屬於專案）。
+- 刪除正在彈奏的音軌：鍵盤立刻停止發聲（並重建播放圖，舊圖不再播放那條音軌）。
+- App（`AppController`）：預設用「All MIDI Ins」（沒有就用第一個輸入），所以插上鍵盤就能彈；Transport > MIDI Keyboard 可改輸入或選 Off。這個選擇目前不會記住，下次開 App 又是預設值。彈奏的音軌是鋼琴卷簾打開的片段所在的音軌；沒有打開的片段時是第一條樂器音軌。每次內容改變（編輯、Undo、Redo、開專案）都會重新決定。
+
 ## 介面（apps/desktop）
 
 - Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭顯示「SYNTH」。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
@@ -41,6 +53,8 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 `tests/engine/MidiTests.cpp`：新增樂器音軌與 Undo/Redo、MIDI 片段只能放在樂器音軌、音符命令與驗證、Undo/Redo 精確還原；以離線渲染確認音符真的有聲音、只在音符時間內有聲音，並用過零次數確認 A4 是 440 Hz、移高八度變 880 Hz；靜音後無聲；片段移動、修剪、分割、刪除後聲音跟著變；刪除樂器音軌再 Undo 仍有聲音；存檔重開後音符完全相同；只有 MIDI 的專案能輸出有聲音的 WAV。M3b 加上：量化（選取的音符、全部、片段不在格線上、最近格線在片段內容之前時移到下一條格線、兩個音符落到同一音高同一起點時拒絕、Undo/Redo）；用虛擬音效卡確認試聽真的發聲、停止後無聲、不在 Undo 歷史裡；試聽中刪除音軌或開始錄音會先停掉試聽的音。冒烟測試在 UI 上走一遍：新增樂器音軌、雙擊建立片段、開啟鋼琴卷簾、加音符、移動、Delete 刪除、改力度、Q 量化與 Undo、Ctrl+A 全選，每一步一個 Undo。
 
+`tests/engine/LiveMidiTests.cpp`（M3f）：用虛擬音效卡（`testing::HostedAudio`，它的 `process (buffer, midi)` 把 MIDI 從 Tracktion 的虛擬 MIDI 輸入送進來，走的是和實體鍵盤相同的輸入路徑）確認：沒有路由時無聲；選了輸入和樂器音軌後 note-on 發聲、按住持續、note-off 後停止；換音軌時舊音軌的音停止、新音軌發聲；選 Off 或沒有音軌時無聲；錯誤的輸入或音軌被拒絕；Undo 歷史不變、不會開始播放；刪除彈奏中的音軌立刻無聲，Undo 後要重新選擇才發聲；存檔與自動備份檔裡沒有路由，重開後不會發聲。冒烟測試確認預設已選輸入、彈奏的是打開片段的音軌、Transport 選單有 MIDI Keyboard，選 Off 與選輸入都不增加 Undo 步驟。
+
 ## 尚未做
 
-複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出與 Tempo 變化（M3c）、音色選擇、量化音符長度與「強度」。
+複製貼上、MIDI 錄音、MIDI 檔匯入匯出與 Tempo 變化（M3c）、音色選擇、量化音符長度與「強度」（各在自己的 PR）。MIDI 鍵盤：記住選的輸入、在 Arrange 選音軌決定誰發聲、力度曲線與通道篩選。

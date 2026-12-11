@@ -60,6 +60,8 @@ public:
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
     static constexpr int recordingInputMenuBase = 0x3000;
+    /** Menu item ids of Transport > MIDI Keyboard: base = Off, base + 1 + i = input i. */
+    static constexpr int midiInputMenuBase = 0x3100;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave);
@@ -136,6 +138,13 @@ public:
     core::Result toggleRecording();
     bool isRecording() const;
 
+    /** MIDI keyboard (M3f): the input played live ("" = off). By default
+        Tracktion's "All MIDI Ins", so any connected keyboard plays. What it
+        plays sounds on the instrument track of the clip open in the piano
+        roll, or else on the first instrument track (updateLiveMidiTrack). */
+    core::Result setMidiKeyboardInput (const std::string& inputId);
+    std::string getMidiKeyboardInput() const     { return session.getLiveMidiInput(); }
+
     /** Index into EditSession::getAudioInputs(); the first input by default. */
     void setRecordingInput (int index);
     int getRecordingInput() const noexcept       { return recordingInput; }
@@ -209,6 +218,7 @@ private:
     TimelineContent makeTimelineContent() const;
     core::Result finishRecording();
     void updateRecordingFolder();
+    void updateLiveMidiTrack();
 
     void createNewProject();
     void openProjectWithChooser();
