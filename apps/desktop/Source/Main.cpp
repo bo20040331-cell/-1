@@ -693,11 +693,15 @@ private:
                     for (int i = 1; i <= 6; ++i)
                         knob->mouseDrag (event (from + juce::Point<float> (0.0f, 10.0f * (float) i), true));
                     knob->mouseUp (event (from + juce::Point<float> (0.0f, 60.0f), true));
+                    // Keep the returned list alive: a range-for over a member of the
+                    // temporary (getTrackEffects (...).at (0).parameters) reads freed memory.
+                    const auto effectsAfter = editSession->getTrackEffects (track);
                     float after = before;
-                    for (const auto& p : editSession->getTrackEffects (track).at (0).parameters)
-                        if (p.id == gainId.toStdString())
-                            after = p.value;
-                    check (after < before - 0.05f,
+                    if (! effectsAfter.empty())
+                        for (const auto& p : effectsAfter.front().parameters)
+                            if (p.id == gainId.toStdString())
+                                after = p.value;
+                    check (after < before - 0.05f && std::abs (after - (float) knob->getValue()) < 1.0e-4f,
                            "turn the plug-in's Gain down with the mouse (knob " + juce::String (before) + " -> "
                              + juce::String (knob->getValue()) + ", plug-in " + juce::String (after) + ")");
                     check (document->getCommandBus().getNumUndoSteps() == steps + 2
