@@ -2,6 +2,7 @@
 #include "aurora/engine/EditSession.h"
 
 #include "EngineHostImpl.h"
+#include "SafeFileReplace.h"
 
 #include "aurora/project/ProjectFile.h"
 
@@ -178,7 +179,7 @@ namespace
         const auto temp = target.getSiblingFile (target.getFileName() + ".tmp");
         auto xml = state.createXml();
 
-        if (xml != nullptr && xml->writeTo (temp) && temp.moveFileTo (target))
+        if (xml != nullptr && xml->writeTo (temp) && replaceFileSafely (temp, target))
             return true;
 
         temp.deleteFile();
@@ -995,7 +996,8 @@ Result EditSession::checkMidiNote (const MidiNoteInfo& n)
     return Result::ok();
 }
 
-Result EditSession::insertMidiClip (TrackId trackId, double startBeat, double lengthBeats, ClipId& newClipId)
+Result EditSession::insertMidiClip (TrackId trackId, double startBeat, double lengthBeats, ClipId& newClipId,
+                                    const std::string& name)
 {
     auto& edit = *impl->edit;
     auto* track = findAudioTrack (edit, trackId);
@@ -1013,7 +1015,7 @@ Result EditSession::insertMidiClip (TrackId trackId, double startBeat, double le
 
     const auto range = edit.tempoSequence.toTime (te::BeatRange (te::BeatPosition::fromBeats (startBeat),
                                                                   te::BeatDuration::fromBeats (lengthBeats)));
-    auto clip = track->insertMIDIClip ("MIDI", range, nullptr);
+    auto clip = track->insertMIDIClip (name.empty() ? juce::String ("MIDI") : juce::String::fromUTF8 (name.c_str()), range, nullptr);
     impl->clearEngineUndoHistory();
 
     if (clip == nullptr)
@@ -1331,11 +1333,8 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
         return Result::fail ("Could not render the project to " + toUtf8 (target));
     }
 
-    if (! temp.moveFileTo (target))
-    {
-        temp.deleteFile();
+    if (! replaceFileSafely (temp, target))
         return Result::fail ("Could not write " + toUtf8 (target));
-    }
 
     return Result::ok();
 }

@@ -14,8 +14,8 @@
 | **M2b** | 片段拖曳移動、修剪、分割、刪除；把檔案拖進時間軸 | 完成，已合併（PR #8）；開發者同意合併 |
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3c** | MIDI 檔匯入匯出 | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3f** | MIDI 鍵盤即時彈奏（選輸入，彈奏打開片段的樂器音軌） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M3c | MIDI 檔匯入匯出、Tempo 變化 | 未開始 |
 | M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
@@ -82,6 +82,12 @@
 - 已完成：`quantize_notes`（以專案拍子對齊格線，只量化開頭）；試聽（`startNotePreview`／`stopNotePreview`，不是命令）；鋼琴卷簾的框選、Ctrl+A 全選、力度條（拖動改力度，選取中的一起改）、Quantize 按鈕與 Q 鍵、按住音符時聽到聲音。
 - 驗證方式：雲端 Linux 編譯、91 個測試（M3a 的 89 個＋量化測試＋用虛擬音效卡確認試聽發聲的測試）、冒烟測試（改力度、量化與 Undo、全選）。尚未在開發者的 Windows 電腦上實機試用（試聽聲音與拖動手感只能實機確認）。
 - 刻意未做：複製貼上、量化長度與強度、MIDI 鍵盤輸入。
+
+## M3c 交付紀錄
+
+- 已完成：`MidiFileIO`（讀 type 0／1 MIDI 檔、輸出 type 1）；File > Import MIDI（Ctrl+Shift+I）與拖入 .mid：每軌一條新的樂器音軌與片段，整次一個 Undo 步驟；File > Export MIDI。
+- 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
 
 ## M3f 交付紀錄
 
