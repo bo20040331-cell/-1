@@ -6,6 +6,7 @@
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/MidiCommands.h"
+#include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/MixerCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
@@ -470,6 +471,10 @@ core::Result AppController::splitAtPlayhead()
 
 core::Result AppController::importFiles (const juce::StringArray& paths, engine::TrackId track, double start)
 {
+    // A single dropped MIDI file adds its own instrument tracks (M3c).
+    if (paths.size() == 1 && juce::File (paths[0]).hasFileExtension ("mid;midi"))
+        return importMidiFile (juce::File (paths[0]), start);
+
     if (paths.isEmpty())
         return core::Result::ok();
 
@@ -706,6 +711,108 @@ void AppController::exportWavWithChooser()
             target = target.withFileExtension ("wav");
 
         (void) exportWavFile (target);   // reports its own result
+    });
+}
+
+core::Result AppController::importMidiFile (const juce::File& file, double startSeconds)
+{
+    if (session.isRecording())
+        return executeTrackCommand ({}, {});   // reports "stop recording first"
+
+    std::vector<engine::MidiFileTrack> tracks;
+    if (auto r = engine::readMidiFile (file, tracks); r.failed())
+    {
+        reportResult (r, {});
+        return r;
+    }
+
+    endMasterVolumeDrag();
+    const auto& sig = document.getSettings().timeSignature;
+    const auto barBeats = sig.numerator * 4.0 / std::max (1, sig.denominator);
+    const auto startBeat = std::floor (std::max (0.0, session.secondsToBeats (std::max (0.0, startSeconds))) / barBeats + 1.0e-9) * barBeats;
+
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction ("Import MIDI \"" + file.getFileName().toStdString() + "\"");
+    const bool opened = result.wasOk();   // only roll back a transaction this import opened
+    engine::ClipId firstClip = 0;
+
+    for (const auto& t : tracks)
+    {
+        if (result.failed())
+            break;
+
+        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+        auto* addRaw = add.get();
+        result = document.execute (std::move (add));
+        if (result.failed())
+            break;
+
+        double end = 0.0;
+        for (const auto& n : t.notes)
+            end = std::max (end, n.startBeat + n.lengthBeats);
+        const auto length = std::max (1.0, std::ceil (end / barBeats - 1.0e-9)) * barBeats;
+
+        const auto name = t.name.empty() ? file.getFileNameWithoutExtension().toStdString() : t.name;
+        auto create = std::make_unique<engine::CreateMidiClipCommand> (session, addRaw->getTrackId(), startBeat, length, name);
+        auto* createRaw = create.get();
+        result = document.execute (std::move (create));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<engine::AddNotesCommand> (session, createRaw->getClipId(), t.notes));
+        if (result.wasOk() && firstClip == 0)
+            firstClip = createRaw->getClipId();
+    }
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (opened && bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    if (result.wasOk())
+        openMidiClipId = firstClip;
+
+    refreshViews();
+    reportResult (result, "Imported " + file.getFileName() + " (" + juce::String ((int) tracks.size())
+                              + (tracks.size() == 1 ? " track)" : " tracks)"));
+    return result;
+}
+
+core::Result AppController::exportMidiFile (const juce::File& target)
+{
+    const auto& s = document.getSettings();
+    const auto result = engine::writeMidiFile (session, target, s.tempoBpm, s.timeSignature.numerator, s.timeSignature.denominator);
+    reportResult (result, "Exported " + target.getFileName());
+    return result;
+}
+
+void AppController::importMidiWithChooser()
+{
+    fileChooser = std::make_unique<juce::FileChooser> ("Import MIDI file",
+                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.mid;*.midi");
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& chooser)
+    {
+        if (const auto file = chooser.getResult(); file != juce::File())
+            (void) importMidiFile (file);   // reports its own result
+    });
+}
+
+void AppController::exportMidiWithChooser()
+{
+    const auto suggested = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                               .getChildFile (juce::File::createLegalFileName (projectLabel (document)) + ".mid");
+    fileChooser = std::make_unique<juce::FileChooser> ("Export MIDI", suggested, "*.mid");
+
+    fileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this] (const juce::FileChooser& chooser)
+    {
+        auto target = chooser.getResult();
+        if (target == juce::File())
+            return;
+        if (! target.hasFileExtension ("mid;midi"))
+            target = target.withFileExtension ("mid");
+        (void) exportMidiFile (target);
     });
 }
 
@@ -1065,7 +1172,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
-                         quantizeNotesCommand, selectAllNotesCommand });
+                         quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1124,6 +1231,14 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
             info.addDefaultKeypress ('i', cmd);
             break;
+        case importMidiCommand:
+            info.setInfo ("Import MIDI...", "Add the tracks of a MIDI file (.mid) as instrument tracks", "File", 0);
+            info.addDefaultKeypress ('i', cmd | juce::ModifierKeys::shiftModifier);
+            break;
+        case exportMidiCommand:
+            info.setInfo ("Export MIDI...", "Write the project's MIDI notes to a .mid file", "File", 0);
+            info.setActive (! session.getMidiClips().empty());
+            break;
         case exportWav:
             info.setInfo ("Export WAV...", "Render the whole project into a WAV file", "File", 0);
             info.setActive (session.getContentEndSeconds() > 0.0);
@@ -1145,7 +1260,8 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         {
             auto& roll = view.getWorkspaces().getPianoRoll();
             info.setInfo ("Quantize Notes", "Move the selected notes (all notes if none is selected) to the piano roll grid", "Edit", 0);
-            info.setActive (roll.getContent().clipId != 0 && ! roll.getContent().notes.empty());
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                            && roll.getContent().clipId != 0 && ! roll.getContent().notes.empty());
             info.addDefaultKeypress ('q', 0);
             break;
         }
@@ -1260,6 +1376,8 @@ bool AppController::perform (const InvocationInfo& info)
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
         case exportWav:     exportWavWithChooser(); return true;
+        case importMidiCommand: importMidiWithChooser(); return true;
+        case exportMidiCommand: exportMidiWithChooser(); return true;
         case audioSettings: openAudioSettings(); return true;
 
         case showArrange:
@@ -1295,7 +1413,9 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, saveProjectAs);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, importAudio);
+            menu.addCommandItem (&commandManager, importMidiCommand);
             menu.addCommandItem (&commandManager, exportWav);
+            menu.addCommandItem (&commandManager, exportMidiCommand);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, audioSettings);
            #if ! JUCE_MAC
