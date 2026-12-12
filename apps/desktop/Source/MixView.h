@@ -21,6 +21,8 @@ struct MixContent
         float volumeDb = 0.0f;
         float pan = 0.0f;
         bool muted = false, solo = false;
+        bool bus = false;                ///< M4e: a bus (other tracks can be sent to it)
+        juce::uint64 output = 0;         ///< M4e: where it goes: 0 = master, else a bus's trackId
 
         /** M4b: the track's insert effects, first to last. */
         struct Effect
@@ -60,6 +62,9 @@ struct MixContent
 /** The mixer of the Mix workspace (M4a): for every track a fader, a pan knob,
     mute and solo and a level meter; the master fader and meter on the right.
 
+    M4e: buses are strips too (marked BUS); every strip has an output menu
+    at the bottom: Master or one of the buses.
+
     M4d: "+ FX" also lists the VST3 effect plug-ins found by a scan (and
     starts a scan); a plug-in shows its first settings as knobs and opens its
     own window from the panel or the right-click menu.
@@ -85,6 +90,10 @@ public:
     std::function<void()> onDragEnded;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    /** M4e: "+ Bus" (right of the last strip). */
+    std::function<void()> onAddBus;
+    /** M4e: the strip's output menu: destination 0 = master, else a bus. */
+    std::function<void (juce::uint64 trackId, juce::uint64 destination)> onSetOutput;
 
     /** M4b. kind: 0 EQ, 1 Compressor, 2 Reverb, 3 Delay (engine::EffectKind order). */
     std::function<void (juce::uint64 trackId, int kind)> onAddEffect;
@@ -115,6 +124,9 @@ public:
         for the smoke test, which drags them with the mouse. */
     juce::Slider* getFader (juce::uint64 trackId);
     juce::Slider* getPanKnob (juce::uint64 trackId);
+    /** M4e: a strip's output menu (smoke test). */
+    juce::ComboBox* getOutputBox (juce::uint64 trackId);
+    juce::Button& getAddBusButton() noexcept   { return addBusButton; }
 
     static constexpr int stripWidth = 96;
     static constexpr int effectPanelHeight = 132;
@@ -137,6 +149,7 @@ private:
     std::unique_ptr<StripComponent> master;
     juce::Viewport viewport;
     juce::Component stripHolder;
+    juce::TextButton addBusButton { "+ Bus" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixView)
 };
