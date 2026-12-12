@@ -2,7 +2,7 @@
 
 實作：`core/project`（`ProjectFile`、`ProjectSettings`）。測試：`tests/project/ProjectFileTests.cpp`。
 
-## 結構（格式版本 2，M1b 起）
+## 結構（格式版本 3，M3g 起；資料夾結構自 M1b 的版本 2 起沒變）
 
 專案是一個以 `.aurora` 結尾的資料夾：
 
@@ -16,7 +16,7 @@ MySong.aurora/
 ```
 
 - `project.json` 由 `core/project` 的 `ProjectFile` 讀寫；`edit.tracktionedit` 與 `audio/` 由 `core/engine` 的 `EditSession` 透過 `ProjectContent` 介面讀寫。`ProjectDocument` 先寫 Edit 再寫 `project.json`；開檔時兩者都讀取成功才取代目前的專案。
-- Tempo 與拍號以 `project.json` 為準，開檔後複製到 Edit。
+- Tempo、Tempo 變化與拍號以 `project.json` 為準，開檔後複製到 Edit（Edit 裡的 Tempo 只是副本）。
 - 總音量（M1c）存在 `edit.tracktionedit` 裡（Tracktion 的 master volume），不在 `project.json`；不需要改格式版本。M1c 之前存的專案保留當時的總音量（Tracktion 預設 -3 dB），新專案從 0 dB 開始。
 - 輸出的 WAV 檔由使用者選擇位置，不放進專案資料夾。
 - 藍圖第 8 節中的 `midi/`、`plugins/`、`cache/`、`exports/` 等資料夾，在對應功能第一次需要時才建立，不預先建立空資料夾。
@@ -36,11 +36,15 @@ MySong.aurora/
 ```json
 {
   "format": "aurora-project",
-  "version": 2,
+  "version": 3,
   "project": {
     "name": "MySong",
     "sample_rate": 48000,
     "tempo": 120.0,
+    "tempo_changes": [
+      { "beat": 16.0, "bpm": 90.0 },
+      { "beat": 48.0, "bpm": 140.0 }
+    ],
     "time_signature": [4, 4]
   }
 }
@@ -52,7 +56,8 @@ MySong.aurora/
 | `version` | 整數 | 1 以上；比程式支援的版本新時拒絕開啟並提示更新 AURORA |
 | `project.name` | 字串（UTF-8） | 不可空白、最多 200 字元、不可含控制字元 |
 | `project.sample_rate` | 整數 | 8000 到 384000 |
-| `project.tempo` | 數字 | 20 到 999 BPM |
+| `project.tempo` | 數字 | 開頭的 Tempo，20 到 999 BPM（引擎最快播放 300 BPM，更快的值以 300 播放） |
+| `project.tempo_changes` | 陣列（版本 3 必有，可為空） | 之後的 Tempo 變化，每項 `{"beat": 拍, "bpm": Tempo}`：從那一拍起是那個 Tempo，直到下一個變化（跳變，不是漸變）。拍從專案開頭算起，單位是拍號分母的音符（4/4 是四分音符、6/8 是八分音符），和 MIDI 音符位置相同；Tempo 一律是每分鐘四分音符數。拍數大於 0、小於 1,000,000、嚴格遞增；每個 Tempo 20 到 999；最多 1000 個。 |
 | `project.time_signature` | `[分子, 分母]` | 分子 1 到 32；分母 1、2、4、8、16、32 |
 
 不認得的欄位（例如藍圖範例中的 `tracks`）會被忽略。軌道資料不在 `project.json`，而在 `edit.tracktionedit`。
@@ -77,6 +82,7 @@ MySong.aurora/
 `ProjectFile.cpp` 的 `migrateToCurrent()` 是遷移入口。
 
 - **1 → 2**：`project.json` 內容不變；版本 1 的資料夾沒有 `edit.tracktionedit`，開啟後沒有軌道。下次存檔即寫成版本 2。
+- **2 → 3**（M3g）：加上 `project.tempo_changes`，內容是空的（舊專案只有一個 Tempo）；版本 2 檔案裡即使有這個欄位也不採用。下次存檔即寫成版本 3。舊版 AURORA（只認得版本 2）開啟版本 3 的專案會拒絕並提示更新，而不是默默丟掉 Tempo 變化。
 - 讀檔時依 `project.json` 裡**原本寫的版本**判斷：版本 1 沒有 `edit.tracktionedit` 是正常的；版本 2 以上缺少它表示專案不完整，**拒絕開啟**（目前的專案不變），避免之後存檔用空內容蓋掉原本的軌道。
 
 新增格式版本時：

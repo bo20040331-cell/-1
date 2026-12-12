@@ -192,6 +192,13 @@ public:
     core::Result toggleRecording();
     bool isRecording() const;
 
+    /** Tempo changes (M3g), each one undo step through SetTempoChangesCommand.
+        `beat` as in project::TempoChange; the start tempo is the transport
+        bar's BPM. Refused while recording. */
+    core::Result addTempoChange (double beat, double bpm);
+    core::Result changeTempoChange (int index, double bpm);
+    core::Result deleteTempoChange (int index);
+
     //==============================================================================
     // M5b: tempo / key analysis of audio clips (runs on a background thread).
 
@@ -277,6 +284,9 @@ private:
     void importAudioWithChooser();
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
+    core::Result setTempoChanges (std::vector<project::TempoChange>, const juce::String& description);
+    /** Asks for a tempo (async); calls `done` with it unless cancelled or invalid. */
+    void askForTempo (const juce::String& title, double initialBpm, std::function<void (double)> done);
     void togglePlayStop();
     void exportWavWithChooser();
     void importMidiWithChooser();
