@@ -470,6 +470,54 @@ private:
                 mix.onSetMute (track, true);
                 check (mix.getContent().strips[0].muted, "mute from the mixer");
 
+                // M4b: effects on the strip, settings in the panel, every change undoable.
+                mix.onAddEffect (track, 0);   // EQ, as the "+ FX" menu reports it
+                mix.onAddEffect (track, 2);   // Reverb
+                const auto& fx = mix.getContent().strips[0].effects;
+                check (fx.size() == 2 && fx[0].name == "EQ" && fx[1].name == "Reverb", "add EQ and Reverb from + FX");
+                const auto reverbId = fx.at (1).effectId;
+                check (mix.getSelectedEffect() == std::make_pair (track, reverbId) && mix.getEffectKnob ("room size") != nullptr,
+                       "a new effect opens its settings");
+                if (auto* knob = mix.getEffectKnob ("room size"))
+                {
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    const auto from = knob->getLocalBounds().getCentre().toFloat();
+                    auto event = [&] (juce::Point<float> p, bool dragged)
+                    {
+                        return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                 juce::MouseInputSource::defaultTiltY, knob, knob, now, from, now, 1, dragged);
+                    };
+                    const auto before = editSession->getTrackEffects (track).at (1).parameters;
+                    const auto stepsBefore = document->getCommandBus().getNumUndoSteps();
+                    knob->mouseDown (event (from, false));
+                    for (int i = 1; i <= 6; ++i)
+                        knob->mouseDrag (event (from + juce::Point<float> (0.0f, -10.0f * (float) i), true));
+                    knob->mouseUp (event (from + juce::Point<float> (0.0f, -60.0f), true));
+                    float room = -1.0f;
+                    const auto after = editSession->getTrackEffects (track);
+                    for (const auto& p : after.at (1).parameters)
+                        if (p.id == "room size")
+                            room = p.value;
+                    float roomBefore = -1.0f;
+                    for (const auto& p : before)
+                        if (p.id == "room size")
+                            roomBefore = p.value;
+                    check (room > roomBefore + 0.05f && document->getCommandBus().getNumUndoSteps() == stepsBefore + 1
+                             && document->getCommandBus().getUndoDescription() == "Change Effect Setting",
+                           "turn the Room Size knob: one undo step");
+                }
+                mix.onSetEffectEnabled (track, reverbId, false);
+                check (! editSession->getTrackEffects (track).at (1).enabled && ! mix.getContent().strips[0].effects[1].enabled,
+                       "bypass the reverb");
+                mix.onRemoveEffect (track, reverbId);
+                check (mix.getContent().strips[0].effects.size() == 1 && mix.getSelectedEffect().second == 0, "remove the reverb");
+                check (commands.invokeDirectly (AppController::undo, false) && mix.getContent().strips[0].effects.size() == 2
+                         && mix.getContent().strips[0].effects[1].effectId == reverbId, "undo brings the reverb back");
+                mix.selectEffect (track, reverbId);
+
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
                 check (image.isValid() && mix.getWidth() > 300, "mixer painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
@@ -484,7 +532,7 @@ private:
                     }
                 }
 
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < 8; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo mixer change");
                 check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "mixer changes undone");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after Mix");

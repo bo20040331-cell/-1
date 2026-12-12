@@ -15,12 +15,12 @@
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M4b | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 未開始 |
+| **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4c | Automation | 未開始 |
 | M4d | VST3 掃描與載入 | 未開始 |
 | M4e | Bus 路由 | 未開始 |
-| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 進行中（PR #11，已經 Codex 審查並修正）；M5b 程式完成，等前面的 PR 合併後開 PR |
+| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 程式完成（PR #11，經 Codex 審查並修正，等 M4 合併完再合併）；M5b 程式完成，等 M4 的 PR 合併後開 PR |
 | M6 | AI Agent（不在 MVP） | 未開始 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
@@ -98,8 +98,13 @@
 - 驗證方式：雲端 Linux 編譯、96 個測試（M3c 的 93 個＋3 個混音測試：輸出 WAV 確認 -6 dB 時音量減半、完全向左時右聲道無聲、Undo 還原；存檔重開保留；用虛擬音效卡播放，確認播放中的音軌與總輸出電平表有數值、空音軌與靜音後沒有、刪除音軌後安全）、冒烟測試（Mix 工作區拖動推桿與旋鈕各為一個 Undo 步驟、靜音、截圖）。尚未在開發者的 Windows 電腦上實機試用（電平表的動態只能實機看）。
 - 刻意未做：效果器（M4b）、Automation（M4c）、VST3（M4d）、Bus（M4e）、通道改名與顏色。
 
+## M4b 交付紀錄
+
+- 已完成：每條音軌的效果器插入鏈（EQ、Compressor、Reverb、Delay，Tracktion 自帶插件）；`add_effect`、`remove_effect`、`set_effect_parameter`、`set_effect_enabled`（可 Undo、存檔）；Mix 工作區的「+ FX」、效果器按鈕與設定面板。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、102 個測試（含 5 個效果器測試：離線渲染確認 Reverb 與 Bypass、Delay 長度真的改變延遲時間；播放中改 Delay 長度；存檔重開；刪除音軌再 Undo）、冒烟測試（Mix 工作區新增 EQ 與 Reverb、用滑鼠轉 Room Size 旋鈕是一個 Undo 步驟、Bypass、Remove 與 Undo、截圖）。尚未在開發者的 Windows 電腦上實機試用（聲音好不好聽只能實機聽）。
+- 刻意未做：拖曳調整效果器順序、預設集（presets）、效果器的圖形介面（EQ 曲線等）、總輸出上的效果器、外部插件（M4d）。
 ## M5a 交付紀錄
 
 - 已完成：新模組 `core/analysis`（純 C++20，無第三方程式碼）：`estimateTempo`（頻譜通量起音包絡＋自相關，70–180 BPM 可調範圍、信心度、取消、只分析開頭 N 秒）與 `estimateKey`（頻譜峰色度＋Krumhansl–Kessler 24 調輪廓）。詳見 docs/AUDIO_ANALYSIS.md。
-- 驗證方式：雲端 Linux 編譯、114 個 ctest 測試（合併 M4a 後的 main 加上 14 個分析測試，測試音訊全部是程式合成的節拍器、鼓組、和弦進行）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。真實歌曲的準確度尚未評估。
+- 驗證方式：雲端 Linux 編譯、119 個 ctest 測試（合併 M4b 後的 main 加上 14 個分析測試，測試音訊全部是程式合成的節拍器、鼓組、和弦進行）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。真實歌曲的準確度尚未評估。
 - 刻意未做（M5b）：介面上分析選取的片段、把偵測到的速度設為專案速度、背景工作與進度、結果存進專案。

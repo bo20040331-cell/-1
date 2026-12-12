@@ -14,6 +14,7 @@ add_library(aurora_engine STATIC
     include/aurora/engine/EditSession.h
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
+    include/aurora/engine/EffectCommands.h
     include/aurora/engine/MidiCommands.h
     include/aurora/engine/MidiFileIO.h
     include/aurora/engine/TrackCommands.h
@@ -24,6 +25,7 @@ add_library(aurora_engine STATIC
     src/EditSession.cpp
     src/AudioClipCommands.cpp
     src/MixerCommands.cpp
+    src/EffectCommands.cpp
     src/MidiCommands.cpp
     src/MidiFileIO.cpp
     src/TrackCommands.cpp

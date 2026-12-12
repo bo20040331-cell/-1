@@ -122,7 +122,8 @@ TEST_CASE ("Track volume and pan are saved with the project", "[engine][mixer][p
 TEST_CASE ("Meters show the level of each playing track and of the master", "[engine][mixer][meters]")
 {
     TempFolder temp;
-    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 2.0, 0.5f);
+    // Long enough that the tone is still playing at the last check, even when the graph starts late.
+    const auto wav = writeSineWav (temp.folder.getChildFile ("tone.wav"), 20.0, 0.5f);
     engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
     engine::EditSession session (getHost());
     commands::CommandBus bus;
@@ -140,9 +141,26 @@ TEST_CASE ("Meters show the level of each playing track and of the master", "[en
         }
     };
 
+    // Tracktion may build the playback graph on another thread, so on a slow
+    // machine the first blocks can be silent: keep playing (up to 10 s of real
+    // time) until the master meter shows sound.
+    auto runUntilMasterSounds = [&run, &session]
+    {
+        const auto deadline = juce::Time::getMillisecondCounter() + 10000;
+        for (;;)
+        {
+            run (0.3);
+            const auto l = session.getMeterLevels();
+            if ((! l.empty() && l.back().leftDb > -10.0f) || juce::Time::getMillisecondCounter() > deadline)
+                return;
+            juce::Thread::sleep (20);
+        }
+    };
+
     session.play();
     (void) session.getMeterLevels();   // registers the meters (the master's exists once playback has started)
-    run (0.3);
+    runUntilMasterSounds();
+    run (0.3);   // reading the meters takes their peaks: play a bit more before reading again
     auto levels = session.getMeterLevels();
     REQUIRE (levels.size() == 3);
     CHECK (levels[0].trackId == tracks[0].trackId);
@@ -171,7 +189,8 @@ TEST_CASE ("Meters show the level of each playing track and of the master", "[en
     REQUIRE (bus.undo().wasOk());
     run (0.2);
     (void) session.getMeterLevels();   // registers the restored track's meter
-    run (0.3);
+    runUntilMasterSounds();
+    run (0.3);                          // fresh peaks (and the restored track's meter catches up)
     levels = session.getMeterLevels();
     REQUIRE (levels.size() == 3);
     CHECK (levels[0].trackId == tracks[0].trackId);
