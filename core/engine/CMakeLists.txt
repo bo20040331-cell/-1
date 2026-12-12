@@ -11,6 +11,7 @@
 
 add_library(aurora_engine STATIC
     include/aurora/engine/EngineHost.h
+    include/aurora/engine/AudioFileDecoding.h
     include/aurora/engine/EditSession.h
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
@@ -31,7 +32,8 @@ add_library(aurora_engine STATIC
     src/MidiCommands.cpp
     src/MidiFileIO.cpp
     src/TrackCommands.cpp
-    src/HostedAudio.cpp)
+    src/HostedAudio.cpp
+    src/AudioFileDecoding.cpp)
 add_library(aurora::engine ALIAS aurora_engine)
 
 target_include_directories(aurora_engine

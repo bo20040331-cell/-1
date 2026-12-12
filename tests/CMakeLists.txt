@@ -8,7 +8,8 @@ add_executable(aurora_tests
     project/AutosaveTests.cpp
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
-    analysis/KeyDetectorTests.cpp)
+    analysis/KeyDetectorTests.cpp
+    analysis/ClipAnalysisStoreTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
@@ -46,11 +47,13 @@ if(AURORA_BUILD_APP)
         engine/AutomationTests.cpp
         engine/PluginEffectTests.cpp
         engine/BusTests.cpp
+        engine/AudioDecodingTests.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
+        aurora::analysis
         Catch2::Catch2)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)

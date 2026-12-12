@@ -20,7 +20,7 @@
 | **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4d** | VST3 掃描與載入（效果器） | 完成，已合併（PR #23）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4e** | Bus 路由：總線、音軌輸出選擇 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 完成，已合併（PR #11，經 Codex 審查並修正；開發者同意合併）；M5b 審查完成，接著開 PR |
+| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 完成，已合併（PR #11，經 Codex 審查並修正；開發者同意合併）；M5b 進行中（PR 審查中，已經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
@@ -127,3 +127,9 @@
 - 已完成：新模組 `core/analysis`（純 C++20，無第三方程式碼）：`estimateTempo`（頻譜通量起音包絡＋自相關，70–180 BPM 可調範圍、信心度、取消、只分析開頭 N 秒）與 `estimateKey`（頻譜峰色度＋Krumhansl–Kessler 24 調輪廓）。詳見 docs/AUDIO_ANALYSIS.md。
 - 驗證方式：雲端 Linux 編譯、129 個 ctest 測試（合併 M4e 後的 main 加上 14 個分析測試，測試音訊全部是程式合成的節拍器、鼓組、和弦進行）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。真實歌曲的準確度尚未評估。
 - 刻意未做（M5b）：介面上分析選取的片段、把偵測到的速度設為專案速度、背景工作與進度、結果存進專案。
+
+## M5b 交付紀錄
+
+- 已完成：AI Studio 工作區的「Music Analysis」面板（每個音訊片段的速度與調性、Analyse／Again、Analyse All、Use Tempo 提供偵測值、兩倍、一半）；Edit > Analyse Tempo & Key（Ctrl+Shift+A）；背景分析執行緒 `ClipAnalyser`；`engine::decodeMonoAudio`；`analysis::ClipAnalysisStore`。改專案速度走 `SetTempoCommand`，一個 Undo 步驟。詳見 docs/AUDIO_ANALYSIS.md。
+- 驗證方式：雲端 Linux 編譯、133 個測試（M4e 的 115 個＋14 個分析＋1 個結果存放＋3 個讀檔與讀檔後分析）、冒煙測試（見 AUDIO_ANALYSIS.md）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用；真實歌曲的準確度尚未評估。
+- 刻意未做：把結果存進專案、分析 MIDI 片段、調性中途改變、依分析結果自動對齊片段（拉伸）、進度百分比。

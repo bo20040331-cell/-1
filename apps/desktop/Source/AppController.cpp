@@ -68,6 +68,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
                               project::Autosave* autosaveSlot)
     : document (doc), session (editSession), view (mainView), autosave (autosaveSlot)
 {
+    analyser = std::make_unique<ClipAnalyser> (analysisStore);
+    analysisStore.onChange = [this] { refreshAnalysisPanel(); };
+
+    auto& analysisPanel = view.getWorkspaces().getAIStudio().getAnalysisPanel();
+    analysisPanel.onAnalyse = [this] (juce::uint64 clip) { (void) analyseClip (clip); };
+    analysisPanel.onAnalyseAll = [this] { (void) analyseAllClips(); };
+    analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
+
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
@@ -214,6 +222,7 @@ AppController::~AppController()
 {
     *alive = false;
     pluginScan.reset();   // stops a running scan first
+    analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
@@ -250,6 +259,7 @@ void AppController::refreshViews()
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
+    refreshAnalysisPanel();
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -641,6 +651,119 @@ core::Result AppController::importFiles (const juce::StringArray& paths, engine:
 }
 
 //==============================================================================
+//==============================================================================
+// M5b: tempo / key analysis.
+
+std::optional<analysis::AudioSourceRange> AppController::getClipSourceRange (engine::ClipId clip) const
+{
+    for (const auto& c : session.getAudioClips())
+        if (c.clipId == clip)
+            return analysis::AudioSourceRange { c.sourceFileUtf8, c.offsetSeconds, c.lengthSeconds };
+    return std::nullopt;
+}
+
+bool AppController::analyseClip (engine::ClipId clip)
+{
+    const auto range = getClipSourceRange (clip);
+    if (! range.has_value())
+    {
+        view.showStatusMessage ("Only audio clips can be analysed", true);
+        return false;
+    }
+
+    if (! analyser->request (clip, *range))
+        return false;
+
+    view.showStatusMessage ("Analysing tempo and key... (you can keep working)");
+    return true;
+}
+
+int AppController::analyseAllClips()
+{
+    int started = 0;
+    for (const auto& c : session.getAudioClips())
+        if (analysisStore.get (c.clipId, { c.sourceFileUtf8, c.offsetSeconds, c.lengthSeconds }).state
+              == analysis::ClipAnalysisState::notAnalysed
+            && analyser->request (c.clipId, { c.sourceFileUtf8, c.offsetSeconds, c.lengthSeconds }))
+            ++started;
+
+    view.showStatusMessage (started > 0 ? "Analysing " + juce::String (started) + " clip(s)... (you can keep working)"
+                                        : juce::String ("Every audio clip is already analysed"));
+    return started;
+}
+
+void AppController::analyseSelectedOrAllClips()
+{
+    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+
+    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
+    if (selected != 0 && getClipSourceRange (selected).has_value())
+        (void) analyseClip (selected);
+    else
+        (void) analyseAllClips();
+}
+
+analysis::ClipAnalysis AppController::getClipAnalysis (engine::ClipId clip) const
+{
+    const auto range = getClipSourceRange (clip);
+    return range.has_value() ? analysisStore.get (clip, *range) : analysis::ClipAnalysis {};
+}
+
+core::Result AppController::useAnalysedTempo (double bpm)
+{
+    if (juce::exactlyEqual (bpm, document.getSettings().tempoBpm))
+    {
+        view.showStatusMessage ("The project tempo is already " + juce::String (bpm, 1) + " BPM");
+        return core::Result::ok();
+    }
+
+    return executeTrackCommand (std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(), bpm),
+                                "Project tempo set to " + juce::String (bpm, 1) + " BPM (Ctrl+Z undoes it)");
+}
+
+int AppController::deliverAnalysisResults()
+{
+    const int delivered = analyser->deliverFinished();
+    if (delivered > 0 && ! analyser->isBusy())
+        view.showStatusMessage ("Analysis finished: see AI Studio");
+    return delivered;
+}
+
+bool AppController::isAnalysing() const
+{
+    return analyser->isBusy();
+}
+
+void AppController::refreshAnalysisPanel()
+{
+    AnalysisContent content;
+    content.projectTempoBpm = document.getSettings().tempoBpm;
+    content.selectedClipId = view.getWorkspaces().getArrangeView().getSelectedClipId();
+
+    std::map<engine::TrackId, juce::String> trackNames;
+    for (const auto& t : session.getAudioTracks())
+        trackNames[t.trackId] = juce::String::fromUTF8 (t.name.c_str());
+
+    auto clips = session.getAudioClips();
+    std::stable_sort (clips.begin(), clips.end(), [] (const auto& a, const auto& b)
+    {
+        return a.trackIndex != b.trackIndex ? a.trackIndex < b.trackIndex : a.startSeconds < b.startSeconds;
+    });
+
+    for (const auto& c : clips)
+    {
+        AnalysisRow row;
+        row.clipId = c.clipId;
+        row.clipName = juce::String::fromUTF8 (c.name.c_str());
+        row.trackName = trackNames[c.trackId];
+        row.lengthSeconds = c.lengthSeconds;
+        row.analysis = analysisStore.get (c.clipId, { c.sourceFileUtf8, c.offsetSeconds, c.lengthSeconds });
+        content.rows.push_back (std::move (row));
+    }
+
+    view.getWorkspaces().getAIStudio().getAnalysisPanel().setContent (std::move (content));
+}
+
 void AppController::setTempoFromText (const juce::String& text)
 {
     const auto trimmed = text.trim();
@@ -1252,6 +1375,7 @@ void AppController::timerCallback()
 {
     updateTransport();
     updateMeters();
+    deliverAnalysisResults();
 
     const auto now = juce::Time::getMillisecondCounter();
     if (now - lastPluginWindowCheckMs >= 1000)
@@ -1369,6 +1493,8 @@ void AppController::afterProjectReplaced()
     updateRecordingFolder();
     openMidiClipId = 0;   // ids of another project mean nothing here
     automationTrackId = 0;
+    analyser->cancelAll();   // clip ids of another project mean nothing here either
+    analysisStore.clear();
     refreshViews();
 }
 
@@ -1582,7 +1708,8 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
-                         quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand });
+                         quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand,
+                         analyseClipsCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1648,6 +1775,11 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case exportMidiCommand:
             info.setInfo ("Export MIDI...", "Write the project's MIDI notes to a .mid file", "File", 0);
             info.setActive (! session.getMidiClips().empty());
+            break;
+        case analyseClipsCommand:
+            info.setInfo ("Analyse Tempo && Key", "Find the tempo (BPM) and key of the selected audio clip, or of every audio clip", "Edit", 0);
+            info.setActive (! session.getAudioClips().empty());
+            info.addDefaultKeypress ('a', cmd | juce::ModifierKeys::shiftModifier);
             break;
         case exportWav:
             info.setInfo ("Export WAV...", "Render the whole project into a WAV file", "File", 0);
@@ -1788,6 +1920,7 @@ bool AppController::perform (const InvocationInfo& info)
         case exportWav:     exportWavWithChooser(); return true;
         case importMidiCommand: importMidiWithChooser(); return true;
         case exportMidiCommand: exportMidiWithChooser(); return true;
+        case analyseClipsCommand: analyseSelectedOrAllClips(); return true;
         case audioSettings: openAudioSettings(); return true;
 
         case showArrange:
@@ -1845,6 +1978,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addSeparator();
             menu.addCommandItem (&commandManager, selectAllNotesCommand);
             menu.addCommandItem (&commandManager, quantizeNotesCommand);
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, analyseClipsCommand);
             break;
         case 2:
             for (auto id : { showArrange, showCompose, showMix, showAIStudio })

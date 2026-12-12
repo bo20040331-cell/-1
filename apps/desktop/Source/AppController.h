@@ -3,7 +3,10 @@
 
 #include <map>
 
+#include "ClipAnalyser.h"
 #include "MainComponent.h"
+
+#include "aurora/analysis/ClipAnalysisStore.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -14,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace aurora::desktop
 {
@@ -59,7 +63,8 @@ public:
         quantizeNotesCommand,
         selectAllNotesCommand,
         importMidiCommand,
-        exportMidiCommand
+        exportMidiCommand,
+        analyseClipsCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -187,6 +192,31 @@ public:
     core::Result toggleRecording();
     bool isRecording() const;
 
+    //==============================================================================
+    // M5b: tempo / key analysis of audio clips (runs on a background thread).
+
+    /** Starts analysing the clip (AI Studio's Analyse button). False if it is
+        not an audio clip or is already being analysed for its current audio. */
+    bool analyseClip (engine::ClipId);
+
+    /** Analyses every audio clip not analysed yet for its current audio. Returns how many started. */
+    int analyseAllClips();
+
+    /** Edit > Analyse Tempo & Key: the clip selected in Arrange, or all clips;
+        shows AI Studio. */
+    void analyseSelectedOrAllClips();
+
+    /** The clip's result for the audio it plays now (notAnalysed after a trim). */
+    analysis::ClipAnalysis getClipAnalysis (engine::ClipId) const;
+
+    /** Sets the project tempo through SetTempoCommand (one undo step). */
+    core::Result useAnalysedTempo (double bpm);
+
+    /** Stores finished analyses and refreshes AI Studio (the timer calls it;
+        the smoke test calls it while waiting). Returns how many arrived. */
+    int deliverAnalysisResults();
+    bool isAnalysing() const;
+
     /** Index into EditSession::getAudioInputs(); the first input by default. */
     void setRecordingInput (int index);
     int getRecordingInput() const noexcept       { return recordingInput; }
@@ -241,6 +271,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
     void refreshViews();
+    void refreshAnalysisPanel();
     void refreshPosition();
     void afterProjectReplaced();
     void importAudioWithChooser();
@@ -295,6 +326,11 @@ private:
     void finishPluginScan (const engine::PluginScanResult&);
     AutomationContent makeAutomationContent();
     void updateMeters();
+
+    /** M5b. The analyser is declared after the store: it is destroyed (and its thread joined) first. */
+    analysis::ClipAnalysisStore analysisStore;
+    std::unique_ptr<ClipAnalyser> analyser;
+    std::optional<analysis::AudioSourceRange> getClipSourceRange (engine::ClipId) const;
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
