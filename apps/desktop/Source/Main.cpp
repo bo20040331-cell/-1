@@ -689,20 +689,28 @@ private:
                                                  juce::MouseInputSource::defaultTiltY, knob, knob, now, from, now, 1, dragged);
                     };
                     const auto before = (float) knob->getValue();
+                    const auto peakBefore = editSession->measureOutputPeak (0.1, 0.6);
                     knob->mouseDown (event (from, false));
                     for (int i = 1; i <= 6; ++i)
                         knob->mouseDrag (event (from + juce::Point<float> (0.0f, 10.0f * (float) i), true));
                     knob->mouseUp (event (from + juce::Point<float> (0.0f, 60.0f), true));
-                    // A VST3 takes a new value when it next processes audio; a CI machine
-                    // without a sound card never runs the device, so process once here.
-                    (void) editSession->measureOutputPeak (0.0, 0.05);
-                    float after = before;
-                    for (const auto& p : editSession->getTrackEffects (track).at (0).parameters)
-                        if (p.id == gainId.toStdString())
-                            after = p.value;
-                    check (after < before - 0.05f,
+                    auto gainNow = [&]
+                    {
+                        for (const auto& p : editSession->getTrackEffects (track).at (0).parameters)
+                            if (p.id == gainId.toStdString())
+                                return p.value;
+                        return -1.0f;
+                    };
+                    const auto afterDrag = gainNow();
+                    // A VST3 takes a new value when it next processes audio: the rendered
+                    // sound is what counts (a CI machine has no sound card to run the device).
+                    const auto peakAfter = editSession->measureOutputPeak (0.1, 0.6);
+                    const auto afterRender = gainNow();
+                    check (afterDrag < before - 0.05f && afterRender < before - 0.05f && peakAfter < peakBefore * 0.9f,
                            "turn the plug-in's Gain down with the mouse (knob " + juce::String (before) + " -> "
-                             + juce::String (knob->getValue()) + ", plug-in " + juce::String (after) + ")");
+                             + juce::String (knob->getValue()) + ", plug-in after drag " + juce::String (afterDrag)
+                             + ", after render " + juce::String (afterRender) + ", peak " + juce::String (peakBefore)
+                             + " -> " + juce::String (peakAfter) + ")");
                     check (document->getCommandBus().getNumUndoSteps() == steps + 2
                              && document->getCommandBus().getUndoDescription() == "Change Effect Setting",
                            "the Gain drag is one undo step (steps " + juce::String ((int) document->getCommandBus().getNumUndoSteps())
