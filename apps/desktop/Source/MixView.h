@@ -36,19 +36,33 @@ struct MixContent
             juce::String name;
             bool enabled = true;
             std::vector<Parameter> parameters;
+            bool isPlugin = false;       ///< M4d: an external VST3 plug-in
+            bool available = true;       ///< false: the plug-in is not installed here
             bool operator== (const Effect&) const;
         };
         std::vector<Effect> effects;
     };
 
+    /** M4d: effect plug-ins found by a scan, offered in the "+ FX" menu. */
+    struct Plugin
+    {
+        juce::String id, name, manufacturer;
+        bool operator== (const Plugin&) const;
+    };
+
     std::vector<Strip> strips;
     float masterDb = 0.0f;
+    std::vector<Plugin> plugins;
 
     bool operator== (const MixContent&) const;
 };
 
 /** The mixer of the Mix workspace (M4a): for every track a fader, a pan knob,
     mute and solo and a level meter; the master fader and meter on the right.
+
+    M4d: "+ FX" also lists the VST3 effect plug-ins found by a scan (and
+    starts a scan); a plug-in shows its first settings as knobs and opens its
+    own window from the panel or the right-click menu.
 
     M4b: each strip lists its effects above the fader. "+ FX" adds one (EQ,
     Compressor, Reverb, Delay); click an effect to edit its settings in the
@@ -75,6 +89,10 @@ public:
     /** M4b. kind: 0 EQ, 1 Compressor, 2 Reverb, 3 Delay (engine::EffectKind order). */
     std::function<void (juce::uint64 trackId, int kind)> onAddEffect;
     std::function<void (juce::uint64 trackId, juce::uint64 effectId)> onRemoveEffect;
+    /** M4d: "+ FX" > Plug-ins, "+ FX" > Scan for Plug-ins, and a plug-in's own window. */
+    std::function<void (juce::uint64 trackId, juce::String pluginId)> onAddPlugin;
+    std::function<void()> onScanPlugins;
+    std::function<void (juce::uint64 trackId, juce::uint64 effectId)> onOpenPluginWindow;
     std::function<void (juce::uint64 trackId, juce::uint64 effectId, bool enabled)> onSetEffectEnabled;
     /** A knob drag: started, then changes, then onDragEnded (one undo step). */
     std::function<void (juce::uint64 trackId, juce::uint64 effectId)> onEffectDragStarted;
@@ -100,6 +118,7 @@ public:
 
     static constexpr int stripWidth = 96;
     static constexpr int effectPanelHeight = 132;
+    static constexpr int maxPluginKnobs = 12;   ///< more settings: in the plug-in's own window
 
     void resized() override;
     void paint (juce::Graphics&) override;
