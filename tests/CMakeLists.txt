@@ -5,12 +5,17 @@ add_executable(aurora_tests
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
     project/ProjectFileTests.cpp
-    project/AutosaveTests.cpp)
+    project/AutosaveTests.cpp
+    analysis/TestSignals.h
+    analysis/TempoDetectorTests.cpp
+    analysis/KeyDetectorTests.cpp
+    analysis/ClipAnalysisStoreTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
     aurora::commands
     aurora::project
+    aurora::analysis
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
@@ -25,6 +30,9 @@ catch_discover_tests(aurora_tests)
 
 # Engine tests need JUCE and Tracktion, so they only exist when the app is built.
 if(AURORA_BUILD_APP)
+    # A real VST3 for the plug-in hosting tests (M4d).
+    add_subdirectory(plugins/TestGain)
+
     add_executable(aurora_engine_tests
         engine/EngineTestMain.cpp
         engine/EngineTestHost.h
@@ -34,12 +42,23 @@ if(AURORA_BUILD_APP)
         engine/TrackTests.cpp
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp
+        engine/MixerTests.cpp
+        engine/EffectTests.cpp
+        engine/AutomationTests.cpp
+        engine/PluginEffectTests.cpp
+        engine/BusTests.cpp
+        engine/AudioDecodingTests.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
+        aurora::analysis
         Catch2::Catch2)
+
+    add_dependencies(aurora_engine_tests aurora_test_gain_VST3)
+    target_compile_definitions(aurora_engine_tests PRIVATE
+        AURORA_TEST_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:aurora_test_gain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
     aurora_set_warnings(aurora_engine_tests)
     set_target_properties(aurora_engine_tests PROPERTIES FOLDER "tests")

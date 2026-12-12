@@ -120,11 +120,13 @@ class ArrangeView::TrackHeader final : public juce::Component
 public:
     explicit TrackHeader (ArrangeView& o) : owner (o)
     {
-        for (auto* b : { &muteButton, &soloButton, &deleteButton })
+        for (auto* b : { &muteButton, &soloButton, &automationButton, &deleteButton })
         {
             setupButton (*b);
             addAndMakeVisible (*b);
         }
+        automationButton.setTooltip ("Automation: draw how volume, pan or an effect setting changes over time");
+        automationButton.onClick = [this] { if (owner.onShowAutomation) owner.onShowAutomation (track.trackId); };
 
         muteButton.setTooltip ("Mute this track");
         soloButton.setTooltip ("Solo: play only soloed tracks");
@@ -181,6 +183,8 @@ public:
         muteButton.setBounds (buttons.removeFromLeft (32));
         buttons.removeFromLeft (6);
         soloButton.setBounds (buttons.removeFromLeft (32));
+        buttons.removeFromLeft (6);
+        automationButton.setBounds (buttons.removeFromLeft (32));
         deleteButton.setBounds (buttons.removeFromRight (28));
     }
 
@@ -199,7 +203,7 @@ public:
         });
     }
 
-    juce::TextButton muteButton { "M" }, soloButton { "S" }, deleteButton { "X" };
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
     ArrangeView& owner;
@@ -686,6 +690,19 @@ ArrangeView::ArrangeView()
         s->addListener (this);
         addAndMakeVisible (*s);
     }
+
+    automationLane = std::make_unique<AutomationLane> ([this] (double t) { return secondsToX (t); },
+                                                       [this] (float x) { return xToSeconds (x); });
+    addChildComponent (*automationLane);
+}
+
+void ArrangeView::setAutomationContent (const AutomationContent& c)
+{
+    const bool wasVisible = automationLane->isVisible();
+    automationLane->setContent (c);
+    automationLane->setVisible (c.trackId != 0);
+    if (wasVisible != automationLane->isVisible())
+        resized();
 }
 
 ArrangeView::~ArrangeView()
@@ -848,6 +865,8 @@ void ArrangeView::setViewStart (double seconds)
     updateScrollBars();
     ruler->repaint();
     lanes->repaint();
+    if (automationLane != nullptr)
+        automationLane->getCurveComponent().repaint();
 }
 
 void ArrangeView::zoomBy (double factor, int anchorX)
@@ -934,6 +953,8 @@ void ArrangeView::layoutHeaders()
 void ArrangeView::resized()
 {
     auto area = getLocalBounds();
+    if (automationLane != nullptr && automationLane->isVisible())
+        automationLane->setBounds (area.removeFromBottom (AutomationLane::preferredHeight));
     auto top = area.removeFromTop (rulerHeight);
     auto corner = top.removeFromLeft (headerWidth).reduced (6, 3);
     addTrackButton.setBounds (corner.removeFromLeft (58));
