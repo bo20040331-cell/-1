@@ -34,6 +34,7 @@ juce::File fileFromUtf8 (const std::string& utf8)     { return juce::File (juce:
 //==============================================================================
 struct EditItemSnapshot::Data
 {
+    TrackId outputTrack = 0;     ///< M4e: a track's bus (0 = master), put back by restoreTrack
     juce::ValueTree state;     ///< copy of the TRACK or AUDIOCLIP state, id included
     bool isTrack = false;
     bool isEffect = false;     ///< state is a PLUGIN (an effect on track trackId)
@@ -301,6 +302,22 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     return Result::ok();
 }
 
+namespace
+{
+    /** Tracktion rebuilds a parameter's automation stream on a timer after its
+        curve changes (or its track/effect is loaded or put back). Doing it at
+        once means playback and offline renders use the curve immediately,
+        also without a running message loop (tests, smoke test). */
+    void refreshAutomationStreams (te::Edit& edit)
+    {
+        for (auto* track : te::getAudioTracks (edit))
+            for (auto* plugin : track->pluginList)
+                for (auto* param : plugin->getAutomatableParameters())
+                    if (param->getCurve().getNumPoints() > 0)
+                        param->updateStream();
+    }
+}
+
 Result EditSession::loadContent (const std::filesystem::path& folderPath, int formatVersion)
 {
     const auto folder = toFile (folderPath);
@@ -344,6 +361,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     impl->removeMeters();
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
+    refreshAutomationStreams (*impl->edit);
     return Result::ok();
 }
 
@@ -608,16 +626,27 @@ namespace
     }
 }
 
+namespace
+{
+    const juce::Identifier busProperty ("auroraBus");
+
+    /** A bus (M4e) is an audio track marked with this property, saved in the Edit. */
+    bool isBus (const te::AudioTrack& track)   { return track.state.getProperty (busProperty, false); }
+}
+
 std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
 {
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
     {
         auto* vol = t->getVolumePlugin();
+        auto* dest = t->getOutput().getDestinationTrack();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
                             ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty(),
                             vol != nullptr ? vol->getVolumeDb() : 0.0f,
-                            vol != nullptr ? vol->getPan() : 0.0f });
+                            vol != nullptr ? vol->getPan() : 0.0f,
+                            isBus (*t),
+                            dest != nullptr ? dest->itemID.getRawID() : 0 });
     }
     return result;
 }
@@ -654,6 +683,7 @@ EditItemSnapshot EditSession::snapshotTrack (TrackId id) const
         data->state = track->state.createCopy();
         data->isTrack = true;
         data->trackIndex = getTrackIndex (id);
+        data->outputTrack = getTrackOutput (id);
         snapshot.data = std::move (data);
     }
     return snapshot;
@@ -697,6 +727,18 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     useSavedCopiesIn (*this, state);
 
     auto track = edit.insertTrack (insertPointForAudioTrack (edit, snapshot.data->trackIndex), state, nullptr);
+
+    // M4e: back into its bus (Tracktion does not keep a track's destination across delete and insert).
+    if (auto* audioTrack = dynamic_cast<te::AudioTrack*> (track.get()); audioTrack != nullptr && snapshot.data->outputTrack != 0)
+        if (auto* bus = findAudioTrack (edit, snapshot.data->outputTrack); bus != nullptr && isBus (*bus)
+             && ! bus->getOutput().feedsInto (audioTrack))
+        {
+            // Tracktion stores the destination as "track <number>" and only re-reads it
+            // when that text changes; it may be unchanged here, so re-read it explicitly.
+            audioTrack->getOutput().setOutputToTrack (bus);
+            audioTrack->getOutput().updateOutput();
+        }
+
     edit.updateMuteSoloStatuses();   // a track put back muted or soloed: Tracktion does not do this on insert
     impl->clearEngineUndoHistory();
 
@@ -707,6 +749,7 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
         for (auto* clip : clipTrack->getClips())
             ok = ok && clip->state.getParent() == state;
 
+    refreshAutomationStreams (edit);
     return ok ? Result::ok() : Result::fail ("Could not put the track back");
 }
 
@@ -777,6 +820,8 @@ Result EditSession::insertAudioClipOnTrack (const juce::File& file, TrackId trac
     auto* track = findAudioTrack (*impl->edit, trackId);
     if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
         return Result::fail ("The track no longer exists");
+    if (isBus (*track))
+        return Result::fail ("A bus has no clips: put the clip on a track and send that track to the bus");
 
     const auto length = te::AudioFile (impl->engine, file).getLength();
     const auto start = te::TimePosition::fromSeconds (startSeconds);
@@ -821,6 +866,8 @@ Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSecond
     if (track == nullptr || te::EditItemID::fromRawID (trackId) == impl->recordTrackId)
         return Result::fail ("The track no longer exists");
 
+    if (isBus (*track))
+        return Result::fail ("A bus has no clips: put the clip on a track and send that track to the bus");
     if (dynamic_cast<te::MidiClip*> (clip) != nullptr && ! hasSynth (*track))
         return Result::fail ("A MIDI clip can only go onto an instrument track");
 
@@ -980,6 +1027,88 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 {
     auto* track = findAudioTrack (*impl->edit, id);
     return track != nullptr && hasSynth (*track);
+}
+
+//==============================================================================
+// Buses and routing (M4e)
+
+Result EditSession::insertBusTrack (int index, TrackId& newTrackId)
+{
+    auto& edit = *impl->edit;
+    // First unused "Bus N" name, so deleting Bus 1 and adding a bus does not give two "Bus 2".
+    int number = 1;
+    for (bool taken = true; taken; )
+    {
+        taken = false;
+        for (auto* t : te::getAudioTracks (edit))
+            if (isBus (*t) && t->getName() == "Bus " + juce::String (number))
+            {
+                taken = true;
+                ++number;
+                break;
+            }
+    }
+
+    auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
+    if (track == nullptr)
+    {
+        impl->clearEngineUndoHistory();
+        return Result::fail ("Could not add a bus (too many tracks?)");
+    }
+    track->state.setProperty (busProperty, true, nullptr);
+    track->setName ("Bus " + juce::String (number));
+    impl->clearEngineUndoHistory();
+
+    newTrackId = track->itemID.getRawID();
+    return Result::ok();
+}
+
+bool EditSession::isBusTrack (TrackId id) const
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    return track != nullptr && isBus (*track);
+}
+
+TrackId EditSession::getTrackOutput (TrackId id) const
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    auto* dest = track != nullptr ? track->getOutput().getDestinationTrack() : nullptr;
+    return dest != nullptr ? dest->itemID.getRawID() : 0;
+}
+
+Result EditSession::setTrackOutput (TrackId id, TrackId destination)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, id);
+    if (track == nullptr || te::EditItemID::fromRawID (id) == impl->recordTrackId)
+        return Result::fail ("The track no longer exists");
+
+    if (destination == 0)
+    {
+        track->getOutput().setOutputToDefaultDevice (false);
+    }
+    else
+    {
+        auto* bus = findAudioTrack (edit, destination);
+        if (bus == nullptr || ! isBus (*bus))
+            return Result::fail ("A track can only send its sound to a bus or to the master");
+        if (bus == track || bus->getOutput().feedsInto (track))
+            return Result::fail ("That would send the bus's sound back into itself");
+        track->getOutput().setOutputToTrack (bus);
+    }
+    track->getOutput().updateOutput();   // see restoreTrack: the stored text may not have changed
+    edit.updateMuteSoloStatuses();   // "muted because its bus is muted" depends on the routing
+    impl->clearEngineUndoHistory();
+    return getTrackOutput (id) == destination ? Result::ok() : Result::fail ("Could not change where the track goes");
+}
+
+std::vector<TrackId> EditSession::getTracksRoutedTo (TrackId busId) const
+{
+    std::vector<TrackId> result;
+    for (auto* t : te::getAudioTracks (*impl->edit))
+        if (auto* dest = t->getOutput().getDestinationTrack(); dest != nullptr && dest->itemID.getRawID() == busId)
+            result.push_back (t->itemID.getRawID());
+    return result;
 }
 
 Result EditSession::checkMidiNote (const MidiNoteInfo& n)
@@ -1204,6 +1333,7 @@ const char* getEffectKindName (EffectKind kind)
         case EffectKind::compressor: return "Compressor";
         case EffectKind::reverb:     return "Reverb";
         case EffectKind::delay:      return "Delay";
+        case EffectKind::external:   return "Plug-in";
     }
     return "Effect";
 }
@@ -1218,6 +1348,7 @@ namespace
             case EffectKind::compressor: return te::CompressorPlugin::xmlTypeName;
             case EffectKind::reverb:     return te::ReverbPlugin::xmlTypeName;
             case EffectKind::delay:      return te::DelayPlugin::xmlTypeName;
+            case EffectKind::external:   break;   // created from a PluginDescription
         }
         return "";
     }
@@ -1228,6 +1359,8 @@ namespace
         if (dynamic_cast<te::CompressorPlugin*> (&plugin) != nullptr) return EffectKind::compressor;
         if (dynamic_cast<te::ReverbPlugin*> (&plugin) != nullptr)     return EffectKind::reverb;
         if (dynamic_cast<te::DelayPlugin*> (&plugin) != nullptr)      return EffectKind::delay;
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin); ext != nullptr && ! ext->desc.isInstrument)
+            return EffectKind::external;
         return std::nullopt;
     }
 
@@ -1277,6 +1410,14 @@ namespace
         info.name = getEffectKindName (info.kind);
         info.enabled = plugin.isEnabled();
 
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin))
+        {
+            info.name = ext->desc.name.toStdString();
+            info.manufacturer = ext->desc.manufacturerName.toStdString();
+            info.pluginId = ext->desc.createIdentifierString().toStdString();
+            info.available = ext->getAudioPluginInstance() != nullptr;
+        }
+
         for (auto* param : plugin.getAutomatableParameters())
         {
             EffectParameterInfo p;
@@ -1324,6 +1465,9 @@ Result EditSession::insertEffect (TrackId trackId, EffectKind kind, int index, E
     if (effectsOf (*track).size() >= maxEffectsPerTrack)
         return Result::fail ("A track can have at most 8 effects");
 
+    if (kind == EffectKind::external)
+        return Result::fail ("Use insertPluginEffect for plug-ins");
+
     auto plugin = edit.getPluginCache().createNewPlugin (effectXmlType (kind), {});
     if (plugin == nullptr)
         return Result::fail ("Could not create the effect");
@@ -1336,6 +1480,126 @@ Result EditSession::insertEffect (TrackId trackId, EffectKind kind, int index, E
 
     newEffectId = plugin->itemID.getRawID();
     return Result::ok();
+}
+
+std::optional<PluginInfo> EditSession::findKnownPlugin (const std::string& pluginId) const
+{
+    for (const auto& d : impl->engine.getPluginManager().knownPluginList.getTypes())
+        if (d.pluginFormatName == "VST3" && d.createIdentifierString().toStdString() == pluginId)
+        {
+            PluginInfo info;
+            info.id = pluginId;
+            info.name = d.name.toStdString();
+            info.manufacturer = d.manufacturerName.toStdString();
+            info.format = d.pluginFormatName.toStdString();
+            info.file = d.fileOrIdentifier.toStdString();
+            info.isInstrument = d.isInstrument;
+            return info;
+        }
+    return std::nullopt;
+}
+
+Result EditSession::insertPluginEffect (TrackId trackId, const std::string& pluginId, int index, EffectId& newEffectId)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, trackId);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+    if (effectsOf (*track).size() >= maxEffectsPerTrack)
+        return Result::fail ("A track can have at most 8 effects");
+
+    auto& list = impl->engine.getPluginManager().knownPluginList;
+    auto desc = list.getTypeForIdentifierString (pluginId);
+    if (desc == nullptr || desc->pluginFormatName != "VST3")
+        return Result::fail ("Unknown plug-in (scan for plug-ins first)");
+    if (desc->isInstrument)
+        return Result::fail ("Instrument plug-ins are not supported yet");
+
+    auto plugin = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::create (impl->engine, *desc));
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+    if (ext == nullptr || ext->getAudioPluginInstance() == nullptr)
+    {
+        const auto error = ext != nullptr ? ext->getLoadError() : juce::String();
+        return Result::fail ("Could not load the plug-in" + (error.isNotEmpty() ? ": " + error.toStdString() : std::string()));
+    }
+
+    track->pluginList.insertPlugin (plugin, pluginIndexForEffect (*track, index), nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (findEffect (track, plugin->itemID.getRawID()) == nullptr)
+        return Result::fail ("Could not add the plug-in");
+
+    newEffectId = plugin->itemID.getRawID();
+    return Result::ok();
+}
+
+Result EditSession::showEffectWindow (TrackId trackId, EffectId effectId)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    if (ext == nullptr)
+        return Result::fail ("Only plug-ins have their own window");
+    if (ext->getAudioPluginInstance() == nullptr)
+        return Result::fail ("The plug-in is not installed on this computer");
+
+    ext->showWindowExplicitly();
+    return ext->windowState->isWindowShowing() ? Result::ok() : Result::fail ("The plug-in has no window");
+}
+
+bool EditSession::isEffectWindowShowing (TrackId trackId, EffectId effectId) const
+{
+    auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
+    return plugin != nullptr && plugin->windowState->isWindowShowing();
+}
+
+void EditSession::closeEffectWindow (TrackId trackId, EffectId effectId)
+{
+    if (auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId))
+        plugin->windowState->closeWindowExplicitly();
+}
+
+std::string EditSession::getPluginState (TrackId trackId, EffectId effectId) const
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    auto* instance = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (instance == nullptr)
+        return {};
+
+    // Asked straight from the plug-in (not flushPluginStateToValueTree, which pauses the audio).
+    juce::MemoryBlock chunk;
+    instance->getStateInformation (chunk);
+    return chunk.toBase64Encoding().toStdString();
+}
+
+Result EditSession::setPluginState (TrackId trackId, EffectId effectId, const std::string& pluginState)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    if (ext == nullptr)
+        return Result::fail ("The plug-in no longer exists");
+    if (ext->getAudioPluginInstance() == nullptr)
+        return Result::fail ("The plug-in is not installed on this computer");
+    if (pluginState.empty())
+        return Result::fail ("No plug-in settings to put back");
+
+    auto copy = ext->state.createCopy();
+    copy.setProperty (te::IDs::state, juce::String (pluginState), nullptr);
+    ext->restorePluginStateFromValueTree (copy);
+    // Tracktion's copies of the parameter values (the knobs, automation) follow the
+    // plug-in only when it reports a change; take the restored values now.
+    // (Tracktion names a plug-in parameter by its JUCE ID, or by its index without one.)
+    const auto& pluginParams = ext->getAudioPluginInstance()->getParameters();
+    for (int i = 0; i < pluginParams.size(); ++i)
+    {
+        auto* pluginParam = pluginParams.getUnchecked (i);
+        auto id = juce::String (i);
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (pluginParam))
+            id = withId->paramID;
+        if (auto param = ext->getAutomatableParameterByID (id))
+            if (param->getCurrentValue() != pluginParam->getValue())
+                param->setParameter (pluginParam->getValue(), juce::sendNotificationSync);
+    }
+    ext->flushPluginStateToValueTree();   // the Edit (and so the saved project) follows
+    impl->clearEngineUndoHistory();
+    return getPluginState (trackId, effectId) == pluginState ? Result::ok() : Result::fail ("The plug-in did not take the settings");
 }
 
 EditItemSnapshot EditSession::snapshotEffect (TrackId trackId, EffectId effectId) const
@@ -1397,6 +1661,7 @@ Result EditSession::restoreEffect (const EditItemSnapshot& snapshot)
     auto restored = track->pluginList.insertPlugin (state, pluginIndexForEffect (*track, snapshot.data->trackIndex));
     impl->clearEngineUndoHistory();
 
+    refreshAutomationStreams (edit);
     auto* found = findEffect (track, id.getRawID());
     return restored != nullptr && found != nullptr && found->state == state
                ? Result::ok() : Result::fail ("Could not put the effect back");
@@ -1467,6 +1732,125 @@ Result EditSession::setEffectEnabled (TrackId trackId, EffectId effectId, bool e
         return Result::fail ("The effect no longer exists");
 
     plugin->setEnabled (enabled);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+//==============================================================================
+// Automation (M4c)
+
+bool AutomationPoint::operator== (const AutomationPoint& o) const
+{
+    // Values pass through the parameter's own conversion (e.g. dB -> gain -> dB),
+    // which rounds a little differently per compiler: 0.001 units (dB, pan) is "the same".
+    return std::abs (seconds - o.seconds) < 1.0e-6 && std::abs (value - o.value) < 1.0e-3f;
+}
+
+namespace
+{
+    /** The Tracktion parameter behind (effect, id), and whether its curve
+        stores fader positions (the volume) instead of the value itself. */
+    struct AutomationTarget
+    {
+        te::AutomatableParameter* param = nullptr;
+        bool isVolume = false;
+    };
+
+    AutomationTarget findAutomationTarget (te::AudioTrack* track, EffectId effectId, const std::string& id)
+    {
+        if (track == nullptr)
+            return {};
+
+        if (effectId == 0)
+        {
+            auto* vol = track->getVolumePlugin();
+            if (vol == nullptr)
+                return {};
+            if (id == "volume")
+                return { vol->volParam.get(), true };
+            if (id == "pan")
+                return { vol->panParam.get(), false };
+            return {};
+        }
+
+        if (auto* plugin = findEffect (track, effectId))
+            for (auto* p : plugin->getAutomatableParameters())
+                if (p->paramID.toStdString() == id)
+                    return { p, false };
+        return {};
+    }
+
+    float toCurveValue (const AutomationTarget& t, float value)
+    {
+        return t.isVolume ? te::decibelsToVolumeFaderPosition (value) : value;
+    }
+
+    float fromCurveValue (const AutomationTarget& t, float value)
+    {
+        return t.isVolume ? te::volumeFaderPositionToDB (value) : value;
+    }
+}
+
+std::vector<AutomationParameterInfo> EditSession::getAutomatableParameters (TrackId trackId) const
+{
+    std::vector<AutomationParameterInfo> result;
+    auto* track = findAudioTrack (*impl->edit, trackId);
+    if (track == nullptr || track->getVolumePlugin() == nullptr)
+        return result;
+
+    result.push_back ({ 0, "volume", "Volume", minTrackVolumeDb, maxTrackVolumeDb, 0.0f });
+    result.push_back ({ 0, "pan", "Pan", -1.0f, 1.0f, 0.0f });
+
+    for (const auto& fx : getTrackEffects (trackId))
+        for (const auto& p : fx.parameters)
+            if (findAutomationTarget (track, fx.effectId, p.id).param != nullptr)   // not the delay length
+                result.push_back ({ fx.effectId, p.id, fx.name + ": " + p.name, p.minValue, p.maxValue, p.defaultValue });
+    return result;
+}
+
+std::vector<AutomationPoint> EditSession::getAutomation (TrackId trackId, EffectId effectId, const std::string& id) const
+{
+    std::vector<AutomationPoint> result;
+    const auto target = findAutomationTarget (findAudioTrack (*impl->edit, trackId), effectId, id);
+    if (target.param == nullptr)
+        return result;
+
+    auto& curve = target.param->getCurve();
+    for (int i = 0; i < curve.getNumPoints(); ++i)
+        result.push_back ({ curve.getPointTime (i).inSeconds(), fromCurveValue (target, curve.getPointValue (i)) });
+    return result;
+}
+
+Result EditSession::setAutomation (TrackId trackId, EffectId effectId, const std::string& id, const std::vector<AutomationPoint>& points)
+{
+    const auto target = findAutomationTarget (findAudioTrack (*impl->edit, trackId), effectId, id);
+    if (target.param == nullptr)
+        return Result::fail ("There is no such parameter to automate");
+    if ((int) points.size() > maxAutomationPoints)
+        return Result::fail ("Too many automation points");
+
+    float low = 0.0f, high = 0.0f;
+    for (const auto& info : getAutomatableParameters (trackId))
+        if (info.effectId == effectId && info.id == id)
+            std::tie (low, high) = std::make_pair (info.minValue, info.maxValue);
+
+    for (size_t i = 0; i < points.size(); ++i)
+    {
+        const auto& p = points[i];
+        if (! std::isfinite (p.seconds) || p.seconds < 0.0 || ! std::isfinite (p.value))
+            return Result::fail ("Invalid automation point");
+        if (p.value < low - 1.0e-4f || p.value > high + 1.0e-4f)
+            return Result::fail ("Automation value out of range");
+        if (i > 0 && p.seconds < points[i - 1].seconds)
+            return Result::fail ("Automation points must be in time order");
+    }
+
+    auto& curve = target.param->getCurve();
+    curve.clear();
+    for (const auto& p : points)
+        curve.addPoint (te::TimePosition::fromSeconds (p.seconds),
+                        toCurveValue (target, juce::jlimit (low, high, p.value)), 0.0f);
+    target.param->updateStream();
     impl->clearEngineUndoHistory();
     return Result::ok();
 }

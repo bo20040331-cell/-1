@@ -5,6 +5,7 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/AutomationCommands.h"
 #include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
@@ -89,6 +90,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
     pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
     pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid) { (void) quantizeNotes (clip, notes, grid); };
+    arrange.onShowAutomation = [this] (juce::uint64 track) { showAutomation (track); };
+    auto& automation = arrange.getAutomationLane();
+    automation.onChooseParameter = [this] (juce::String key) { chooseAutomationParameter (key); };
+    automation.onClose = [this] { closeAutomation(); };
+    automation.onSetPoints = [this] (juce::uint64 track, juce::String key, std::vector<AutomationContent::Point> points, juce::String description)
+    {
+        (void) setAutomation (track, key, points, description);
+    };
     auto& mix = view.getWorkspaces().getMixView();
     mix.onDragStarted = [this] (juce::uint64 track, bool isPan)
     {
@@ -105,12 +114,17 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     mix.onDragEnded = [this] { endMasterVolumeDrag(); };
     mix.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     mix.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    mix.onAddBus = [this] { (void) addBus(); };
+    mix.onSetOutput = [this] (juce::uint64 id, juce::uint64 destination) { (void) setTrackOutput (id, destination); };
     mix.onAddEffect = [this] (juce::uint64 track, int kind)
     {
         if (kind >= 0 && kind <= 3)
             (void) addEffect (track, static_cast<engine::EffectKind> (kind));
     };
     mix.onRemoveEffect = [this] (juce::uint64 track, juce::uint64 fx) { (void) removeEffect (track, fx); };
+    mix.onAddPlugin = [this] (juce::uint64 track, juce::String id) { (void) addPluginEffect (track, id); };
+    mix.onScanPlugins = [this] { startPluginScan(); };
+    mix.onOpenPluginWindow = [this] (juce::uint64 track, juce::uint64 fx) { (void) openPluginWindow (track, fx); };
     mix.onSetEffectEnabled = [this] (juce::uint64 track, juce::uint64 fx, bool on) { (void) setEffectEnabled (track, fx, on); };
     mix.onEffectDragStarted = [this] (juce::uint64, juce::uint64) { beginFaderDrag ("Change Effect Setting"); };
     mix.onEffectParameterChanged = [this] (juce::uint64 track, juce::uint64 fx, juce::String id, float value)
@@ -168,8 +182,38 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     startTimerHz (positionRefreshHz);
 }
 
+class AppController::PluginScanThread final : public juce::Thread
+{
+public:
+    PluginScanThread (engine::EngineHost& h, std::function<void (engine::PluginScanResult)> done)
+        : Thread ("AURORA plug-in scan"), host (h), onDone (std::move (done))
+    {
+    }
+
+    ~PluginScanThread() override
+    {
+        signalThreadShouldExit();
+        host.cancelPluginScan();
+        stopThread (10000);
+    }
+
+    void run() override
+    {
+        auto result = host.scanForPlugins (engine::EngineHost::getDefaultPluginFolders(),
+                                           [this] (float, const juce::String&) { return ! threadShouldExit(); });
+        if (! threadShouldExit())
+            onDone (std::move (result));
+    }
+
+private:
+    engine::EngineHost& host;
+    std::function<void (engine::PluginScanResult)> onDone;
+};
+
 AppController::~AppController()
 {
+    *alive = false;
+    pluginScan.reset();   // stops a running scan first
     stopTimer();
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
@@ -202,6 +246,7 @@ void AppController::refreshViews()
         transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
+    view.getWorkspaces().getArrangeView().setAutomationContent (makeAutomationContent());
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
@@ -274,10 +319,12 @@ MixContent AppController::makeMixContent() const
     MixContent content;
     for (const auto& t : session.getAudioTracks())
     {
-        MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo, {} };
+        MixContent::Strip strip { t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.instrument, t.volumeDb, t.pan, t.muted, t.solo,
+                                  t.bus, t.output, {} };
         for (const auto& fx : session.getTrackEffects (t.trackId))
         {
-            MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {} };
+            MixContent::Strip::Effect e { fx.effectId, juce::String::fromUTF8 (fx.name.c_str()), fx.enabled, {},
+                                          fx.kind == engine::EffectKind::external, fx.available };
             for (const auto& p : fx.parameters)
                 e.parameters.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
                                           juce::String::fromUTF8 (p.valueText.c_str()), p.value, p.minValue, p.maxValue, p.defaultValue });
@@ -286,6 +333,10 @@ MixContent AppController::makeMixContent() const
         content.strips.push_back (std::move (strip));
     }
     content.masterDb = session.getMasterVolumeDb();
+    for (const auto& p : session.getEngineHost().getKnownPlugins())
+        if (! p.isInstrument)
+            content.plugins.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
+                                         juce::String::fromUTF8 (p.manufacturer.c_str()) });
     return content;
 }
 
@@ -310,6 +361,7 @@ core::Result AppController::executeTrackCommand (std::unique_ptr<commands::Comma
         return r;
     }
 
+    capturePluginWindowEdits();
     endMasterVolumeDrag();
     const auto result = document.execute (std::move (command));
     refreshViews();
@@ -356,6 +408,18 @@ namespace
             result.push_back (toEngine (n));
         return result;
     }
+}
+
+core::Result AppController::addBus()
+{
+    return executeTrackCommand (std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::bus),
+                                "Bus added. Choose it at the bottom of a track's strip to send that track to it.");
+}
+
+core::Result AppController::setTrackOutput (engine::TrackId track, engine::TrackId destination)
+{
+    return executeTrackCommand (std::make_unique<engine::SetTrackOutputCommand> (session, track, destination),
+                                destination == 0 ? "Track goes to the master" : "Track goes to the bus");
 }
 
 core::Result AppController::addInstrumentTrack()
@@ -623,6 +687,7 @@ core::Result AppController::setMasterVolume (float db)
 
 void AppController::finishPendingEdit()
 {
+    capturePluginWindowEdits();
     endMasterVolumeDrag();
     session.stopNotePreview();
 
@@ -768,6 +833,112 @@ core::Result AppController::addEffect (engine::TrackId track, engine::EffectKind
     return result;
 }
 
+core::Result AppController::addPluginEffect (engine::TrackId track, const juce::String& pluginId)
+{
+    auto command = std::make_unique<engine::AddEffectCommand> (session, track, pluginId.toStdString());
+    auto* raw = command.get();
+    const auto name = juce::String::fromUTF8 (command->getDescription().c_str()).fromFirstOccurrenceOf ("Add ", false, false);
+    const auto result = executeTrackCommand (std::move (command), name + " added");
+    if (result.wasOk())
+        view.getWorkspaces().getMixView().selectEffect (track, raw->getEffectId());
+    return result;
+}
+
+core::Result AppController::openPluginWindow (engine::TrackId track, engine::EffectId effect)
+{
+    capturePluginWindowEdits();
+    const auto result = session.showEffectWindow (track, effect);
+    if (result.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+    else
+        pluginWindowStates[{ track, effect }] = session.getPluginState (track, effect);
+    return result;
+}
+
+void AppController::capturePluginWindowEdits()
+{
+    if (pluginWindowStates.empty() || session.isRecording())
+        return;
+    auto& bus = document.getCommandBus();
+    if (bus.isInTransaction())
+        return;   // a knob drag: its own step; looked at again once it is committed
+
+    // Something else changed the project since the last look (a command, undo,
+    // redo): the plug-ins' states now are the new starting points, not window edits.
+    const bool historyMoved = bus.getHistoryPosition() != pluginWindowCheckPosition;
+
+    for (auto it = pluginWindowStates.begin(); it != pluginWindowStates.end();)
+    {
+        const auto [track, effect] = it->first;
+        const auto now = session.getPluginState (track, effect);
+        if (now.empty())
+        {
+            it = pluginWindowStates.erase (it);   // the plug-in was removed
+            continue;
+        }
+
+        if (! historyMoved && now != it->second)
+        {
+            const auto result = document.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, effect, it->second, now));
+            if (result.failed())
+                view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            else
+                refreshViews();
+        }
+        it->second = now;
+
+        if (! session.isEffectWindowShowing (track, effect))
+            it = pluginWindowStates.erase (it);   // closed: its last edits are recorded now
+        else
+            ++it;
+    }
+    pluginWindowCheckPosition = bus.getHistoryPosition();
+}
+
+void AppController::startPluginScan()
+{
+    if (pluginScan != nullptr)
+    {
+        view.showStatusMessage ("Already scanning for plug-ins...");
+        return;
+    }
+
+    view.showStatusMessage ("Scanning for VST3 plug-ins... (you can keep working)");
+    pluginScan = std::make_unique<PluginScanThread> (session.getEngineHost(), [this, token = alive] (engine::PluginScanResult r)
+    {
+        juce::MessageManager::callAsync ([this, token, r]
+        {
+            if (! *token)
+                return;
+            pluginScan.reset();
+            finishPluginScan (r);
+        });
+    });
+    pluginScan->startThread();
+}
+
+engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::File>& folders)
+{
+    const auto result = session.getEngineHost().scanForPlugins (folders);
+    finishPluginScan (result);
+    return result;
+}
+
+void AppController::finishPluginScan (const engine::PluginScanResult& r)
+{
+    refreshViews();
+    if (! r.error.empty())
+    {
+        view.showStatusMessage ("Plug-in scan stopped: " + juce::String::fromUTF8 (r.error.c_str()), true);
+        return;
+    }
+    auto message = "Plug-in scan finished: " + juce::String (r.numPlugins) + " VST3 plug-in(s) known, "
+                 + juce::String (r.numNew) + " new";
+    if (! r.failedFiles.empty())
+        message << ", " << (int) r.failedFiles.size() << " could not be loaded";
+    view.showStatusMessage (message, ! r.failedFiles.empty());
+}
+
 core::Result AppController::removeEffect (engine::TrackId track, engine::EffectId effect)
 {
     return executeTrackCommand (std::make_unique<engine::RemoveEffectCommand> (session, track, effect),
@@ -798,6 +969,92 @@ core::Result AppController::setEffectParameter (engine::TrackId track, engine::E
     if (! masterDragOpen)
         refreshViews();
     return result;
+}
+
+namespace
+{
+    juce::String automationKeyFor (engine::EffectId effect, const std::string& id)
+    {
+        return juce::String ((juce::int64) effect) + ":" + juce::String::fromUTF8 (id.c_str());
+    }
+
+    bool parseAutomationKey (const juce::String& key, engine::EffectId& effect, std::string& id)
+    {
+        const auto colon = key.indexOfChar (':');
+        if (colon <= 0)
+            return false;
+        effect = (engine::EffectId) key.substring (0, colon).getLargeIntValue();
+        id = key.substring (colon + 1).toStdString();
+        return ! id.empty();
+    }
+}
+
+AutomationContent AppController::makeAutomationContent()
+{
+    AutomationContent content;
+    if (automationTrackId == 0 || session.getTrackIndex (automationTrackId) < 0)
+    {
+        automationTrackId = 0;   // the track is gone (deleted, undone, other project)
+        return content;
+    }
+
+    content.trackId = automationTrackId;
+    for (const auto& t : session.getAudioTracks())
+        if (t.trackId == automationTrackId)
+            content.trackName = juce::String::fromUTF8 (t.name.c_str());
+
+    for (const auto& p : session.getAutomatableParameters (automationTrackId))
+        content.parameters.push_back ({ automationKeyFor (p.effectId, p.id), juce::String::fromUTF8 (p.name.c_str()),
+                                        p.minValue, p.maxValue, p.defaultValue });
+
+    const bool known = std::any_of (content.parameters.begin(), content.parameters.end(),
+                                    [this] (const AutomationContent::Parameter& p) { return p.key == automationKey; });
+    if (! known)
+        automationKey = "0:volume";   // e.g. its effect was removed
+    content.parameterKey = automationKey;
+
+    engine::EffectId effect = 0;
+    std::string id;
+    if (parseAutomationKey (automationKey, effect, id))
+        for (const auto& p : session.getAutomation (automationTrackId, effect, id))
+            content.points.push_back ({ p.seconds, p.value });
+    return content;
+}
+
+void AppController::showAutomation (engine::TrackId track)
+{
+    automationTrackId = track;
+    if (view.getWorkspaces().getCurrentWorkspace() != Workspace::arrange)
+        view.getWorkspaces().showWorkspace (Workspace::arrange);
+    refreshViews();
+}
+
+void AppController::closeAutomation()
+{
+    automationTrackId = 0;
+    refreshViews();
+}
+
+void AppController::chooseAutomationParameter (const juce::String& key)
+{
+    automationKey = key;
+    refreshViews();
+}
+
+core::Result AppController::setAutomation (engine::TrackId track, const juce::String& key,
+                                           const std::vector<AutomationContent::Point>& points, const juce::String& description)
+{
+    engine::EffectId effect = 0;
+    std::string id;
+    if (! parseAutomationKey (key, effect, id))
+        return core::Result::fail ("Unknown parameter");
+
+    std::vector<engine::AutomationPoint> enginePoints;
+    for (const auto& p : points)
+        enginePoints.push_back ({ p.seconds, p.value });
+    return executeTrackCommand (std::make_unique<engine::SetAutomationCommand> (session, track, effect, id, std::move (enginePoints),
+                                                                                description.toStdString()),
+                                description + " (Ctrl+Z undoes it)");
 }
 
 void AppController::endMasterVolumeDrag()
@@ -997,6 +1254,11 @@ void AppController::timerCallback()
     updateMeters();
 
     const auto now = juce::Time::getMillisecondCounter();
+    if (now - lastPluginWindowCheckMs >= 1000)
+    {
+        lastPluginWindowCheckMs = now;
+        capturePluginWindowEdits();
+    }
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
     {
         lastAutosaveCheckMs = now;
@@ -1106,6 +1368,7 @@ void AppController::afterProjectReplaced()
     session.applySettings (document.getSettings());
     updateRecordingFolder();
     openMidiClipId = 0;   // ids of another project mean nothing here
+    automationTrackId = 0;
     refreshViews();
 }
 

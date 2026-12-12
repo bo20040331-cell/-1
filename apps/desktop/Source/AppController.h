@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include <map>
+
 #include "MainComponent.h"
 
 #include "aurora/engine/EditSession.h"
@@ -96,6 +98,31 @@ public:
     /** M4b: track effects, each through its command (undoable). A knob drag
         (beginFaderDrag) is one undo step. */
     core::Result addEffect (engine::TrackId, engine::EffectKind);
+
+    /** M4d: an external VST3 effect (PluginInfo::id), through AddEffectCommand. */
+    core::Result addPluginEffect (engine::TrackId, const juce::String& pluginId);
+
+    /** M4e: buses and routing, through their commands (undoable). */
+    core::Result addBus();
+    core::Result setTrackOutput (engine::TrackId, engine::TrackId destination);
+    core::Result openPluginWindow (engine::TrackId, engine::EffectId);
+
+    /** M4d: looks for VST3 plug-ins in the standard folders on a background
+        thread (in a separate process, so a crashing plug-in cannot take AURORA
+        down); the result appears in the status bar and the "+ FX" menu. */
+    void startPluginScan();
+    bool isScanningPlugins() const noexcept   { return pluginScan != nullptr; }
+    /** The same, blocking, in the given folders (smoke test). */
+    engine::PluginScanResult scanPluginsNow (const std::vector<juce::File>& folders);
+
+    /** M4c: the automation editor below Arrange. setAutomation replaces the
+        curve of a parameter ("<effectId>:<parameterId>") through one
+        SetAutomationCommand (undoable). */
+    void showAutomation (engine::TrackId);
+    void closeAutomation();
+    void chooseAutomationParameter (const juce::String& key);
+    core::Result setAutomation (engine::TrackId, const juce::String& key, const std::vector<AutomationContent::Point>&,
+                                const juce::String& description = "Edit Automation");
     core::Result removeEffect (engine::TrackId, engine::EffectId);
     core::Result setEffectEnabled (engine::TrackId, engine::EffectId, bool enabled);
     core::Result setEffectParameter (engine::TrackId, engine::EffectId, const std::string& parameterId, float value);
@@ -231,6 +258,11 @@ private:
         perform(), confirmDiscardChanges() and the project/autosave actions.
         A running recording is stopped and its takes are added (one undo step). */
     void finishPendingEdit();
+
+    /** M4d: settings changed in an open plug-in window become one undoable
+        SetPluginStateCommand (so the project shows unsaved changes). Checked
+        about once a second and before every other change, undo, save or close. */
+    void capturePluginWindowEdits();
     core::Result executeTrackCommand (std::unique_ptr<commands::Command>, const juce::String& successMessage);
     TimelineContent makeTimelineContent() const;
     core::Result finishRecording();
@@ -252,14 +284,27 @@ private:
     int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
+    engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)
+    juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
     PianoRollContent makePianoRollContent() const;
     MixContent makeMixContent() const;
+
+    class PluginScanThread;
+    std::unique_ptr<PluginScanThread> pluginScan;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);   ///< for callbacks from the scan thread
+    void finishPluginScan (const engine::PluginScanResult&);
+    AutomationContent makeAutomationContent();
     void updateMeters();
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
     juce::uint32 lastAutosaveCheckMs = 0;
+
+    /** M4d: plug-ins whose window is (or just was) open, with their state at the last check. */
+    std::map<std::pair<engine::TrackId, engine::EffectId>, std::string> pluginWindowStates;
+    commands::CommandBus::HistoryPosition pluginWindowCheckPosition = 0;
+    juce::uint32 lastPluginWindowCheckMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

@@ -22,7 +22,7 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 └── SmokeTest                           CI 用的啟動測試計時器
 
 aurora_engine (core/engine)             Tracktion 整合邊界：AURORA 中唯一 include Tracktion 的模組（見 AUDIO_ENGINE.md）
-├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字
+├── EngineHost                          擁有唯一的 tracktion::Engine；對外提供音訊裝置（JUCE AudioDeviceManager）與狀態文字；M4d：VST3 掃描（另一個行程）、已知插件清單、插件視窗
 ├── EditSession                         包裝目前專案的 tracktion::Edit：Transport、自動停止、片段、Tempo、離線渲染峰值；
 │                                       實作 ProjectContent（edit.tracktionedit＋audio/、自動存檔快照）
 ├── AudioClipCommands                   Import／Move／Trim／Split／DeleteClip（可 Undo，音訊與 MIDI 片段共用）

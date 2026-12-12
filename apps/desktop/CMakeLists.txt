@@ -22,6 +22,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/PianoRollView.cpp
     Source/MixView.h
     Source/MixView.cpp
+    Source/AutomationLane.h
+    Source/AutomationLane.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h
