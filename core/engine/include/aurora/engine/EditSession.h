@@ -47,13 +47,15 @@ struct MeterLevel
 /** Identifies an effect on a track (Tracktion's EditItemID as a plain number). 0 = none. */
 using EffectId = std::uint64_t;
 
-/** The built-in effects (M4b), Tracktion Engine's own plugins. */
+/** The built-in effects (M4b), Tracktion Engine's own plugins, and (M4d)
+    an external VST3 plug-in. */
 enum class EffectKind
 {
     equaliser,    ///< 4-band EQ
     compressor,
     reverb,
-    delay
+    delay,
+    external      ///< a VST3 plug-in (M4d), see EffectInfo::pluginId
 };
 
 /** One adjustable value of an effect. */
@@ -70,12 +72,20 @@ struct EffectInfo
 {
     EffectId effectId = 0;
     EffectKind kind = EffectKind::equaliser;
-    std::string name;                ///< e.g. "Reverb"
+    std::string name;                ///< e.g. "Reverb", or the plug-in's name
     bool enabled = true;             ///< false = bypassed
     std::vector<EffectParameterInfo> parameters;
+
+    // External plug-ins only (M4d):
+    std::string pluginId;            ///< PluginInfo::id
+    std::string manufacturer;
+    /** false when the plug-in could not be loaded (not installed on this
+        computer): the sound passes through unchanged, its saved settings are
+        kept and come back when the project is opened where it is installed. */
+    bool available = true;
 };
 
-/** Display name of an effect kind ("EQ", "Compressor", "Reverb", "Delay"). */
+/** Display name of an effect kind ("EQ", "Compressor", "Reverb", "Delay", "Plug-in"). */
 const char* getEffectKindName (EffectKind);
 
 /** A parameter of a track that can follow an automation curve (M4c): the
@@ -445,6 +455,30 @@ public:
         chain (-1 or past the end = last). Fails, changing nothing, if there is
         no such track or the chain is full. */
     core::Result insertEffect (TrackId, EffectKind, int index, EffectId& newEffectId);
+
+    /** M4d: adds an external effect plug-in (a PluginInfo::id from
+        EngineHost::getKnownPlugins()) at `index`. Fails, changing nothing, if
+        the plug-in is unknown, an instrument, or cannot be loaded. */
+    core::Result insertPluginEffect (TrackId, const std::string& pluginId, int index, EffectId& newEffectId);
+
+    /** A known plug-in by id (see EngineHost::getKnownPlugins). */
+    std::optional<PluginInfo> findKnownPlugin (const std::string& pluginId) const;
+
+    /** M4d: opens the plug-in's own editor in a window (closed again when the
+        effect is removed or the project is closed). Fails for built-in or
+        unavailable effects. */
+    core::Result showEffectWindow (TrackId, EffectId);
+    bool isEffectWindowShowing (TrackId, EffectId) const;
+    void closeEffectWindow (TrackId, EffectId);
+
+    /** M4d: the plug-in's whole saved state (an opaque text), as the plug-in reports it now.
+        Changes made in the plug-in's own window show up here. Empty if there is no such
+        plug-in effect or it is not installed. Asks the plug-in, so call it at most a few
+        times a second (message thread). */
+    std::string getPluginState (TrackId, EffectId) const;
+
+    /** M4d: puts back a state from getPluginState(). Used by SetPluginStateCommand. */
+    core::Result setPluginState (TrackId, EffectId, const std::string& state);
 
     /** A copy of the effect (settings, position, track). Empty if there is no such effect. */
     EditItemSnapshot snapshotEffect (TrackId, EffectId) const;

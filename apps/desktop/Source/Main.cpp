@@ -29,9 +29,18 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        // M4d: started by AURORA itself to scan plug-ins in a separate process:
+        // no window, no project; it quits when the scanning AURORA goes away.
+        if (engine::EngineHost::runPluginScanProcess (commandLine))
+            return;
+
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-        engineHost = std::make_unique<engine::EngineHost>();
+        engine::EngineHost::Options options;
+        options.scanPluginsInSeparateProcess = true;
+        if (SmokeTest::isRequested (commandLine))
+            options.applicationName = "AURORA Smoke Test";   // own settings: never adds to the user's plug-in list
+        engineHost = std::make_unique<engine::EngineHost> (options);
         editSession = std::make_unique<engine::EditSession> (*engineHost);
         document = std::make_unique<project::ProjectDocument>();
         document->setContent (editSession.get());   // project.json + the Edit are saved and opened together
@@ -160,7 +169,7 @@ private:
         {
             auto& commands = controller->getCommandManager();
             juce::StringArray failures;
-            auto check = [&failures] (bool ok, const char* what) { if (! ok) failures.add (what); };
+            auto check = [&failures] (bool ok, const juce::String& what) { if (! ok) failures.add (what); };
 
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
@@ -633,6 +642,112 @@ private:
                 check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "automation changes undone");
             }
 
+            // M4d: VST3 plug-ins. Only when a folder with a plug-in to scan is given
+            // (CI and the cloud check pass the folder of the tests' "AURORA Test Gain").
+            if (const auto vst3Folder = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_VST3_FOLDER", {}); vst3Folder.isNotEmpty())
+            {
+                auto& mix = view.getWorkspaces().getMixView();
+                const auto scan = controller->scanPluginsNow ({ juce::File (vst3Folder) });
+                check (scan.numPlugins >= 1 && scan.failedFiles.empty(), "scan finds the test plug-in (in a separate process)");
+                check (controller->importAudioFile (wav).wasOk(), "import for the plug-in");
+                check (commands.invokeDirectly (AppController::showMix, false) && mix.getContent().strips.size() == 1, "mixer for the plug-in");
+                const auto track = mix.getContent().strips.at (0).trackId;
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+
+                juce::String pluginId;
+                for (const auto& p : mix.getContent().plugins)
+                    if (p.name == "AURORA Test Gain")
+                        pluginId = p.id;
+                check (pluginId.isNotEmpty(), "+ FX lists the scanned plug-in");
+                mix.onAddPlugin (track, pluginId);
+                const auto& fx = mix.getContent().strips.at (0).effects;
+                check (fx.size() == 1 && fx[0].isPlugin && fx[0].available && fx[0].name == "AURORA Test Gain"
+                         && document->getCommandBus().getNumUndoSteps() == steps + 1
+                         && document->getCommandBus().getUndoDescription() == "Add AURORA Test Gain",
+                       "add the plug-in from + FX: one undo step");
+                const auto fxId = fx.empty() ? 0 : fx[0].effectId;
+                check (mix.getSelectedEffect() == std::make_pair (track, fxId), "the new plug-in opens its settings");
+
+                // Its Gain as a knob: a mouse drag is one undo step and changes the plug-in.
+                juce::String gainId;
+                if (! fx.empty())
+                    for (const auto& p : fx[0].parameters)
+                        if (p.name.equalsIgnoreCase ("Gain"))
+                            gainId = p.id;
+                auto* knob = mix.getEffectKnob (gainId);
+                check (gainId.isNotEmpty() && knob != nullptr, "the plug-in's Gain knob is shown");
+                if (knob != nullptr)
+                {
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    const auto from = knob->getLocalBounds().getCentre().toFloat();
+                    auto event = [&] (juce::Point<float> p, bool dragged)
+                    {
+                        return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                 juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                 juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                 juce::MouseInputSource::defaultTiltY, knob, knob, now, from, now, 1, dragged);
+                    };
+                    const auto before = (float) knob->getValue();
+                    const auto peakBefore = editSession->measureOutputPeak (0.1, 0.6);
+                    knob->mouseDown (event (from, false));
+                    for (int i = 1; i <= 6; ++i)
+                        knob->mouseDrag (event (from + juce::Point<float> (0.0f, 10.0f * (float) i), true));
+                    knob->mouseUp (event (from + juce::Point<float> (0.0f, 60.0f), true));
+                    auto gainNow = [&]
+                    {
+                        for (const auto& p : editSession->getTrackEffects (track).at (0).parameters)
+                            if (p.id == gainId.toStdString())
+                                return p.value;
+                        return -1.0f;
+                    };
+                    const auto afterDrag = gainNow();
+                    // A VST3 takes a new value when it next processes audio: the rendered
+                    // sound is what counts (a CI machine has no sound card to run the device).
+                    const auto peakAfter = editSession->measureOutputPeak (0.1, 0.6);
+                    const auto afterRender = gainNow();
+                    check (afterDrag < before - 0.05f && afterRender < before - 0.05f && peakAfter < peakBefore * 0.9f,
+                           "turn the plug-in's Gain down with the mouse (knob " + juce::String (before) + " -> "
+                             + juce::String (knob->getValue()) + ", plug-in after drag " + juce::String (afterDrag)
+                             + ", after render " + juce::String (afterRender) + ", peak " + juce::String (peakBefore)
+                             + " -> " + juce::String (peakAfter) + ")");
+                    check (document->getCommandBus().getNumUndoSteps() == steps + 2
+                             && document->getCommandBus().getUndoDescription() == "Change Effect Setting",
+                           "the Gain drag is one undo step (steps " + juce::String ((int) document->getCommandBus().getNumUndoSteps())
+                             + ", expected " + juce::String ((int) steps + 2) + ", last \""
+                             + juce::String (document->getCommandBus().getUndoDescription()) + "\")");
+                }
+
+                // Its own window opens, and closes when the plug-in is removed.
+                check (controller->openPluginWindow (track, fxId).wasOk() && editSession->isEffectWindowShowing (track, fxId),
+                       "open the plug-in window");
+                mix.onRemoveEffect (track, fxId);
+                check (mix.getContent().strips.at (0).effects.empty() && ! editSession->isEffectWindowShowing (track, fxId),
+                       "remove the plug-in: its window closes");
+                check (commands.invokeDirectly (AppController::undo, false) && mix.getContent().strips.at (0).effects.size() == 1
+                         && mix.getContent().strips.at (0).effects[0].effectId == fxId, "undo brings the plug-in back");
+                mix.selectEffect (track, fxId);
+
+                const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
+                check (image.isValid(), "plug-in panel painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-plugin.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                for (int i = 0; i < 3; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo plug-in change");
+                check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "plug-in changes undone");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the plug-in");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
@@ -803,10 +918,15 @@ private:
             check (commands.invokeDirectly (AppController::undo, false), "invoke undo");
             check (document->getSettings() == project::ProjectSettings {} && ! document->hasUnsavedChanges(), "undo restores tempo");
 
+            juce::String report;
             for (auto& f : failures)
-                juce::Logger::writeToLog ("AURORA smoke test: FAILED " + f);
+                report << "AURORA smoke test: FAILED " << f << "\n";
+            report << (failures.isEmpty() ? "AURORA smoke test: PASS" : "AURORA smoke test: FAIL");
+            juce::Logger::writeToLog (report);
 
-            juce::Logger::writeToLog (failures.isEmpty() ? "AURORA smoke test: PASS" : "AURORA smoke test: FAIL");
+            // A Windows GUI app has no console: CI reads the result from this file.
+            if (const auto logPath = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {}); logPath.isNotEmpty())
+                (void) juce::File (logPath).replaceWithText (report + "\n");
             setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
             quit();
         });

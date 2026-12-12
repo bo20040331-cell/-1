@@ -65,10 +65,14 @@ ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）�
 | HarfBuzz（juce_graphics） | Old MIT | 是 | 是 |
 | SheenBidi（juce_graphics） | Apache-2.0 | 是 | 是（Apache-2.0 與 GPLv3/AGPLv3 相容） |
 | LV2 SDK 與相關函式庫（juce_audio_processors） | ISC | 原始檔會編譯，但 `JUCE_PLUGINHOST_LV2` 未開啟，無實際功能 | 是 |
-| VST3 SDK | Steinberg VST3 License 或 GPLv3 | 否（`JUCE_PLUGINHOST_VST3` 未開啟；M4 開啟時採 GPLv3 選項並重新登記） | 是（採 GPLv3 選項） |
+| VST3 SDK（juce_audio_processors） | Steinberg VST3 License 或 GPLv3 | 是（M4d 起 `JUCE_PLUGINHOST_VST3=1`，用來載入 VST3 插件） | 是（採 GPLv3 選項；GPLv3 與 AGPLv3 可合併，見 AGPLv3 第 13 條） |
 | Oboe、AudioUnitSDK、AAX、GLEW/Mesa、CHOC＋QuickJS（juce_javascript）、Box2D、pslextensions | 各自授權 | 否（所屬模組或平台未使用） | 不適用（未散布） |
 
 ## 版本選擇說明
 
 - **JUCE 為何鎖 commit 而非正式版標籤**：Tracktion Engine v3.2.0 以 git submodule 鎖定這個 JUCE commit，並以它測試。使用同一個 commit 可避免兩者 API 不相符。升級 Tracktion Engine 時，JUCE 一併改成新版 Tracktion 所鎖定的 commit。
 - 「隨附版本」表示上游未標示版本號，以 Tracktion Engine `v3.2.0` 標籤內的檔案為準。
+
+## 只用於測試、不隨 AURORA 散布
+
+- `tests/plugins/TestGain`（「AURORA Test Gain」）：AURORA 自己寫的 VST3 測試插件（AGPLv3），用 JUCE 的插件包裝（juce_audio_plugin_client，含 VST3 SDK 的 GPLv3 選項）編譯，只給引擎測試與冒煙測試使用，不放進 AURORA.exe 也不散布。

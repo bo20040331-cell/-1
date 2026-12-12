@@ -95,4 +95,6 @@ MySong.aurora/
 
 ## 尚未包含（後續里程碑）
 
-定期備份（`backups/`）、重新定位遺失的聲音檔、Automation 與插件狀態（M4）。
+定期備份（`backups/`）、重新定位遺失的聲音檔。
+
+（M4 起，效果器、Automation 曲線與外部 VST3 插件的完整狀態都存在 `edit.tracktionedit` 裡，由 Tracktion 讀寫；插件沒安裝時狀態原封不動保留。）

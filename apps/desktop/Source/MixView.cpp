@@ -4,10 +4,17 @@
 #include "Theme.h"
 
 #include <cmath>
+#include <map>
 #include <tuple>
 
 namespace aurora::desktop
 {
+
+namespace
+{
+    constexpr int scanItem = 50;            ///< "+ FX" menu: Scan for Plug-ins
+    constexpr int pluginItemBase = 1000;    ///< "+ FX" menu: plug-in i
+}
 
 bool MixContent::Strip::Effect::Parameter::operator== (const Parameter& o) const
 {
@@ -18,7 +25,13 @@ bool MixContent::Strip::Effect::Parameter::operator== (const Parameter& o) const
 
 bool MixContent::Strip::Effect::operator== (const Effect& o) const
 {
-    return effectId == o.effectId && name == o.name && enabled == o.enabled && parameters == o.parameters;
+    return effectId == o.effectId && name == o.name && enabled == o.enabled && parameters == o.parameters
+        && isPlugin == o.isPlugin && available == o.available;
+}
+
+bool MixContent::Plugin::operator== (const Plugin& o) const
+{
+    return id == o.id && name == o.name && manufacturer == o.manufacturer;
 }
 
 bool MixContent::operator== (const MixContent& o) const
@@ -30,7 +43,7 @@ bool MixContent::operator== (const MixContent& o) const
             && a.muted == b.muted && a.solo == b.solo && a.effects == b.effects;
     };
     return juce::approximatelyEqual (masterDb, o.masterDb)
-        && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same);
+        && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same) && plugins == o.plugins;
 }
 
 //==============================================================================
@@ -93,12 +106,43 @@ public:
                 menu.addItem (2, "Compressor");
                 menu.addItem (3, "Reverb");
                 menu.addItem (4, "Delay");
+                menu.addSeparator();
+
+                // M4d: VST3 effect plug-ins, by manufacturer.
+                const auto plugins = owner.content.plugins;
+                juce::PopupMenu pluginMenu;
+                std::map<juce::String, juce::PopupMenu> byMaker;
+                for (size_t i = 0; i < plugins.size(); ++i)
+                    byMaker[plugins[i].manufacturer.isEmpty() ? juce::String ("Other") : plugins[i].manufacturer]
+                        .addItem (pluginItemBase + (int) i, plugins[i].name);
+                for (auto& [maker, sub] : byMaker)
+                    pluginMenu.addSubMenu (maker, sub);
+                if (plugins.empty())
+                    pluginMenu.addItem (-1, "(none found: scan first)", false);
+                menu.addSubMenu ("Plug-ins", pluginMenu);
+                menu.addItem (scanItem, "Scan for Plug-ins...");
+
                 const auto track = strip.trackId;
                 juce::Component::SafePointer<MixView> view (&owner);
-                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addFxButton), [view, track] (int result)
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addFxButton), [view, track, plugins] (int result)
                 {
-                    if (view != nullptr && result > 0 && view->onAddEffect)
+                    if (view == nullptr || result <= 0)
+                        return;
+                    if (result == scanItem)
+                    {
+                        if (view->onScanPlugins)
+                            view->onScanPlugins();
+                    }
+                    else if (result >= pluginItemBase)
+                    {
+                        const auto index = (size_t) (result - pluginItemBase);
+                        if (index < plugins.size() && view->onAddPlugin)
+                            view->onAddPlugin (track, plugins[index].id);
+                    }
+                    else if (result <= 4 && view->onAddEffect)
+                    {
                         view->onAddEffect (track, result - 1);
+                    }
                 });
             };
             addAndMakeVisible (addFxButton);
@@ -283,6 +327,17 @@ public:
             b->setWantsKeyboardFocus (false);
             addAndMakeVisible (*b);
         }
+        windowButton.setWantsKeyboardFocus (false);
+        windowButton.setTooltip ("Open the plug-in's own window (all its settings)");
+        windowButton.onClick = [this]
+        {
+            if (owner.onOpenPluginWindow)
+                owner.onOpenPluginWindow (trackId, effect.effectId);
+        };
+        addChildComponent (windowButton);
+        note.setFont (juce::FontOptions (12.0f));
+        note.setColour (juce::Label::textColourId, theme::dimText);
+        addChildComponent (note);
         onButton.setClickingTogglesState (false);
         onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.3f));
         onButton.setTooltip ("Effect on (click to bypass)");
@@ -302,18 +357,34 @@ public:
 
     void setEffect (juce::uint64 track, const juce::String& trackName, const MixContent::Strip::Effect& e)
     {
-        const bool sameLayout = track == trackId && e.effectId == effect.effectId && e.parameters.size() == effect.parameters.size();
+        const bool sameLayout = track == trackId && e.effectId == effect.effectId && e.parameters.size() == effect.parameters.size()
+                             && e.available == effect.available;
         trackId = track;
         effect = e;
         title.setText (trackName + "  /  " + e.name, juce::dontSendNotification);
         onButton.setButtonText (e.enabled ? "On" : "Bypassed");
         onButton.setToggleState (e.enabled, juce::dontSendNotification);
 
+        windowButton.setVisible (e.isPlugin && e.available);
+        const auto shown = e.isPlugin ? std::min (e.parameters.size(), (size_t) maxPluginKnobs) : e.parameters.size();
+        if (e.isPlugin && ! e.available)
+            note.setText ("This plug-in is not installed on this computer. The sound passes through unchanged; "
+                          "its settings are kept in the project.", juce::dontSendNotification);
+        else if (shown < e.parameters.size())
+            note.setText ("+" + juce::String ((int) (e.parameters.size() - shown)) + " more in the plug-in window",
+                          juce::dontSendNotification);
+        else
+            note.setText ({}, juce::dontSendNotification);
+        note.setVisible (note.getText().isNotEmpty());
+
         if (! sameLayout)
         {
             knobs.clear();
-            for (const auto& p : e.parameters)
+            const auto numKnobs = e.isPlugin ? (e.available ? std::min (e.parameters.size(), (size_t) maxPluginKnobs) : 0)
+                                             : e.parameters.size();
+            for (size_t index = 0; index < numKnobs; ++index)
             {
+                const auto& p = e.parameters[index];
                 auto k = std::make_unique<Knob>();
                 k->id = p.id;
                 auto& s = k->slider;
@@ -383,8 +454,15 @@ public:
         removeButton.setBounds (top.removeFromRight (70));
         top.removeFromRight (6);
         onButton.setBounds (top.removeFromRight (80));
+        if (windowButton.isVisible())
+        {
+            top.removeFromRight (6);
+            windowButton.setBounds (top.removeFromRight (110));
+        }
         title.setBounds (top);
         area.removeFromTop (4);
+        if (note.isVisible())
+            note.setBounds (knobs.empty() ? area.removeFromTop (20) : area.removeFromBottom (16).withTrimmedLeft (4));
 
         for (auto& k : knobs)
         {
@@ -409,7 +487,8 @@ private:
     MixContent::Strip::Effect effect;
     bool updating = false;
     juce::Label title;
-    juce::TextButton onButton { "On" }, removeButton { "Remove" }, closeButton { "x" };
+    juce::TextButton onButton { "On" }, removeButton { "Remove" }, closeButton { "x" }, windowButton { "Open Window" };
+    juce::Label note;
     std::vector<std::unique_ptr<Knob>> knobs;
 };
 
@@ -500,6 +579,8 @@ void MixView::showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Eff
 {
     juce::PopupMenu menu;
     menu.addItem (1, "Edit Settings");
+    if (fx.isPlugin)
+        menu.addItem (4, "Open Plug-in Window", fx.available);
     menu.addItem (2, fx.enabled ? "Bypass" : "Enable");
     menu.addSeparator();
     menu.addItem (3, "Remove");
@@ -516,6 +597,8 @@ void MixView::showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Eff
             view->onSetEffectEnabled (trackId, id, ! enabled);
         else if (result == 3 && view->onRemoveEffect)
             view->onRemoveEffect (trackId, id);
+        else if (result == 4 && view->onOpenPluginWindow)
+            view->onOpenPluginWindow (trackId, id);
     });
 }
 

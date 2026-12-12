@@ -25,6 +25,9 @@ catch_discover_tests(aurora_tests)
 
 # Engine tests need JUCE and Tracktion, so they only exist when the app is built.
 if(AURORA_BUILD_APP)
+    # A real VST3 for the plug-in hosting tests (M4d).
+    add_subdirectory(plugins/TestGain)
+
     add_executable(aurora_engine_tests
         engine/EngineTestMain.cpp
         engine/EngineTestHost.h
@@ -37,12 +40,17 @@ if(AURORA_BUILD_APP)
         engine/MixerTests.cpp
         engine/EffectTests.cpp
         engine/AutomationTests.cpp
+        engine/PluginEffectTests.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
         Catch2::Catch2)
+
+    add_dependencies(aurora_engine_tests aurora_test_gain_VST3)
+    target_compile_definitions(aurora_engine_tests PRIVATE
+        AURORA_TEST_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:aurora_test_gain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
     aurora_set_warnings(aurora_engine_tests)
     set_target_properties(aurora_engine_tests PROPERTIES FOLDER "tests")

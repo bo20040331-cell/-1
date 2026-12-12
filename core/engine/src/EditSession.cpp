@@ -1222,6 +1222,7 @@ const char* getEffectKindName (EffectKind kind)
         case EffectKind::compressor: return "Compressor";
         case EffectKind::reverb:     return "Reverb";
         case EffectKind::delay:      return "Delay";
+        case EffectKind::external:   return "Plug-in";
     }
     return "Effect";
 }
@@ -1236,6 +1237,7 @@ namespace
             case EffectKind::compressor: return te::CompressorPlugin::xmlTypeName;
             case EffectKind::reverb:     return te::ReverbPlugin::xmlTypeName;
             case EffectKind::delay:      return te::DelayPlugin::xmlTypeName;
+            case EffectKind::external:   break;   // created from a PluginDescription
         }
         return "";
     }
@@ -1246,6 +1248,8 @@ namespace
         if (dynamic_cast<te::CompressorPlugin*> (&plugin) != nullptr) return EffectKind::compressor;
         if (dynamic_cast<te::ReverbPlugin*> (&plugin) != nullptr)     return EffectKind::reverb;
         if (dynamic_cast<te::DelayPlugin*> (&plugin) != nullptr)      return EffectKind::delay;
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin); ext != nullptr && ! ext->desc.isInstrument)
+            return EffectKind::external;
         return std::nullopt;
     }
 
@@ -1295,6 +1299,14 @@ namespace
         info.name = getEffectKindName (info.kind);
         info.enabled = plugin.isEnabled();
 
+        if (auto* ext = dynamic_cast<te::ExternalPlugin*> (&plugin))
+        {
+            info.name = ext->desc.name.toStdString();
+            info.manufacturer = ext->desc.manufacturerName.toStdString();
+            info.pluginId = ext->desc.createIdentifierString().toStdString();
+            info.available = ext->getAudioPluginInstance() != nullptr;
+        }
+
         for (auto* param : plugin.getAutomatableParameters())
         {
             EffectParameterInfo p;
@@ -1342,6 +1354,9 @@ Result EditSession::insertEffect (TrackId trackId, EffectKind kind, int index, E
     if (effectsOf (*track).size() >= maxEffectsPerTrack)
         return Result::fail ("A track can have at most 8 effects");
 
+    if (kind == EffectKind::external)
+        return Result::fail ("Use insertPluginEffect for plug-ins");
+
     auto plugin = edit.getPluginCache().createNewPlugin (effectXmlType (kind), {});
     if (plugin == nullptr)
         return Result::fail ("Could not create the effect");
@@ -1354,6 +1369,126 @@ Result EditSession::insertEffect (TrackId trackId, EffectKind kind, int index, E
 
     newEffectId = plugin->itemID.getRawID();
     return Result::ok();
+}
+
+std::optional<PluginInfo> EditSession::findKnownPlugin (const std::string& pluginId) const
+{
+    for (const auto& d : impl->engine.getPluginManager().knownPluginList.getTypes())
+        if (d.pluginFormatName == "VST3" && d.createIdentifierString().toStdString() == pluginId)
+        {
+            PluginInfo info;
+            info.id = pluginId;
+            info.name = d.name.toStdString();
+            info.manufacturer = d.manufacturerName.toStdString();
+            info.format = d.pluginFormatName.toStdString();
+            info.file = d.fileOrIdentifier.toStdString();
+            info.isInstrument = d.isInstrument;
+            return info;
+        }
+    return std::nullopt;
+}
+
+Result EditSession::insertPluginEffect (TrackId trackId, const std::string& pluginId, int index, EffectId& newEffectId)
+{
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, trackId);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+    if (effectsOf (*track).size() >= maxEffectsPerTrack)
+        return Result::fail ("A track can have at most 8 effects");
+
+    auto& list = impl->engine.getPluginManager().knownPluginList;
+    auto desc = list.getTypeForIdentifierString (pluginId);
+    if (desc == nullptr || desc->pluginFormatName != "VST3")
+        return Result::fail ("Unknown plug-in (scan for plug-ins first)");
+    if (desc->isInstrument)
+        return Result::fail ("Instrument plug-ins are not supported yet");
+
+    auto plugin = edit.getPluginCache().createNewPlugin (te::ExternalPlugin::create (impl->engine, *desc));
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (plugin.get());
+    if (ext == nullptr || ext->getAudioPluginInstance() == nullptr)
+    {
+        const auto error = ext != nullptr ? ext->getLoadError() : juce::String();
+        return Result::fail ("Could not load the plug-in" + (error.isNotEmpty() ? ": " + error.toStdString() : std::string()));
+    }
+
+    track->pluginList.insertPlugin (plugin, pluginIndexForEffect (*track, index), nullptr);
+    impl->clearEngineUndoHistory();
+
+    if (findEffect (track, plugin->itemID.getRawID()) == nullptr)
+        return Result::fail ("Could not add the plug-in");
+
+    newEffectId = plugin->itemID.getRawID();
+    return Result::ok();
+}
+
+Result EditSession::showEffectWindow (TrackId trackId, EffectId effectId)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    if (ext == nullptr)
+        return Result::fail ("Only plug-ins have their own window");
+    if (ext->getAudioPluginInstance() == nullptr)
+        return Result::fail ("The plug-in is not installed on this computer");
+
+    ext->showWindowExplicitly();
+    return ext->windowState->isWindowShowing() ? Result::ok() : Result::fail ("The plug-in has no window");
+}
+
+bool EditSession::isEffectWindowShowing (TrackId trackId, EffectId effectId) const
+{
+    auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
+    return plugin != nullptr && plugin->windowState->isWindowShowing();
+}
+
+void EditSession::closeEffectWindow (TrackId trackId, EffectId effectId)
+{
+    if (auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId))
+        plugin->windowState->closeWindowExplicitly();
+}
+
+std::string EditSession::getPluginState (TrackId trackId, EffectId effectId) const
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    auto* instance = ext != nullptr ? ext->getAudioPluginInstance() : nullptr;
+    if (instance == nullptr)
+        return {};
+
+    // Asked straight from the plug-in (not flushPluginStateToValueTree, which pauses the audio).
+    juce::MemoryBlock chunk;
+    instance->getStateInformation (chunk);
+    return chunk.toBase64Encoding().toStdString();
+}
+
+Result EditSession::setPluginState (TrackId trackId, EffectId effectId, const std::string& pluginState)
+{
+    auto* ext = dynamic_cast<te::ExternalPlugin*> (findEffect (findAudioTrack (*impl->edit, trackId), effectId));
+    if (ext == nullptr)
+        return Result::fail ("The plug-in no longer exists");
+    if (ext->getAudioPluginInstance() == nullptr)
+        return Result::fail ("The plug-in is not installed on this computer");
+    if (pluginState.empty())
+        return Result::fail ("No plug-in settings to put back");
+
+    auto copy = ext->state.createCopy();
+    copy.setProperty (te::IDs::state, juce::String (pluginState), nullptr);
+    ext->restorePluginStateFromValueTree (copy);
+    // Tracktion's copies of the parameter values (the knobs, automation) follow the
+    // plug-in only when it reports a change; take the restored values now.
+    // (Tracktion names a plug-in parameter by its JUCE ID, or by its index without one.)
+    const auto& pluginParams = ext->getAudioPluginInstance()->getParameters();
+    for (int i = 0; i < pluginParams.size(); ++i)
+    {
+        auto* pluginParam = pluginParams.getUnchecked (i);
+        auto id = juce::String (i);
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (pluginParam))
+            id = withId->paramID;
+        if (auto param = ext->getAutomatableParameterByID (id))
+            if (param->getCurrentValue() != pluginParam->getValue())
+                param->setParameter (pluginParam->getValue(), juce::sendNotificationSync);
+    }
+    ext->flushPluginStateToValueTree();   // the Edit (and so the saved project) follows
+    impl->clearEngineUndoHistory();
+    return getPluginState (trackId, effectId) == pluginState ? Result::ok() : Result::fail ("The plug-in did not take the settings");
 }
 
 EditItemSnapshot EditSession::snapshotEffect (TrackId trackId, EffectId effectId) const
