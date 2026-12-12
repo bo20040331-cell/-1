@@ -95,10 +95,9 @@
 
 ## M3d 交付紀錄
 
-- 已完成：內建音色清單（Sine、Saw Lead、Square Bass、Soft Pad、Pluck，都是 Tracktion 4OSC 的設定，不需要取樣檔）；`set_instrument_preset` 命令（可 Undo/Redo，Undo 精確放回原本的合成器設定）；音色 id 存在合成器狀態裡，隨專案存檔，專案格式不變，舊專案讀成 Sine；Arrange 的樂器音軌標頭有音色按鈕與選單（取代原本的「SYNTH」字樣）。詳見 docs/MIDI_ENGINE.md。
-- 驗證方式：雲端 Linux 編譯、96 個測試（M3b 的 92 個＋4 個音色測試：以離線渲染確認換音色真的改變聲音（Saw Lead 變亮、Soft Pad 起音慢）、Undo/Redo、錯誤輸入、存檔重開與刪除音軌再 Undo）、冒烟測試（從音色選單換成 Soft Pad，一個 Undo 步驟，截圖確認標頭顯示音色）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（音色好不好聽只能實機聽）。
-- 刻意未做：調整 4OSC 個別參數、存自己的音色、取樣音源、外部樂器外掛（M4 之後）。
-
+- 已完成：內建音色清單（Sine、Saw Lead、Square Bass、Soft Pad、Pluck，都是 Tracktion 4OSC 的設定，不需要取樣檔）；`set_instrument_preset` 命令（可 Undo/Redo，Undo 精確放回原本的合成器設定）；音色 id 存在合成器狀態裡，隨專案存檔，專案格式不變，舊專案讀成 Sine，不認得的音色顯示「Unknown sound」；播放中換音色會先釋放播放圖再從原位置接著播；輸出 WAV 保留片段結束後的尾音（最多 20 秒，變安靜就停）；Arrange 的樂器音軌標頭在名稱右邊有音色按鈕與選單。詳見 docs/MIDI_ENGINE.md。
+- 驗證方式：合併 M4a–M5b 後，雲端 Linux 編譯、140 個測試全部通過（main 的 133 個＋7 個音色測試：離線渲染確認換音色真的改變聲音、Undo/Redo、錯誤輸入、存檔重開與刪除音軌再 Undo、不認得的音色、播放中換音色、輸出保留尾音）、冒烟測試 PASS（從音色選單換成 Soft Pad，一個 Undo 步驟，截圖確認標頭顯示音色）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（音色好不好聽、換音色時的短暫中斷只能實機聽）。
+- 刻意未做：調整 4OSC 個別參數、存自己的音色、取樣音源、外部樂器外掛；播放到結尾時保留尾音（目前只有輸出 WAV 會保留）。
 ## M4a 交付紀錄
 
 - 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。

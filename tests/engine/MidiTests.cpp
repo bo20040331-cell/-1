@@ -683,10 +683,10 @@ TEST_CASE ("A sound this version does not know is reported as it is and can be r
     const auto track = addInstrumentTrack (session, bus);
 
     // As if the project was saved by a newer AURORA with a sound this one does not have.
-    auto state = juce::ValueTree::fromXml (session.getInstrumentState (track));
-    REQUIRE (state.isValid());
-    state.setProperty ("auroraPreset", "future-sound", nullptr);
-    REQUIRE (session.restoreInstrumentState (track, state.toXmlString().toStdString()).wasOk());
+    auto state = juce::parseXML (juce::String (session.getInstrumentState (track)));
+    REQUIRE (state != nullptr);
+    state->setAttribute ("auroraPreset", "future-sound");
+    REQUIRE (session.restoreInstrumentState (track, state->toString().toStdString()).wasOk());
     CHECK (session.getInstrumentPreset (track) == "future-sound");
     CHECK (session.getAudioTracks()[0].instrumentPreset == "future-sound");
 
