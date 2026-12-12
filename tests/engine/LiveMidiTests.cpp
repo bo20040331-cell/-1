@@ -3,6 +3,7 @@
 
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/engine/testing/HostedAudio.h"
 #include "EngineTestHost.h"
@@ -185,5 +186,32 @@ TEST_CASE ("Deleting the live track stops the keyboard; routing is never saved",
     CHECK (reopened.getLiveMidiTrack() == 0);
     player.run (0.2);
     CHECK (player.noteOn (60) < 0.001f);
+    player.noteOff (60);
+}
+
+TEST_CASE ("The keyboard still plays after a delay length change rebuilds the playback (stopped)", "[engine][midi][live][effects]")
+{
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    Player player { audio };
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto synthTrack = addTrack (session, bus, engine::TrackKind::instrument);
+    auto add = std::make_unique<engine::AddEffectCommand> (session, synthTrack, engine::EffectKind::delay);
+    auto* addRaw = add.get();
+    REQUIRE (bus.execute (std::move (add)).wasOk());
+
+    REQUIRE (session.setLiveMidiInput (hostedMidiInput (session)).wasOk());
+    REQUIRE (session.setLiveMidiTrack (synthTrack).wasOk());
+    player.run (0.1);
+    CHECK (player.noteOn (60) > 0.05f);
+    player.noteOff (60);
+    player.run (2.0);   // let the echoes die away
+
+    // A longer delay releases the playback graph (it sizes its buffer when the graph is built).
+    REQUIRE (bus.execute (std::make_unique<engine::SetEffectParameterCommand> (session, synthTrack, addRaw->getEffectId(),
+                                                                               "length", 1200.0f)).wasOk());
+    CHECK_FALSE (session.isPlaying());
+    player.run (0.1);
+    CHECK (player.noteOn (60) > 0.05f);   // the keyboard was not cut off
     player.noteOff (60);
 }
