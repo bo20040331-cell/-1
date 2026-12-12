@@ -5,6 +5,7 @@
 #include "SmokeTest.h"
 #include "Theme.h"
 
+#include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/EngineHost.h"
@@ -155,6 +156,38 @@ private:
             return {};
 
         stream.release();   // the writer owns the stream now
+        writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+        return file;
+    }
+
+    /** M5b: 10 s of clicks at 120 BPM over a quiet A minor chord, 44.1 kHz mono. */
+    juce::File writeSmokeTestBeatWav()
+    {
+        auto file = getSmokeTestFolder().getChildFile ("smoke-beat.wav");
+
+        constexpr double sampleRate = 44100.0;
+        juce::AudioBuffer<float> buffer (1, (int) (sampleRate * 10.0));
+        juce::Random random (42);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            const double t = i / sampleRate;
+            const double sinceBeat = std::fmod (t, 0.5);
+            double v = 0.6 * std::exp (-sinceBeat / 0.01) * (random.nextFloat() * 2.0f - 1.0f);
+            for (const double hz : { 220.0, 261.63, 329.63 })
+                v += 0.05 * std::sin (juce::MathConstants<double>::twoPi * hz * t);
+            buffer.setSample (0, i, (float) v);
+        }
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream().release());
+        if (stream == nullptr)
+            return {};
+
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, 1, 16, {}, 0));
+        if (writer == nullptr)
+            return {};
+
+        stream.release();
         writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
         return file;
     }
@@ -796,6 +829,86 @@ private:
                     check (commands.invokeDirectly (AppController::undo, false), "undo bus change");
                 check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "bus changes undone");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the bus");
+            }
+
+            {
+                // M5b: analyse a clip's tempo and key in the background, use the tempo, see it go stale after a trim.
+                const auto beat = writeSmokeTestBeatWav();
+                check (controller->importAudioFile (beat).wasOk() && editSession->getAudioClips().size() == 1, "import the beat");
+                const auto clipId = editSession->getAudioClips()[0].clipId;
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                auto& panel = view.getWorkspaces().getAIStudio().getAnalysisPanel();
+                arrange.setSelectedClipId (clipId);
+
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+                check (commands.invokeDirectly (AppController::analyseClipsCommand, false)
+                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio
+                         && controller->getClipAnalysis (clipId).state == analysis::ClipAnalysisState::analysing,
+                       "Edit > Analyse Tempo & Key: AI Studio shows the clip analysing");
+                check (panel.getContent().rows.size() == 1 && describeTempo (panel.getContent().rows[0].analysis) == "Analysing...",
+                       "the panel shows Analysing...");
+
+                for (int waited = 0; controller->isAnalysing() && waited < 30000; waited += 20)
+                {
+                    juce::Thread::sleep (20);
+                    controller->deliverAnalysisResults();
+                }
+
+                const auto result = controller->getClipAnalysis (clipId);
+                check (result.state == analysis::ClipAnalysisState::done && result.tempo.status == analysis::AnalysisStatus::ok
+                         && std::abs (result.tempo.bpm - 120.0) < 1.0, "the analysis finds 120 BPM");
+                check (result.key.status == analysis::AnalysisStatus::ok && result.key.name() == "A minor",
+                       "the analysis finds A minor");
+                check (panel.getContent().rows.size() == 1 && describeTempo (panel.getContent().rows[0].analysis) == "120.0 BPM",
+                       "the panel shows 120.0 BPM");
+                check (document->getCommandBus().getNumUndoSteps() == steps, "analysing changes nothing in the project");
+
+                const auto choices = AnalysisPanel::tempoChoices (result);
+                check (choices.size() == 3 && choices[0] == 120.0 && choices[1] == 240.0 && choices[2] == 60.0,
+                       "Use Tempo offers the tempo, its double and its half");
+                check (controller->useAnalysedTempo (120.0).wasOk() && document->getCommandBus().getNumUndoSteps() == steps,
+                       "using the tempo that is already set adds no undo step");
+                check (controller->useAnalysedTempo (60.0).wasOk() && document->getSettings().tempoBpm == 60.0
+                         && document->getCommandBus().getNumUndoSteps() == steps + 1
+                         && panel.getContent().projectTempoBpm == 60.0, "Use Tempo (half): one undo step");
+                check (commands.invokeDirectly (AppController::undo, false) && document->getSettings().tempoBpm == 120.0,
+                       "undo the tempo");
+
+                const auto clip = editSession->getAudioClips()[0];
+                arrange.onTrimClip (clipId, clip.startSeconds, clip.lengthSeconds / 2.0);
+                check (controller->getClipAnalysis (clipId).state == analysis::ClipAnalysisState::notAnalysed
+                         && describeTempo (panel.getContent().rows[0].analysis) == "-", "a trimmed clip needs a new analysis");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && controller->getClipAnalysis (clipId).state == analysis::ClipAnalysisState::done,
+                       "undo the trim: the result is valid again");
+                check (controller->analyseAllClips() == 0, "Analyse All skips clips already analysed");
+
+                const auto image = view.getWorkspaces().getAIStudio().createComponentSnapshot (view.getWorkspaces().getAIStudio().getLocalBounds());
+                check (image.isValid(), "AI Studio painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-analysis.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().empty(), "undo the import");
+
+                // An analysis still running when the project is replaced never lands in the new project.
+                check (controller->importAudioFile (beat).wasOk() && controller->analyseAllClips() == 1, "analyse again");
+                controller->startNewProject();
+                for (int waited = 0; controller->isAnalysing() && waited < 30000; waited += 20)
+                {
+                    juce::Thread::sleep (20);
+                    controller->deliverAnalysisResults();
+                }
+                check (! controller->isAnalysing() && panel.getContent().rows.empty(), "New drops the running analysis");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the analysis");
             }
 
             // New project empties the Edit.

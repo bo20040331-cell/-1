@@ -47,10 +47,24 @@ M5（MVP）的「本機 AI 分析」。程式在 `core/analysis`（CMake 目標 
 
 Tracktion Engine 有 `TempoDetect`（包裝 SoundTouch 的 BPMDetect），但它只能在 `core/engine` 內使用，沒有信心度、範圍選項與取消，也沒有調性偵測。分析放在不依賴 Tracktion 的 `core/analysis`，iPad 與之後的 AI 助手（M6）都能直接共用，測試也不需啟動引擎。這是刻意的取捨，不是重做 Tracktion 已提供的 DAW 功能。
 
+## 介面接入（M5b）
+
+- **AI Studio 工作區**的「Music Analysis」面板列出每個音訊片段（片段名、音軌、長度、速度、調性）。每列有 **Analyse**（已分析過則是 **Again**）與 **Use Tempo**；右上角 **Analyse All** 分析所有還沒分析的片段。
+- **Edit > Analyse Tempo & Key**（Ctrl+Shift+A）：分析 Arrange 中選取的音訊片段；沒有選取就分析全部；並切換到 AI Studio。
+- **Use Tempo** 選單提供偵測到的速度、兩倍、一半（四捨五入到 0.1 BPM，只列出 20–999 BPM 內的）。選了就以 `SetTempoCommand` 改專案速度，一個 Undo 步驟；與目前速度相同時什麼都不做。分析本身不改專案、不產生 Undo 步驟。
+- 分析範圍是片段目前播放的那一段聲音檔（`offset`＋`length`，最多 600 秒），多聲道取平均。
+- 結果存在 `ClipAnalysisStore`（`core/analysis`，純 C++），以片段 id＋聲音範圍為準：修剪、分割、換檔後該片段顯示為未分析；Undo 回原範圍時結果又有效。結果**不存進專案**，重開專案要重新分析。開新專案或開檔時，進行中與排隊的分析全部取消。
+- 執行緒：`ClipAnalyser`（桌面程式）有一條低優先權背景執行緒。UI 執行緒只把工作放進佇列；背景執行緒以 `engine::decodeMonoAudio` 讀檔（每次自己建立 JUCE 的格式管理器，不碰 Edit），再呼叫 `estimateTempo`／`estimateKey`；完成的結果放進佇列，由 UI 計時器（每秒 30 次）呼叫 `deliverFinished()` 存進 store——只存仍在等待同一段聲音的片段。關閉程式時取消並等待執行緒結束。
+- M6（AI 助手）可唯讀查詢 `ClipAnalysisStore`／`AppController::getClipAnalysis`。
+
 ## 測試
 
 `tests/analysis/`（在 `aurora_tests` 裡，不需 JUCE）。所有測試音訊都是程式合成的（`TestSignals.h`）：
 - 速度：80／100／120／128／140／160 BPM 的節拍器聲、96／135／110／150 BPM 的鼓組加貝斯（48／44.1／22.05／96 kHz），誤差 ±0.5 BPM；範圍外的 60 BPM 報 120、改範圍後報 60；只分析開頭 `maxSeconds`；靜音、太短、白雜訊、錯誤輸入、取消。
 - 調性：12 個大調（I–IV–V–I）與 12 個小調（i–iv–V–i）和弦進行全部正確；音量與取樣率不影響結果；加上鼓組仍正確；靜音、太短、白雜訊、錯誤輸入、取消；調名拼法。
 
-**誠實標記：目前只用合成音訊測過，真實歌曲的準確度尚未評估。**
+- 讀檔（`tests/engine/AudioDecodingTests.cpp`）：指定範圍、超過結尾、`maxSeconds` 上限、多聲道平均、中文檔名、找不到檔案、不是聲音檔、範圍不合理、取消；把節拍器＋E 小調和弦寫成 WAV 再讀回來分析，得到 128 BPM 與 E minor。
+- 結果存放（`tests/analysis/ClipAnalysisStoreTests.cpp`）：範圍改變視為未分析、舊範圍的結果不再被接受、失敗訊息、移除與清除。
+- 冒煙測試：匯入 10 秒 120 BPM 的節拍、Edit > Analyse Tempo & Key、等背景結果（120.0 BPM、A minor 顯示在面板上）、Use Tempo 的三個選項、設成一半是一個 Undo 步驟、修剪後變未分析、Undo 修剪後結果又有效、分析中開新專案不會把結果放進新專案、截圖。
+
+**誠實標記：目前只用合成音訊測過，真實歌曲的準確度尚未評估；沒有在任何實機上試用。**

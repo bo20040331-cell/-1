@@ -28,6 +28,10 @@ target_sources(AuroraDesktop PRIVATE
     Source/MainWindow.cpp
     Source/MainComponent.h
     Source/MainComponent.cpp
+    Source/AIStudioView.h
+    Source/AIStudioView.cpp
+    Source/ClipAnalyser.h
+    Source/ClipAnalyser.cpp
     Source/AudioSettingsDialog.h
     Source/AudioSettingsDialog.cpp
     Source/SmokeTest.h
@@ -43,6 +47,7 @@ target_link_libraries(AuroraDesktop
     PRIVATE
         aurora::foundation
         aurora::project
+        aurora::analysis
         aurora::engine
     PUBLIC
         juce::juce_recommended_warning_flags)

@@ -18,56 +18,6 @@ juce::String getWorkspaceName (Workspace w)
     return {};
 }
 
-namespace
-{
-    struct WorkspaceInfo
-    {
-        const char* purpose;
-        const char* milestone;
-    };
-
-    WorkspaceInfo getInfo (Workspace w)
-    {
-        switch (w)
-        {
-            case Workspace::arrange:  return { "Recording, audio clip editing, multitrack timeline", "" };
-            case Workspace::compose:  return { "MIDI, piano roll, notes and composition",           "" };
-            case Workspace::mix:      return { "Mixer, effects, routing and master output",         "Mixer arrives in M4" };
-            case Workspace::aiStudio: return { "Music analysis, AI assistant, task previews",        "BPM / key analysis arrives in M5" };
-        }
-        return {};
-    }
-
-    /** Empty state of a workspace whose content is not built yet. */
-    class WorkspacePage final : public juce::Component
-    {
-    public:
-        explicit WorkspacePage (Workspace w) : workspace (w) {}
-
-        void paint (juce::Graphics& g) override
-        {
-            g.fillAll (theme::background);
-            const auto info = getInfo (workspace);
-            auto area = getLocalBounds().withSizeKeepingCentre (getWidth(), 110);
-
-            g.setColour (theme::text);
-            g.setFont (juce::FontOptions (28.0f, juce::Font::bold));
-            g.drawText (getWorkspaceName (workspace), area.removeFromTop (40), juce::Justification::centred);
-
-            g.setColour (theme::dimText);
-            g.setFont (juce::FontOptions (15.0f));
-            g.drawText (info.purpose, area.removeFromTop (30), juce::Justification::centred);
-
-            g.setColour (theme::accent);
-            g.setFont (juce::FontOptions (13.0f));
-            g.drawText (info.milestone, area.removeFromTop (30), juce::Justification::centred);
-        }
-
-    private:
-        Workspace workspace;
-    };
-}
-
 WorkspaceTabs::WorkspaceTabs()
     : TabbedComponent (juce::TabbedButtonBar::TabsAtTop)
 {
@@ -93,7 +43,8 @@ WorkspaceTabs::WorkspaceTabs()
         }
         else
         {
-            addTab (getWorkspaceName (w), theme::panel, new WorkspacePage (w), true);
+            aiStudio = new AIStudioView();
+            addTab (getWorkspaceName (w), theme::panel, aiStudio, true);
         }
     }
 
