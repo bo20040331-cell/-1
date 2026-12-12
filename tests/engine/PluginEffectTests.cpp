@@ -258,9 +258,16 @@ TEST_CASE ("Changes made in a plug-in's own window become an undoable step", "[e
     CHECK (bus.getNumUndoSteps() == steps + 1);
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
 
+    // (Compared by the Gain value and the sound, not byte for byte: a VST3's saved
+    // state also holds its editor's copy of the values, and the values follow once
+    // the plug-in has processed.)
+    const auto gainNow = [&] { return gainParameter (effect (session.getTrackEffects (track), fx)).value; };
+    const auto unityGain = normalisedGain (0.0f);
+    const auto quietGain = normalisedGain (-12.0f);
+
     REQUIRE (bus.undo().wasOk());
-    CHECK (session.getPluginState (track, fx) == before);
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (unityPeak).margin (0.01f));
+    CHECK (gainNow() == Approx (unityGain).margin (0.01f));
     REQUIRE (bus.redo().wasOk());
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
 
@@ -271,8 +278,8 @@ TEST_CASE ("Changes made in a plug-in's own window become an undoable step", "[e
     REQUIRE (bus.redo().wasOk());
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (unityPeak).margin (0.01f));
     REQUIRE (bus.redo().wasOk());
-    CHECK (session.getPluginState (track, fx) == after);
     CHECK (session.measureOutputPeak (0.1, 0.9) == Approx (quietPeak).margin (0.01f));
+    CHECK (gainNow() == Approx (quietGain).margin (0.01f));
 
     // Nothing to record without a real plug-in.
     CHECK (bus.execute (std::make_unique<engine::SetPluginStateCommand> (session, track, 999, before, after)).failed());

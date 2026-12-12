@@ -1472,6 +1472,20 @@ Result EditSession::setPluginState (TrackId trackId, EffectId effectId, const st
     auto copy = ext->state.createCopy();
     copy.setProperty (te::IDs::state, juce::String (pluginState), nullptr);
     ext->restorePluginStateFromValueTree (copy);
+    // Tracktion's copies of the parameter values (the knobs, automation) follow the
+    // plug-in only when it reports a change; take the restored values now.
+    // (Tracktion names a plug-in parameter by its JUCE ID, or by its index without one.)
+    const auto& pluginParams = ext->getAudioPluginInstance()->getParameters();
+    for (int i = 0; i < pluginParams.size(); ++i)
+    {
+        auto* pluginParam = pluginParams.getUnchecked (i);
+        auto id = juce::String (i);
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (pluginParam))
+            id = withId->paramID;
+        if (auto param = ext->getAutomatableParameterByID (id))
+            if (param->getCurrentValue() != pluginParam->getValue())
+                param->setParameter (pluginParam->getValue(), juce::sendNotificationSync);
+    }
     ext->flushPluginStateToValueTree();   // the Edit (and so the saved project) follows
     impl->clearEngineUndoHistory();
     return getPluginState (trackId, effectId) == pluginState ? Result::ok() : Result::fail ("The plug-in did not take the settings");
