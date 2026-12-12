@@ -1495,7 +1495,9 @@ Result EditSession::setEffectEnabled (TrackId trackId, EffectId effectId, bool e
 
 bool AutomationPoint::operator== (const AutomationPoint& o) const
 {
-    return std::abs (seconds - o.seconds) < 1.0e-6 && juce::approximatelyEqual (value, o.value);
+    // Values pass through the parameter's own conversion (e.g. dB -> gain -> dB),
+    // which rounds a little differently per compiler: 0.001 units (dB, pan) is "the same".
+    return std::abs (seconds - o.seconds) < 1.0e-6 && std::abs (value - o.value) < 1.0e-3f;
 }
 
 namespace
