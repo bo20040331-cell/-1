@@ -5,12 +5,16 @@ add_executable(aurora_tests
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
     project/ProjectFileTests.cpp
-    project/AutosaveTests.cpp)
+    project/AutosaveTests.cpp
+    analysis/TestSignals.h
+    analysis/TempoDetectorTests.cpp
+    analysis/KeyDetectorTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
     aurora::commands
     aurora::project
+    aurora::analysis
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
