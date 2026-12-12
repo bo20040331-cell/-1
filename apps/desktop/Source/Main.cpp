@@ -538,6 +538,101 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after Mix");
             }
 
+            // M4c: the automation editor below Arrange; every mouse gesture is one undo step.
+            // The gestures are synthetic mouse events sent straight to the curve
+            // component (no OS input, no hit-testing by JUCE's event dispatch).
+            {
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                check (controller->importAudioFile (wav).wasOk(), "import for automation");
+                const auto track = arrange.getContent().tracks.at (0).trackId;
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+                check (arrange.onShowAutomation != nullptr, "automation button wired");
+                arrange.onShowAutomation (track);
+                auto& lane = arrange.getAutomationLane();
+                auto& curve = lane.getCurveComponent();
+                check (lane.isVisible() && lane.getContent().trackId == track && lane.getContent().parameterKey == "0:volume"
+                         && lane.getContent().parameters.size() >= 2 && curve.getWidth() > 50 && curve.getHeight() > 20,
+                       "A opens the volume automation of the track");
+
+                auto source = juce::Desktop::getInstance().getMainMouseSource();
+                auto click = [&] (juce::Point<float> p, juce::ModifierKeys mods, int clicks, juce::Point<float> to, int dragSteps)
+                {
+                    const auto now = juce::Time::getCurrentTime();
+                    auto event = [&] (juce::Point<float> at, bool dragged)
+                    {
+                        return juce::MouseEvent (source, at, mods, juce::MouseInputSource::defaultPressure,
+                                                 juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                                 juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                                                 &curve, &curve, now, p, now, clicks, dragged);
+                    };
+                    curve.mouseDown (event (p, false));
+                    for (int i = 1; i <= dragSteps; ++i)
+                        curve.mouseDrag (event (p + (to - p) * ((float) i / (float) dragSteps), true));
+                    curve.mouseUp (event (dragSteps > 0 ? to : p, dragSteps > 0));
+                };
+                const juce::ModifierKeys left (juce::ModifierKeys::leftButtonModifier);
+                const auto volume = [&] { return editSession->getAutomation (track, 0, "volume"); };
+
+                // Two clicks add two points.
+                const auto y = lane.valueToY (-12.0f);
+                const juce::Point<float> first (40.0f, y), second (120.0f, lane.valueToY (0.0f));
+                click (first, left, 1, first, 0);
+                click (second, left, 1, second, 0);
+                check (volume().size() == 2 && std::abs (volume()[0].value + 12.0f) < 1.0f && volume()[0].seconds < volume()[1].seconds
+                         && lane.getContent().points.size() == 2 && document->getCommandBus().getNumUndoSteps() == steps + 2
+                         && document->getCommandBus().getUndoDescription() == "Add Automation Point",
+                       "click twice: two volume points, two undo steps");
+
+                // Drag the first point down: quieter, still before the second point.
+                const auto beforeDrag = volume();
+                click (first, left, 1, first + juce::Point<float> (10.0f, 20.0f), 5);
+                check (volume().size() == 2 && volume()[0].value < beforeDrag[0].value - 0.5f && volume()[0].seconds > beforeDrag[0].seconds
+                         && document->getCommandBus().getNumUndoSteps() == steps + 3
+                         && document->getCommandBus().getUndoDescription() == "Move Automation Point",
+                       "drag a point: one undo step");
+
+                // Dragging a point far past its neighbour: it stops at the neighbour (order kept).
+                const auto firstNow = juce::Point<float> (lane.timeToXForTest (volume()[0].seconds), lane.valueToY (volume()[0].value));
+                click (firstNow, left, 1, juce::Point<float> ((float) curve.getWidth() - 5.0f, firstNow.y), 8);
+                check (volume().size() == 2 && volume()[0].seconds <= volume()[1].seconds + 1.0e-6
+                         && document->getCommandBus().getNumUndoSteps() == steps + 4,
+                       "a dragged point does not pass its neighbour");
+
+                // Double-click the second point: deleted.
+                click (second, left, 2, second, 0);
+                check (volume().size() == 1 && document->getCommandBus().getUndoDescription() == "Delete Automation Point",
+                       "double-click deletes a point");
+                check (commands.invokeDirectly (AppController::undo, false) && volume().size() == 2 && lane.getContent().points.size() == 2,
+                       "undo brings the point back");
+                check (commands.invokeDirectly (AppController::redo, false) && volume().size() == 1, "redo deletes it again");
+
+                // Another parameter of the same track: its own, empty curve.
+                lane.onChooseParameter ("0:pan");
+                check (lane.getContent().parameterKey == "0:pan" && lane.getContent().points.empty(), "switch to pan automation");
+                lane.onChooseParameter ("0:volume");
+                check (lane.getContent().points.size() == 1, "volume curve kept");
+
+                const auto image = arrange.createComponentSnapshot (arrange.getLocalBounds());
+                check (image.isValid(), "automation painted");
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-automation.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                lane.onClose();
+                check (! lane.isVisible(), "close the automation editor");
+                for (int i = 0; i < 6; ++i)
+                    check (commands.invokeDirectly (AppController::undo, false), "undo automation change");
+                check (editSession->getNumAudioTracks() == 0 && ! document->hasUnsavedChanges(), "automation changes undone");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");

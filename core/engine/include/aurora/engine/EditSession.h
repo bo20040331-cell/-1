@@ -78,6 +78,29 @@ struct EffectInfo
 /** Display name of an effect kind ("EQ", "Compressor", "Reverb", "Delay"). */
 const char* getEffectKindName (EffectKind);
 
+/** A parameter of a track that can follow an automation curve (M4c): the
+    track's volume ("volume", dB) and pan ("pan", -1..1) with effectId 0, or a
+    parameter of one of its effects. */
+struct AutomationParameterInfo
+{
+    EffectId effectId = 0;           ///< 0 = the track's own volume / pan
+    std::string id;                  ///< "volume", "pan" or an EffectParameterInfo id
+    std::string name;                ///< e.g. "Volume", "Reverb: Room Size"
+    float minValue = 0.0f, maxValue = 1.0f, defaultValue = 0.0f;
+};
+
+/** One point of an automation curve; the value changes in a straight line
+    (in the parameter's own scale) to the next point. Before the first and
+    after the last point the curve holds that point's value. */
+struct AutomationPoint
+{
+    double seconds = 0.0;
+    float value = 0.0f;              ///< in the parameter's unit (dB for volume)
+
+    /** Same value and (within a microsecond) time. */
+    bool operator== (const AutomationPoint&) const;
+};
+
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
     clip's content, so notes follow the tempo. */
 struct MidiNoteInfo
@@ -443,6 +466,28 @@ public:
 
     /** Bypasses (false) or re-enables an effect. */
     core::Result setEffectEnabled (TrackId, EffectId, bool enabled);
+
+    //==============================================================================
+    // Automation (M4c, changed by SetAutomationCommand only)
+    //
+    // A parameter with at least one point follows its curve while playing and
+    // rendering; its fader or knob value is then only used when the curve is
+    // cleared. Curves are saved with the project (inside the Edit) and move
+    // with their track or effect (delete + undo brings them back).
+
+    static constexpr int maxAutomationPoints = 4096;
+
+    /** What can be automated on the track: volume, pan, then every effect parameter. */
+    std::vector<AutomationParameterInfo> getAutomatableParameters (TrackId) const;
+
+    /** The curve's points in time order. Empty if none (or no such parameter). */
+    std::vector<AutomationPoint> getAutomation (TrackId, EffectId, const std::string& parameterId) const;
+
+    /** Replaces the whole curve (empty = no automation). Fails, changing
+        nothing, if the parameter does not exist, a time is negative or the
+        times are not in order, a value is out of range, or there are more
+        than maxAutomationPoints points. */
+    core::Result setAutomation (TrackId, EffectId, const std::string& parameterId, const std::vector<AutomationPoint>&);
 
     //==============================================================================
     // Master volume (set by SetMasterVolumeCommand only)

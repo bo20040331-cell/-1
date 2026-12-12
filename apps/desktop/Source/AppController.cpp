@@ -5,6 +5,7 @@
 
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/AutomationCommands.h"
 #include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
@@ -89,6 +90,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
     pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
     pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid) { (void) quantizeNotes (clip, notes, grid); };
+    arrange.onShowAutomation = [this] (juce::uint64 track) { showAutomation (track); };
+    auto& automation = arrange.getAutomationLane();
+    automation.onChooseParameter = [this] (juce::String key) { chooseAutomationParameter (key); };
+    automation.onClose = [this] { closeAutomation(); };
+    automation.onSetPoints = [this] (juce::uint64 track, juce::String key, std::vector<AutomationContent::Point> points, juce::String description)
+    {
+        (void) setAutomation (track, key, points, description);
+    };
     auto& mix = view.getWorkspaces().getMixView();
     mix.onDragStarted = [this] (juce::uint64 track, bool isPan)
     {
@@ -202,6 +211,7 @@ void AppController::refreshViews()
         transport.setMasterVolumeDb (session.getMasterVolumeDb());   // after undo/redo/open
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
+    view.getWorkspaces().getArrangeView().setAutomationContent (makeAutomationContent());
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
@@ -800,6 +810,92 @@ core::Result AppController::setEffectParameter (engine::TrackId track, engine::E
     return result;
 }
 
+namespace
+{
+    juce::String automationKeyFor (engine::EffectId effect, const std::string& id)
+    {
+        return juce::String ((juce::int64) effect) + ":" + juce::String::fromUTF8 (id.c_str());
+    }
+
+    bool parseAutomationKey (const juce::String& key, engine::EffectId& effect, std::string& id)
+    {
+        const auto colon = key.indexOfChar (':');
+        if (colon <= 0)
+            return false;
+        effect = (engine::EffectId) key.substring (0, colon).getLargeIntValue();
+        id = key.substring (colon + 1).toStdString();
+        return ! id.empty();
+    }
+}
+
+AutomationContent AppController::makeAutomationContent()
+{
+    AutomationContent content;
+    if (automationTrackId == 0 || session.getTrackIndex (automationTrackId) < 0)
+    {
+        automationTrackId = 0;   // the track is gone (deleted, undone, other project)
+        return content;
+    }
+
+    content.trackId = automationTrackId;
+    for (const auto& t : session.getAudioTracks())
+        if (t.trackId == automationTrackId)
+            content.trackName = juce::String::fromUTF8 (t.name.c_str());
+
+    for (const auto& p : session.getAutomatableParameters (automationTrackId))
+        content.parameters.push_back ({ automationKeyFor (p.effectId, p.id), juce::String::fromUTF8 (p.name.c_str()),
+                                        p.minValue, p.maxValue, p.defaultValue });
+
+    const bool known = std::any_of (content.parameters.begin(), content.parameters.end(),
+                                    [this] (const AutomationContent::Parameter& p) { return p.key == automationKey; });
+    if (! known)
+        automationKey = "0:volume";   // e.g. its effect was removed
+    content.parameterKey = automationKey;
+
+    engine::EffectId effect = 0;
+    std::string id;
+    if (parseAutomationKey (automationKey, effect, id))
+        for (const auto& p : session.getAutomation (automationTrackId, effect, id))
+            content.points.push_back ({ p.seconds, p.value });
+    return content;
+}
+
+void AppController::showAutomation (engine::TrackId track)
+{
+    automationTrackId = track;
+    if (view.getWorkspaces().getCurrentWorkspace() != Workspace::arrange)
+        view.getWorkspaces().showWorkspace (Workspace::arrange);
+    refreshViews();
+}
+
+void AppController::closeAutomation()
+{
+    automationTrackId = 0;
+    refreshViews();
+}
+
+void AppController::chooseAutomationParameter (const juce::String& key)
+{
+    automationKey = key;
+    refreshViews();
+}
+
+core::Result AppController::setAutomation (engine::TrackId track, const juce::String& key,
+                                           const std::vector<AutomationContent::Point>& points, const juce::String& description)
+{
+    engine::EffectId effect = 0;
+    std::string id;
+    if (! parseAutomationKey (key, effect, id))
+        return core::Result::fail ("Unknown parameter");
+
+    std::vector<engine::AutomationPoint> enginePoints;
+    for (const auto& p : points)
+        enginePoints.push_back ({ p.seconds, p.value });
+    return executeTrackCommand (std::make_unique<engine::SetAutomationCommand> (session, track, effect, id, std::move (enginePoints),
+                                                                                description.toStdString()),
+                                description + " (Ctrl+Z undoes it)");
+}
+
 void AppController::endMasterVolumeDrag()
 {
     if (! masterDragOpen)
@@ -1106,6 +1202,7 @@ void AppController::afterProjectReplaced()
     session.applySettings (document.getSettings());
     updateRecordingFolder();
     openMidiClipId = 0;   // ids of another project mean nothing here
+    automationTrackId = 0;
     refreshViews();
 }
 
