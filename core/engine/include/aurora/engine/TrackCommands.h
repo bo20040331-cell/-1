@@ -14,11 +14,13 @@ namespace aurora::engine
 enum class TrackKind
 {
     audio,        ///< audio clips (imported or recorded)
-    instrument    ///< the built-in synth, for MIDI clips (M3)
+    instrument,   ///< the built-in synth, for MIDI clips (M3)
+    bus           ///< no clips; other tracks send their sound to it (M4e)
 };
 
-/** Adds an empty track. Command name: "add_track" (audio) or
-    "add_instrument_track" (with the built-in synth, for MIDI clips).
+/** Adds an empty track. Command name: "add_track" (audio),
+    "add_instrument_track" (with the built-in synth, for MIDI clips) or
+    "add_bus" (M4e).
 
     The track goes to position `index` among the tracks (-1 or past the
     end: at the bottom). Redo puts back the same track (same id). */
@@ -27,8 +29,14 @@ class AddTrackCommand final : public commands::Command
 public:
     explicit AddTrackCommand (EditSession&, int index = -1, TrackKind = TrackKind::audio);
 
-    std::string getName() const override         { return kind == TrackKind::instrument ? "add_instrument_track" : "add_track"; }
-    std::string getDescription() const override  { return kind == TrackKind::instrument ? "Add Instrument Track" : "Add Track"; }
+    std::string getName() const override
+    {
+        return kind == TrackKind::instrument ? "add_instrument_track" : kind == TrackKind::bus ? "add_bus" : "add_track";
+    }
+    std::string getDescription() const override
+    {
+        return kind == TrackKind::instrument ? "Add Instrument Track" : kind == TrackKind::bus ? "Add Bus" : "Add Track";
+    }
     core::Result validate() const override;
     core::Result apply() override;
     void revert() override;
@@ -45,7 +53,9 @@ private:
 };
 
 /** Deletes an audio track and its clips. Command name: "delete_track".
-    Undo puts the track back at its old position with its clips, mute and solo. */
+    Undo puts the track back at its old position with its clips, mute and solo.
+    M4e: deleting a bus first sends the tracks that went to it to the master;
+    undo sends them to the bus again. */
 class DeleteTrackCommand final : public commands::Command
 {
 public:
@@ -62,6 +72,25 @@ private:
     TrackId trackId;
     std::string trackName;
     EditItemSnapshot deleted;
+    std::vector<TrackId> rerouted;   ///< tracks that went to the deleted bus
+};
+
+/** Sends a track's sound to the master (destination 0) or to a bus (M4e).
+    Command name: "set_track_output". Refused if it would make a loop. */
+class SetTrackOutputCommand final : public commands::Command
+{
+public:
+    SetTrackOutputCommand (EditSession&, TrackId, TrackId destination);
+
+    std::string getName() const override         { return "set_track_output"; }
+    std::string getDescription() const override  { return "Set Track Output"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId, destination, previous = 0;
 };
 
 /** Turns a track's mute or solo on or off.

@@ -643,6 +643,107 @@ TEST_CASE ("The chosen sound is saved, reopened, and kept when a deleted track c
     document.setContent (nullptr);
 }
 
+TEST_CASE ("Export keeps the sound that rings on after the last clip, then stops", "[engine][midi][sound][export]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 4.0);   // 0 .. 2 s at 120 BPM
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (57, 0.0, 4.0) })).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, track, "soft-pad")).wasOk());
+
+    const auto target = temp.folder.getChildFile ("pad.wav");
+    REQUIRE (session.exportWav (target, { 44100.0, 24 }).wasOk());
+
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (target.createInputStream().release(), true));
+    REQUIRE (reader != nullptr);
+    const auto seconds = (double) reader->lengthInSamples / reader->sampleRate;
+    // Soft Pad releases over 1.2 s and has reverb: the file goes on after the clip ...
+    CHECK (seconds > 2.5);
+    // ... but stops once it is silent, long before the 20 s limit.
+    CHECK (seconds < 2.0 + engine::EditSession::maxExportTailSeconds - 5.0);
+
+    juce::Range<float> levels[2];
+    reader->readMaxLevels ((juce::int64) (2.1 * reader->sampleRate), (juce::int64) (0.2 * reader->sampleRate), levels, 2);
+    CHECK (levels[0].getEnd() > 0.01f);   // still sounding just after the clip ends
+    const auto lastTenth = (juce::int64) (0.1 * reader->sampleRate);
+    reader->readMaxLevels (reader->lengthInSamples - lastTenth, lastTenth, levels, 2);
+    CHECK (std::max (std::abs (levels[0].getStart()), levels[0].getEnd()) < 0.01f);   // and faded out at the end of the file
+    reader.reset();
+    CHECK_FALSE (target.getSiblingFile ("pad.aurora-export.tmp.wav").exists());
+    CHECK_FALSE (target.getSiblingFile ("pad.aurora-export.tmp.trim.wav").exists());
+}
+
+TEST_CASE ("A sound this version does not know is reported as it is and can be replaced", "[engine][midi][sound]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+
+    // As if the project was saved by a newer AURORA with a sound this one does not have.
+    auto state = juce::ValueTree::fromXml (session.getInstrumentState (track));
+    REQUIRE (state.isValid());
+    state.setProperty ("auroraPreset", "future-sound", nullptr);
+    REQUIRE (session.restoreInstrumentState (track, state.toXmlString().toStdString()).wasOk());
+    CHECK (session.getInstrumentPreset (track) == "future-sound");
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "future-sound");
+
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, track, "pluck")).wasOk());
+    CHECK (session.getInstrumentPreset (track) == "pluck");
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getInstrumentPreset (track) == "future-sound");
+}
+
+TEST_CASE ("Changing the sound while playing keeps playing from the same place", "[engine][midi][sound][playback]")
+{
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 16.0);   // 0 .. 8 s
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (57, 0.0, 16.0) })).wasOk());
+
+    auto run = [&audio] (int blocks)
+    {
+        juce::AudioBuffer<float> buffer (2, audio.getBlockSize());
+        float peak = 0.0f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buffer.clear();
+            audio.process (buffer);
+            peak = std::max (peak, buffer.getMagnitude (0, buffer.getNumSamples()));
+        }
+        return peak;
+    };
+    auto runUntilSound = [&run] (int maxBlocks)
+    {
+        const auto deadline = juce::Time::getMillisecondCounter() + 10000;
+        for (int b = 0; b < maxBlocks && juce::Time::getMillisecondCounter() < deadline; ++b)
+        {
+            if (run (1) > 0.05f)
+                return true;
+            if (b % 8 == 7)
+                juce::Thread::sleep (5);   // give a graph being built on another thread time
+        }
+        return false;
+    };
+
+    session.play();
+    REQUIRE (runUntilSound (2000));
+    run (40);   // about 0.5 s in
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentPresetCommand> (session, track, "saw-lead")).wasOk());
+    CHECK (session.isPlaying());
+    CHECK (session.getPositionSeconds() > 0.3);   // did not jump back to the start
+    CHECK (runUntilSound (2000));                  // the held note sounds again with the new sound
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.isPlaying());
+    CHECK (session.getInstrumentPreset (track) == "sine");
+    CHECK (runUntilSound (2000));
+    session.stop();
+}
+
 //==============================================================================
 // M3c: MIDI files
 

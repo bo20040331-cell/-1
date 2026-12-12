@@ -4,6 +4,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "AutomationLane.h"
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -117,6 +119,8 @@ public:
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
     /** A sound was picked from an instrument track's sound menu (M3d). */
     std::function<void (juce::uint64 trackId, juce::String soundId)> onSetInstrumentSound;
+    /** The "A" button of a track header: open the automation editor for that track (M4c). */
+    std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
     /** A clip was dragged to another time and/or track. */
@@ -130,6 +134,8 @@ public:
     juce::Button* getSoundButton (juce::uint64 trackId);
     /** The sound menu of a track, as shown when its sound button is clicked: (item id, sound id) pairs, ticked item id. */
     std::vector<std::pair<int, juce::String>> getSoundMenuItems (juce::uint64 trackId, int& tickedItemId) const;
+    /** Picks an item of a track's sound menu as if the user chose it in the open menu (smoke test). */
+    void chooseSoundMenuItem (juce::uint64 trackId, int itemId);
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
@@ -154,6 +160,10 @@ public:
 
     void setContent (const TimelineContent&);
     const TimelineContent& getContent() const noexcept   { return content; }
+
+    /** The automation editor below the lanes (M4c); shown while its content has a track. */
+    void setAutomationContent (const AutomationContent&);
+    AutomationLane& getAutomationLane() noexcept         { return *automationLane; }
 
     /** Moves the playback line. While playing, the view scrolls to keep it visible. */
     void setPlayheadSeconds (double seconds, bool playing);
@@ -219,6 +229,7 @@ private:
     juce::Component headerArea;   // clips the headers
     std::vector<std::unique_ptr<TrackHeader>> headers;
     juce::ScrollBar hScroll { false }, vScroll { true };
+    std::unique_ptr<AutomationLane> automationLane;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)
 };
