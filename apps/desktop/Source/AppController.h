@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include <map>
+
+#include "ClipAnalyser.h"
 #include "MainComponent.h"
+
+#include "aurora/analysis/ClipAnalysisStore.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -12,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace aurora::desktop
 {
@@ -53,7 +59,12 @@ public:
         zoomToFit,
         splitAtPlayheadCommand,
         deleteClipCommand,
-        addInstrumentTrackCommand
+        addInstrumentTrackCommand,
+        quantizeNotesCommand,
+        selectAllNotesCommand,
+        importMidiCommand,
+        exportMidiCommand,
+        analyseClipsCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -85,6 +96,46 @@ public:
         (undoable). Used by File > Import Audio and by the smoke test. */
     core::Result importAudioFile (const juce::File&);
 
+    /** M4a: a track's fader and pan, each through its command (undoable). Inside
+        a fader drag (beginFaderDrag) the whole drag is one undo step. */
+    core::Result setTrackVolume (engine::TrackId, float db);
+    core::Result setTrackPan (engine::TrackId, float pan);
+    /** M4b: track effects, each through its command (undoable). A knob drag
+        (beginFaderDrag) is one undo step. */
+    core::Result addEffect (engine::TrackId, engine::EffectKind);
+
+    /** M4d: an external VST3 effect (PluginInfo::id), through AddEffectCommand. */
+    core::Result addPluginEffect (engine::TrackId, const juce::String& pluginId);
+
+    /** M4e: buses and routing, through their commands (undoable). */
+    core::Result addBus();
+    core::Result setTrackOutput (engine::TrackId, engine::TrackId destination);
+    core::Result openPluginWindow (engine::TrackId, engine::EffectId);
+
+    /** M4d: looks for VST3 plug-ins in the standard folders on a background
+        thread (in a separate process, so a crashing plug-in cannot take AURORA
+        down); the result appears in the status bar and the "+ FX" menu. */
+    void startPluginScan();
+    bool isScanningPlugins() const noexcept   { return pluginScan != nullptr; }
+    /** The same, blocking, in the given folders (smoke test). */
+    engine::PluginScanResult scanPluginsNow (const std::vector<juce::File>& folders);
+
+    /** M4c: the automation editor below Arrange. setAutomation replaces the
+        curve of a parameter ("<effectId>:<parameterId>") through one
+        SetAutomationCommand (undoable). */
+    void showAutomation (engine::TrackId);
+    void closeAutomation();
+    void chooseAutomationParameter (const juce::String& key);
+    core::Result setAutomation (engine::TrackId, const juce::String& key, const std::vector<AutomationContent::Point>&,
+                                const juce::String& description = "Edit Automation");
+    core::Result removeEffect (engine::TrackId, engine::EffectId);
+    core::Result setEffectEnabled (engine::TrackId, engine::EffectId, bool enabled);
+    core::Result setEffectParameter (engine::TrackId, engine::EffectId, const std::string& parameterId, float value);
+
+    /** Opens the CommandBus transaction of a fader or knob drag; ended by
+        endMasterVolumeDrag() (any fader), also before any other action. */
+    void beginFaderDrag (const std::string& description);
+
     /** Sets the master volume through SetMasterVolumeCommand (undoable).
         Used by the fader (outside a drag) and by the smoke test. */
     core::Result setMasterVolume (float db);
@@ -112,6 +163,18 @@ public:
     core::Result deleteNotes (engine::ClipId, const std::vector<PianoRollNote>&);
     /** Delete key in the Compose workspace. */
     core::Result deleteSelectedNotes();
+    /** Quantize (M3b): the given notes, or every note of the clip if empty, to the grid. */
+    core::Result quantizeNotes (engine::ClipId, const std::vector<PianoRollNote>&, double gridBeats);
+    /** M3c: each track of a MIDI file becomes an instrument track with one MIDI
+        clip from `startSeconds` (rounded down to a bar), as long as its notes
+        rounded up to whole bars. One undo step ("Import MIDI"). */
+    core::Result importMidiFile (const juce::File&, double startSeconds = 0.0);
+    /** Writes the project's MIDI notes to a .mid file (File > Export MIDI). */
+    core::Result exportMidiFile (const juce::File&);
+
+    /** Plays a note of the open clip's track while the mouse holds it (not a command). */
+    void previewNote (int pitch, int velocity);
+    void stopNotePreview();
 
     /** Clip changes from the Arrange timeline (M2b), each one undo step. */
     core::Result moveClip (engine::ClipId, engine::TrackId, double startSeconds);
@@ -128,6 +191,31 @@ public:
         recorded as clips on new tracks (one undo step, "Record"). */
     core::Result toggleRecording();
     bool isRecording() const;
+
+    //==============================================================================
+    // M5b: tempo / key analysis of audio clips (runs on a background thread).
+
+    /** Starts analysing the clip (AI Studio's Analyse button). False if it is
+        not an audio clip or is already being analysed for its current audio. */
+    bool analyseClip (engine::ClipId);
+
+    /** Analyses every audio clip not analysed yet for its current audio. Returns how many started. */
+    int analyseAllClips();
+
+    /** Edit > Analyse Tempo & Key: the clip selected in Arrange, or all clips;
+        shows AI Studio. */
+    void analyseSelectedOrAllClips();
+
+    /** The clip's result for the audio it plays now (notAnalysed after a trim). */
+    analysis::ClipAnalysis getClipAnalysis (engine::ClipId) const;
+
+    /** Sets the project tempo through SetTempoCommand (one undo step). */
+    core::Result useAnalysedTempo (double bpm);
+
+    /** Stores finished analyses and refreshes AI Studio (the timer calls it;
+        the smoke test calls it while waiting). Returns how many arrived. */
+    int deliverAnalysisResults();
+    bool isAnalysing() const;
 
     /** Index into EditSession::getAudioInputs(); the first input by default. */
     void setRecordingInput (int index);
@@ -183,6 +271,7 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
 
     void refreshViews();
+    void refreshAnalysisPanel();
     void refreshPosition();
     void afterProjectReplaced();
     void importAudioWithChooser();
@@ -190,6 +279,8 @@ private:
     void setTempoFromText (const juce::String&);
     void togglePlayStop();
     void exportWavWithChooser();
+    void importMidiWithChooser();
+    void exportMidiWithChooser();
     void beginMasterVolumeDrag();
     void endMasterVolumeDrag();
 
@@ -198,6 +289,11 @@ private:
         perform(), confirmDiscardChanges() and the project/autosave actions.
         A running recording is stopped and its takes are added (one undo step). */
     void finishPendingEdit();
+
+    /** M4d: settings changed in an open plug-in window become one undoable
+        SetPluginStateCommand (so the project shows unsaved changes). Checked
+        about once a second and before every other change, undo, save or close. */
+    void capturePluginWindowEdits();
     core::Result executeTrackCommand (std::unique_ptr<commands::Command>, const juce::String& successMessage);
     TimelineContent makeTimelineContent() const;
     core::Result finishRecording();
@@ -219,12 +315,32 @@ private:
     int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
+    engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)
+    juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
     PianoRollContent makePianoRollContent() const;
+    MixContent makeMixContent() const;
+
+    class PluginScanThread;
+    std::unique_ptr<PluginScanThread> pluginScan;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);   ///< for callbacks from the scan thread
+    void finishPluginScan (const engine::PluginScanResult&);
+    AutomationContent makeAutomationContent();
+    void updateMeters();
+
+    /** M5b. The analyser is declared after the store: it is destroyed (and its thread joined) first. */
+    analysis::ClipAnalysisStore analysisStore;
+    std::unique_ptr<ClipAnalyser> analyser;
+    std::optional<analysis::AudioSourceRange> getClipSourceRange (engine::ClipId) const;
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
     juce::uint32 lastAutosaveCheckMs = 0;
+
+    /** M4d: plug-ins whose window is (or just was) open, with their state at the last check. */
+    std::map<std::pair<engine::TrackId, engine::EffectId>, std::string> pluginWindowStates;
+    commands::CommandBus::HistoryPosition pluginWindowCheckPosition = 0;
+    juce::uint32 lastPluginWindowCheckMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

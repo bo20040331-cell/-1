@@ -20,7 +20,8 @@ jobs:
   build:
     name: macOS (Apple Clang, Release)
     runs-on: macos-latest
-    timeout-minutes: 60
+    # M4d builds JUCE a second time for the test plug-in (TestGain): ~60 min on macOS.
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v6

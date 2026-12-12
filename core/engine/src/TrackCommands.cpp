@@ -38,6 +38,7 @@ Result AddTrackCommand::apply()
 
     const auto position = index < 0 ? session.getNumAudioTracks() : index;
     if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId)
+               : kind == TrackKind::bus        ? session.insertBusTrack (position, trackId)
                                                : session.insertAudioTrack (position, trackId);
         r.failed())
         return r;
@@ -73,15 +74,53 @@ Result DeleteTrackCommand::validate() const
 
 Result DeleteTrackCommand::apply()
 {
+    rerouted = session.getTracksRoutedTo (trackId);
+    for (auto source : rerouted)
+        (void) session.setTrackOutput (source, 0);
+
     deleted = session.snapshotTrack (trackId);
     if (deleted.isEmpty() || ! session.removeTrack (trackId))
+    {
+        for (auto source : rerouted)
+            (void) session.setTrackOutput (source, trackId);
         return Result::fail ("Could not delete the track");
+    }
     return Result::ok();
 }
 
 void DeleteTrackCommand::revert()
 {
-    (void) session.restoreTrack (deleted);
+    if (session.restoreTrack (deleted).wasOk())
+        for (auto source : rerouted)
+            (void) session.setTrackOutput (source, trackId);
+}
+
+//==============================================================================
+SetTrackOutputCommand::SetTrackOutputCommand (EditSession& s, TrackId t, TrackId d)
+    : session (s), trackId (t), destination (d)
+{
+}
+
+Result SetTrackOutputCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (session.getTrackIndex (trackId) < 0)
+        return Result::fail ("The track no longer exists");
+    if (destination != 0 && ! session.isBusTrack (destination))
+        return Result::fail ("A track can only send its sound to a bus or to the master");
+    return Result::ok();
+}
+
+Result SetTrackOutputCommand::apply()
+{
+    previous = session.getTrackOutput (trackId);
+    return session.setTrackOutput (trackId, destination);
+}
+
+void SetTrackOutputCommand::revert()
+{
+    (void) session.setTrackOutput (trackId, previous);
 }
 
 //==============================================================================
