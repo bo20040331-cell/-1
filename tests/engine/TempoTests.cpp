@@ -3,6 +3,8 @@
 
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/AutomationCommands.h"
+#include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
@@ -108,6 +110,59 @@ TEST_CASE ("Clips keep their beats when a tempo change is added and undone", "[e
     REQUIRE (bus.redo().wasOk());
     session.applySettings (settings);
     CHECK (session.findMidiClip (midiClip)->startSeconds == Approx (12.0).margin (1.0e-6));
+}
+
+TEST_CASE ("Automation points keep their beats when the tempo changes", "[engine][tempo][automation]")
+{
+    TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("tone.wav"), 12.0, 0.5f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    project::ProjectSettings settings;   // 120 BPM: a beat is 0.5 s
+    session.applySettings (settings);
+
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, wav)).wasOk());
+    const auto track = session.getAudioTracks().at (0).trackId;
+    // Full volume up to beat 12 (6 s), silent from beat 14 (7 s) on.
+    REQUIRE (bus.execute (std::make_unique<engine::SetAutomationCommand> (session, track, 0, "volume",
+                 std::vector<engine::AutomationPoint> { { 6.0, 0.0f }, { 7.0, -60.0f } })).wasOk());
+    // An effect setting too (Tracktion itself moves only volume and pan): the delay's mix at beats 12 and 14.
+    auto addDelay = std::make_unique<engine::AddEffectCommand> (session, track, engine::EffectKind::delay);
+    auto* addDelayRaw = addDelay.get();
+    REQUIRE (bus.execute (std::move (addDelay)).wasOk());
+    const auto delay = addDelayRaw->getEffectId();
+    REQUIRE (bus.execute (std::make_unique<engine::SetAutomationCommand> (session, track, delay, "mix proportion",
+                 std::vector<engine::AutomationPoint> { { 6.0, 0.0f }, { 7.0, 0.5f } })).wasOk());
+    REQUIRE (session.getAutomation (track, delay, "mix proportion").size() == 2);
+    CHECK (session.measureOutputPeak (5.0, 5.9) > 0.3f);
+    CHECK (session.measureOutputPeak (7.5, 9.0) < 0.005f);
+
+    // From beat 8 (4 s) on, 60 BPM: beat 12 is at 8 s, beat 14 at 10 s.
+    REQUIRE (bus.execute (std::make_unique<project::SetTempoChangesCommand> (settings, std::vector<project::TempoChange> { { 8.0, 60.0 } })).wasOk());
+    session.applySettings (settings);
+    auto points = session.getAutomation (track, 0, "volume");
+    REQUIRE (points.size() == 2);
+    CHECK (points[0].seconds == Approx (8.0).margin (1.0e-6));
+    CHECK (points[1].seconds == Approx (10.0).margin (1.0e-6));
+    CHECK (session.measureOutputPeak (7.0, 7.9) > 0.3f);     // still loud: the fade starts at beat 12, now 8 s
+    auto effectPoints = session.getAutomation (track, delay, "mix proportion");
+    REQUIRE (effectPoints.size() == 2);
+    CHECK (effectPoints[0].seconds == Approx (8.0).margin (1.0e-6));
+    CHECK (effectPoints[1].seconds == Approx (10.0).margin (1.0e-6));
+    CHECK (session.measureOutputPeak (10.5, 11.5) < 0.005f);
+
+    // Undo: back at 6 s and 7 s.
+    REQUIRE (bus.undo().wasOk());
+    session.applySettings (settings);
+    points = session.getAutomation (track, 0, "volume");
+    REQUIRE (points.size() == 2);
+    CHECK (points[0].seconds == Approx (6.0).margin (1.0e-6));
+    CHECK (points[1].seconds == Approx (7.0).margin (1.0e-6));
+    effectPoints = session.getAutomation (track, delay, "mix proportion");
+    REQUIRE (effectPoints.size() == 2);
+    CHECK (effectPoints[0].seconds == Approx (6.0).margin (1.0e-6));
+    CHECK (effectPoints[1].seconds == Approx (7.0).margin (1.0e-6));
+    CHECK (session.measureOutputPeak (7.5, 9.0) < 0.005f);
 }
 
 TEST_CASE ("Tempo changes survive save and reopen; version 2 projects open with none", "[engine][tempo][project]")

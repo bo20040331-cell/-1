@@ -15,9 +15,13 @@
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出 | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M3g** | Tempo 變化（專案格式版本 3 與遷移、時間軸尺規上新增／修改／刪除） | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M4 | Mixer UI、效果器、Automation、VST3 | 未開始 |
-| M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
+| **M3g** | Tempo 變化（專案格式版本 3 與遷移、時間軸尺規上新增／修改／刪除） | 進行中（PR #18 審查中，已合併 main 並修正）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4d** | VST3 掃描與載入（效果器） | 完成，已合併（PR #23）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4e** | Bus 路由：總線、音軌輸出選擇 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| M5 | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | M5a 完成，已合併（PR #11，經 Codex 審查並修正；開發者同意合併）；M5b 進行中（PR 審查中，已經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | M6 | AI Agent（不在 MVP） | 未開始 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
@@ -91,6 +95,48 @@
 
 ## M3g 交付紀錄
 
-- 已完成：`ProjectSettings::tempoChanges`（跳變，依拍）、`validateTempoChanges`、`SetTempoChangesCommand`（可復原）、`project::TempoMap`；專案格式版本 3（`project.tempo_changes`），版本 1／2 開啟時遷移；`EditSession::applySettings` 寫成 Tracktion 的 Tempo 序列，片段留在原本的拍上；Arrange 的尺規、格線、貼齊、雙擊建立片段、MIDI 音符縮圖都照 Tempo 變化畫；在尺規按右鍵新增（第 2 小節起）、修改、刪除 Tempo 變化，各一個 Undo 步驟；File > Export MIDI 把 Tempo 變化寫進 MIDI 檔。
-- 驗證方式：雲端 Linux 編譯、99 個測試（M3b 的 92 個＋格式版本 2→3 遷移、`tempo_changes` 欄位檢查、命令驗證與 Undo/Redo、`TempoMap` 換算、引擎的 Tempo 序列與 `TempoMap` 一致、Tempo 變化後片段在新的時間發聲與 Undo、存檔重開；合併 main 後再加 1 個：輸出的 MIDI 檔帶有 Tempo 變化）、冒烟測試（尺規選單、新增、修改、同一小節第二個變化被拒絕、刪除、Undo，片段時間跟著變），並看過尺規的畫面截圖。尚未在開發者的 Windows 電腦上實機試用。
+- 已完成：`ProjectSettings::tempoChanges`（跳變，依拍）、`validateTempoChanges`、`SetTempoChangesCommand`（可復原）、`project::TempoMap`；專案格式版本 3（`project.tempo_changes`），版本 1／2 開啟時遷移；`EditSession::applySettings` 寫成 Tracktion 的 Tempo 序列，片段留在原本的拍上；Arrange 的尺規、格線、貼齊、雙擊建立片段、MIDI 音符縮圖都照 Tempo 變化畫；在尺規按右鍵新增（第 2 小節起）、修改、刪除 Tempo 變化，各一個 Undo 步驟；File > Export MIDI 把 Tempo 變化寫進 MIDI 檔；Automation 點（音量、聲像、效果器與插件參數）也跟著拍移動。
+- 驗證方式：雲端 Linux 編譯、99 個測試（M3b 的 92 個＋格式版本 2→3 遷移、`tempo_changes` 欄位檢查、命令驗證與 Undo/Redo、`TempoMap` 換算、引擎的 Tempo 序列與 `TempoMap` 一致、Tempo 變化後片段在新的時間發聲與 Undo、存檔重開；合併 main 後再加 1 個：輸出的 MIDI 檔帶有 Tempo 變化；再合併 M4／M5 的 main 後共 142 個，新增 1 個：Tempo 變化時音量與效果器的 Automation 點留在原本的拍上，Undo 還原）、冒烟測試（尺規選單、新增、修改、同一小節第二個變化被拒絕、刪除、Undo，片段時間跟著變），並看過尺規的畫面截圖。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：漸變（Ramp）、拖動 Tempo 標記、拍號變化、匯入 MIDI 檔時採用檔案裡的 Tempo 變化。
+
+## M4a 交付紀錄
+
+- 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、96 個測試（M3c 的 93 個＋3 個混音測試：輸出 WAV 確認 -6 dB 時音量減半、完全向左時右聲道無聲、Undo 還原；存檔重開保留；用虛擬音效卡播放，確認播放中的音軌與總輸出電平表有數值、空音軌與靜音後沒有、刪除音軌後安全）、冒烟測試（Mix 工作區拖動推桿與旋鈕各為一個 Undo 步驟、靜音、截圖）。尚未在開發者的 Windows 電腦上實機試用（電平表的動態只能實機看）。
+- 刻意未做：效果器（M4b）、Automation（M4c）、VST3（M4d）、Bus（M4e）、通道改名與顏色。
+
+## M4b 交付紀錄
+
+- 已完成：每條音軌的效果器插入鏈（EQ、Compressor、Reverb、Delay，Tracktion 自帶插件）；`add_effect`、`remove_effect`、`set_effect_parameter`、`set_effect_enabled`（可 Undo、存檔）；Mix 工作區的「+ FX」、效果器按鈕與設定面板。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、102 個測試（含 5 個效果器測試：離線渲染確認 Reverb 與 Bypass、Delay 長度真的改變延遲時間；播放中改 Delay 長度；存檔重開；刪除音軌再 Undo）、冒烟測試（Mix 工作區新增 EQ 與 Reverb、用滑鼠轉 Room Size 旋鈕是一個 Undo 步驟、Bypass、Remove 與 Undo、截圖）。尚未在開發者的 Windows 電腦上實機試用（聲音好不好聽只能實機聽）。
+- 刻意未做：拖曳調整效果器順序、預設集（presets）、效果器的圖形介面（EQ 曲線等）、總輸出上的效果器、外部插件（M4d）。
+
+## M4c 交付紀錄
+
+- 已完成：音軌音量、聲像與效果器參數的 Automation 曲線；`set_automation`（可 Undo、存檔）；Arrange 下方的 Automation 編輯器（點擊新增、拖動、雙擊刪除）。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、108 個測試（含 3 個 Automation 測試：離線渲染確認音量曲線改變不同時間的音量、聲像曲線讓左右聲道依時間改變、效果器參數跟著曲線；4096 點可以、4097 點被拒絕；存檔重開與刪除音軌再 Undo 後聲音和存檔前一樣）、冒烟測試（用合成的滑鼠事件直接送給曲線元件：新增兩點、拖動一點、拖過相鄰點時停在相鄰點、雙擊刪除，每個都是一個 Undo 步驟，Undo／Redo、換參數、截圖；這不經過作業系統的滑鼠輸入與 JUCE 的事件分派，真實操作要在 Windows 實機確認）。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：曲線形狀（只有直線連接）、多選與複製貼上點、隨片段移動的 Automation、錄製 Automation（播放中轉推桿寫入）、總輸出的 Automation。
+
+## M4d 交付紀錄
+
+- 已完成：VST3 效果器插件的掃描（另一個行程，可取消，清單保存）、加到音軌（`add_effect` 的插件版本，可 Undo、存檔）、插件參數旋鈕與插件自己的視窗、沒安裝時保留設定並讓聲音通過；Mix 工作區「+ FX」的 Plug-ins 與 Scan。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、112 個測試（含 4 個插件測試，用跟測試一起編譯的真 VST3「AURORA Test Gain」：掃描、離線渲染確認音量真的改變、Undo、存檔重開、沒安裝時）、冒烟測試（設定 `AURORA_SMOKE_VST3_FOLDER` 時：在另一個行程掃描、從 + FX 加入、用滑鼠轉插件的 Gain 旋鈕是一個 Undo 步驟、開插件視窗、移除時視窗關閉、Undo、截圖；Windows CI 也設定了這個資料夾）。尚未在開發者的 Windows 電腦上實機試用，也還沒用真實的商業插件試過。
+- 刻意未做：樂器插件（VST3 Instrument）、macOS Audio Unit、插件延遲補償的顯示、插件預設集、自訂掃描資料夾的介面（目前只掃系統標準資料夾）、插件黑名單管理介面。
+
+## M4e 交付紀錄
+
+- 已完成：總線（`add_bus`）、音軌輸出到總線或總輸出（`set_track_output`，可 Undo、存檔），拒絕迴圈；刪除總線時音軌改送總輸出、Undo 送回；Mix 工作區的 BUS 通道、輸出選單與「+ Bus」。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、115 個測試（含 3 個總線測試：離線渲染確認總線推桿與靜音作用在總和上、獨奏、迴圈與不合法的目的地被拒絕、刪除總線與 Undo、存檔重開、上方插入音軌後路由不變）、冒烟測試（Mix 按「+ Bus」、用輸出選單把音軌送到總線是一個 Undo 步驟、總線的選單不列出自己、Undo／Redo、截圖）。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：Aux Send（一條音軌同時送一部分到總線）、側鏈、總線資料夾（把音軌收合在總線下）、拖曳排序通道。
+
+## M5a 交付紀錄
+
+- 已完成：新模組 `core/analysis`（純 C++20，無第三方程式碼）：`estimateTempo`（頻譜通量起音包絡＋自相關，70–180 BPM 可調範圍、信心度、取消、只分析開頭 N 秒）與 `estimateKey`（頻譜峰色度＋Krumhansl–Kessler 24 調輪廓）。詳見 docs/AUDIO_ANALYSIS.md。
+- 驗證方式：雲端 Linux 編譯、129 個 ctest 測試（合併 M4e 後的 main 加上 14 個分析測試，測試音訊全部是程式合成的節拍器、鼓組、和弦進行）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。真實歌曲的準確度尚未評估。
+- 刻意未做（M5b）：介面上分析選取的片段、把偵測到的速度設為專案速度、背景工作與進度、結果存進專案。
+
+## M5b 交付紀錄
+
+- 已完成：AI Studio 工作區的「Music Analysis」面板（每個音訊片段的速度與調性、Analyse／Again、Analyse All、Use Tempo 提供偵測值、兩倍、一半）；Edit > Analyse Tempo & Key（Ctrl+Shift+A）；背景分析執行緒 `ClipAnalyser`；`engine::decodeMonoAudio`；`analysis::ClipAnalysisStore`。改專案速度走 `SetTempoCommand`，一個 Undo 步驟。詳見 docs/AUDIO_ANALYSIS.md。
+- 驗證方式：雲端 Linux 編譯、133 個測試（M4e 的 115 個＋14 個分析＋1 個結果存放＋3 個讀檔與讀檔後分析）、冒煙測試（見 AUDIO_ANALYSIS.md）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用；真實歌曲的準確度尚未評估。
+- 刻意未做：把結果存進專案、分析 MIDI 片段、調性中途改變、依分析結果自動對齊片段（拉伸）、進度百分比。
