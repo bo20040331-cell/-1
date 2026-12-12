@@ -16,8 +16,8 @@
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M4c | Automation | 未開始 |
+| **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M4d | VST3 掃描與載入 | 未開始 |
 | M4e | Bus 路由 | 未開始 |
 | M5 | AI Integration（MVP 只做本機 BPM／Key 分析） | 未開始 |
@@ -103,3 +103,9 @@
 - 已完成：每條音軌的效果器插入鏈（EQ、Compressor、Reverb、Delay，Tracktion 自帶插件）；`add_effect`、`remove_effect`、`set_effect_parameter`、`set_effect_enabled`（可 Undo、存檔）；Mix 工作區的「+ FX」、效果器按鈕與設定面板。詳見 docs/AUDIO_ENGINE.md。
 - 驗證方式：雲端 Linux 編譯、102 個測試（含 5 個效果器測試：離線渲染確認 Reverb 與 Bypass、Delay 長度真的改變延遲時間；播放中改 Delay 長度；存檔重開；刪除音軌再 Undo）、冒烟測試（Mix 工作區新增 EQ 與 Reverb、用滑鼠轉 Room Size 旋鈕是一個 Undo 步驟、Bypass、Remove 與 Undo、截圖）。尚未在開發者的 Windows 電腦上實機試用（聲音好不好聽只能實機聽）。
 - 刻意未做：拖曳調整效果器順序、預設集（presets）、效果器的圖形介面（EQ 曲線等）、總輸出上的效果器、外部插件（M4d）。
+
+## M4c 交付紀錄
+
+- 已完成：音軌音量、聲像與效果器參數的 Automation 曲線；`set_automation`（可 Undo、存檔）；Arrange 下方的 Automation 編輯器（點擊新增、拖動、雙擊刪除）。詳見 docs/AUDIO_ENGINE.md。
+- 驗證方式：雲端 Linux 編譯、108 個測試（含 3 個 Automation 測試：離線渲染確認音量曲線改變不同時間的音量、聲像曲線讓左右聲道依時間改變、效果器參數跟著曲線；4096 點可以、4097 點被拒絕；存檔重開與刪除音軌再 Undo 後聲音和存檔前一樣）、冒烟測試（用合成的滑鼠事件直接送給曲線元件：新增兩點、拖動一點、拖過相鄰點時停在相鄰點、雙擊刪除，每個都是一個 Undo 步驟，Undo／Redo、換參數、截圖；這不經過作業系統的滑鼠輸入與 JUCE 的事件分派，真實操作要在 Windows 實機確認）。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：曲線形狀（只有直線連接）、多選與複製貼上點、隨片段移動的 Automation、錄製 Automation（播放中轉推桿寫入）、總輸出的 Automation。

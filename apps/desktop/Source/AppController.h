@@ -96,6 +96,15 @@ public:
     /** M4b: track effects, each through its command (undoable). A knob drag
         (beginFaderDrag) is one undo step. */
     core::Result addEffect (engine::TrackId, engine::EffectKind);
+
+    /** M4c: the automation editor below Arrange. setAutomation replaces the
+        curve of a parameter ("<effectId>:<parameterId>") through one
+        SetAutomationCommand (undoable). */
+    void showAutomation (engine::TrackId);
+    void closeAutomation();
+    void chooseAutomationParameter (const juce::String& key);
+    core::Result setAutomation (engine::TrackId, const juce::String& key, const std::vector<AutomationContent::Point>&,
+                                const juce::String& description = "Edit Automation");
     core::Result removeEffect (engine::TrackId, engine::EffectId);
     core::Result setEffectEnabled (engine::TrackId, engine::EffectId, bool enabled);
     core::Result setEffectParameter (engine::TrackId, engine::EffectId, const std::string& parameterId, float value);
@@ -252,8 +261,11 @@ private:
     int recordingInput = 0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
+    engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)
+    juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
     PianoRollContent makePianoRollContent() const;
     MixContent makeMixContent() const;
+    AutomationContent makeAutomationContent();
     void updateMeters();
 
     project::Autosave* autosave = nullptr;

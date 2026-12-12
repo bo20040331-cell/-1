@@ -36,6 +36,7 @@ if(AURORA_BUILD_APP)
         engine/MidiTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
+        engine/AutomationTests.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
