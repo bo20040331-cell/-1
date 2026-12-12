@@ -97,4 +97,4 @@ MySong.aurora/
 
 定期備份（`backups/`）、重新定位遺失的聲音檔。
 
-（M4 起，效果器、Automation 曲線與外部 VST3 插件的完整狀態都存在 `edit.tracktionedit` 裡，由 Tracktion 讀寫；插件沒安裝時狀態原封不動保留。）
+（M4 起，效果器、Automation 曲線與外部 VST3 插件的完整狀態都存在 `edit.tracktionedit` 裡，由 Tracktion 讀寫；插件沒安裝時狀態原封不動保留。M4e 的總線是帶 `auroraBus` 屬性的音軌，音軌的輸出目的地由 Tracktion 以「第幾條音軌」記在音軌的 `OUTPUTDEVICES` 裡，存檔時依當下順序重寫。）
