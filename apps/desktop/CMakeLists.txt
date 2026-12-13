@@ -81,7 +81,11 @@ endif()
 
 # M6c: aurora-mcp (the program AI apps start to reach AURORA over MCP) goes
 # next to AURORA, where "Copy setup" in AI Studio expects it.
-add_dependencies(AuroraDesktop aurora_mcp)
-add_custom_command(TARGET AuroraDesktop POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:aurora_mcp> $<TARGET_FILE_DIR:AuroraDesktop>
-    VERBATIM)
+# Not on iPadOS: apps there cannot start other programs, so no AI app can
+# start aurora-mcp (and the iOS build of it is an app bundle, not a file).
+if(TARGET aurora_mcp)
+    add_dependencies(AuroraDesktop aurora_mcp)
+    add_custom_command(TARGET AuroraDesktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:aurora_mcp> $<TARGET_FILE_DIR:AuroraDesktop>
+        VERBATIM)
+endif()
