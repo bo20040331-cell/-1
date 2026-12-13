@@ -3,6 +3,7 @@
 
 #include "aurora/core/Result.h"
 
+#include <optional>
 #include <string>
 
 namespace aurora::project
@@ -16,6 +17,15 @@ struct TimeSignature
     friend bool operator== (const TimeSignature&, const TimeSignature&) = default;
 };
 
+/** A cycle range in quarter-note beats from the beginning of the project. */
+struct LoopRange
+{
+    double startBeat = 0.0;
+    double endBeat = 16.0;
+
+    friend bool operator== (const LoopRange&, const LoopRange&) = default;
+};
+
 /** Project-wide settings stored in project.json. */
 struct ProjectSettings
 {
@@ -23,6 +33,8 @@ struct ProjectSettings
     double        tempoBpm = 120.0;
     TimeSignature timeSignature;
     int           sampleRate = 48000;
+    std::optional<LoopRange> loopRange;
+    bool loopEnabled = false;
 
     friend bool operator== (const ProjectSettings&, const ProjectSettings&) = default;
 };
@@ -40,6 +52,9 @@ namespace limits
 core::Result validateName (const std::string&);
 core::Result validateTempo (double bpm);
 core::Result validateTimeSignature (TimeSignature);
+core::Result validateLoopRange (LoopRange);
+/** Uses a selected beat range when provided, otherwise bars 1 through 4. */
+LoopRange defaultLoopRange (std::optional<LoopRange> selectedRange, double beatsPerBar);
 core::Result validateSampleRate (int);
 /** Checks every field; the first problem found is reported. */
 core::Result validate (const ProjectSettings&);

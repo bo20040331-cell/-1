@@ -20,6 +20,8 @@ public:
 
     std::function<void()> onPlayStopClicked;
     std::function<void()> onRecordClicked;
+    std::function<void()> onMetronomeClicked;
+    std::function<void()> onCycleClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
 
@@ -38,6 +40,8 @@ public:
 
     void setPlaying (bool);
     void setRecording (bool);
+    void setMetronomeEnabled (bool);
+    void setCycleEnabled (bool);
     bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
     void setTimeSignatureText (const juce::String&);
@@ -49,7 +53,7 @@ public:
     void resized() override;
 
 private:
-    juce::TextButton playStopButton { "Play" }, recordButton { "Rec" };
+    juce::TextButton playStopButton { "Play" }, recordButton { "Rec" }, metronomeButton { "Click" }, cycleButton { "Cycle" };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };

@@ -48,6 +48,12 @@ Result CommandBus::execute (std::unique_ptr<Command> command)
         return Result::ok();
     }
 
+    if (! command->shouldAddToHistory())
+    {
+        notifyListeners();
+        return Result::ok();
+    }
+
     Step step;
     step.description = command->getDescription();
     step.commands.push_back (std::move (command));
@@ -76,8 +82,15 @@ Result CommandBus::commitTransaction()
     auto step = std::move (*openTransaction);
     openTransaction.reset();
 
+    const bool hadCommands = ! step.commands.empty();
+    std::erase_if (step.commands, [] (const auto& command) { return ! command->shouldAddToHistory(); });
+
     if (step.commands.empty())
+    {
+        if (hadCommands)
+            notifyListeners();
         return Result::ok();   // nothing changed, no undo step
+    }
 
     pushStep (std::move (step));
     notifyListeners();
@@ -93,7 +106,7 @@ void CommandBus::rollbackTransaction()
     openTransaction.reset();
 
     const bool hadChanges = ! step.commands.empty();
-    revertAll (step);
+    revertAll (step, true);
 
     if (hadChanges)
         notifyListeners();
@@ -205,10 +218,13 @@ void CommandBus::notifyListeners()
             listener();
 }
 
-void CommandBus::revertAll (Step& step)
+void CommandBus::revertAll (Step& step, bool forTransactionRollback)
 {
     for (auto it = step.commands.rbegin(); it != step.commands.rend(); ++it)
-        (*it)->revert();
+        if (forTransactionRollback)
+            (*it)->revertForRollback();
+        else
+            (*it)->revert();
 }
 
 } // namespace aurora::commands

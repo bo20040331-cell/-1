@@ -69,7 +69,9 @@ public:
         selectAllNotesCommand,
         importMidiCommand,
         exportMidiCommand,
-        analyseClipsCommand
+        analyseClipsCommand,
+        toggleMetronomeCommand,
+        toggleCycleCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -148,6 +150,13 @@ public:
     /** Renders the project into a WAV file (File > Export WAV), at the audio
         device's sample rate (48 kHz if none), 24 bit. Stops playback. */
     core::Result exportWavFile (const juce::File&);
+
+    /** Application preference; never enters the project undo history. */
+    core::Result setMetronomeSettings (const engine::MetronomeSettings&);
+    void toggleMetronome();
+    void toggleCycle();
+    /** Ruler drag result; beat range is one SetLoopRangeCommand. */
+    core::Result setLoopRangeFromRuler (double startSeconds, double endSeconds);
 
     /** Track changes from the Arrange timeline, each through its command
         (undoable). Refused while recording (the recording adds a track itself). */
@@ -306,6 +315,7 @@ private:
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
     void togglePlayStop();
+    void persistMetronomeSettings (const engine::MetronomeSettings&);
     void exportWavWithChooser();
     void importMidiWithChooser();
     void exportMidiWithChooser();

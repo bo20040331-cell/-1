@@ -20,6 +20,14 @@ TransportBar::TransportBar()
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
     addAndMakeVisible (recordButton);
 
+    metronomeButton.setTooltip ("Toggle metronome (K)");
+    metronomeButton.onClick = [this] { if (onMetronomeClicked) onMetronomeClicked(); };
+    addAndMakeVisible (metronomeButton);
+
+    cycleButton.setTooltip ("Toggle cycle playback (C)");
+    cycleButton.onClick = [this] { if (onCycleClicked) onCycleClicked(); };
+    addAndMakeVisible (cycleButton);
+
     for (auto* caption : { &tempoCaption, &timeSigCaption, &masterCaption })
     {
         caption->setFont (juce::FontOptions (11.0f));
@@ -77,6 +85,16 @@ void TransportBar::setRecording (bool recording)
     recordButton.setToggleState (recording, juce::dontSendNotification);
 }
 
+void TransportBar::setMetronomeEnabled (bool enabled)
+{
+    metronomeButton.setToggleState (enabled, juce::dontSendNotification);
+}
+
+void TransportBar::setCycleEnabled (bool enabled)
+{
+    cycleButton.setToggleState (enabled, juce::dontSendNotification);
+}
+
 void TransportBar::setTempoText (const juce::String& bpm)
 {
     tempoValue.setText (bpm, juce::dontSendNotification);
@@ -112,6 +130,10 @@ void TransportBar::resized()
     area.removeFromLeft (6);
     recordButton.setBounds (area.removeFromLeft (80));
     area.removeFromLeft (12);
+    metronomeButton.setBounds (area.removeFromLeft (64));
+    area.removeFromLeft (4);
+    cycleButton.setBounds (area.removeFromLeft (64));
+    area.removeFromLeft (8);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);
 

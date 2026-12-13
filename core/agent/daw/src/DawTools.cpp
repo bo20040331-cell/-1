@@ -16,6 +16,92 @@ using core::Result;
 
 namespace
 {
+    class SetMetronomeCommand final : public commands::Command
+    {
+    public:
+        SetMetronomeCommand (engine::EditSession& s, bool on, std::function<Result (bool)> changed)
+            : session (s), enabled (on), onChanged (std::move (changed)) {}
+
+        std::string getName() const override { return "set_metronome"; }
+        std::string getDescription() const override { return enabled ? "Enable Metronome" : "Disable Metronome"; }
+        Result validate() const override { return Result::ok(); }
+        Result apply() override
+        {
+            oldEnabled = session.getMetronomeSettings().enabled;
+            return change (enabled);
+        }
+        void revert() override {} // Preferences are not in project Undo history.
+        void revertForRollback() override { (void) change (oldEnabled); }
+        bool shouldAddToHistory() const noexcept override { return false; }
+
+    private:
+        Result change (bool on)
+        {
+            if (onChanged)
+                return onChanged (on);
+            auto settings = session.getMetronomeSettings();
+            settings.enabled = on;
+            return session.setMetronomeSettings (settings);
+        }
+
+        engine::EditSession& session;
+        bool enabled = false, oldEnabled = false;
+        std::function<Result (bool)> onChanged;
+    };
+
+    class SetLoopCommand final : public commands::Command
+    {
+    public:
+        SetLoopCommand (engine::EditSession& s, project::ProjectDocument& d,
+                        std::optional<project::LoopRange> range, std::optional<bool> on)
+            : session (s), document (d), requestedRange (range), requestedEnabled (on) {}
+
+        std::string getName() const override { return "set_loop_range"; }
+        std::string getDescription() const override { return "Set Cycle"; }
+        Result validate() const override
+        {
+            if (requestedRange)
+                if (auto r = project::validateLoopRange (*requestedRange); r.failed())
+                    return r;
+            const bool enable = requestedEnabled.value_or (requestedRange.has_value() || document.getSettings().loopEnabled);
+            if (enable && ! (requestedRange || document.getSettings().loopRange))
+                return Result::fail ("Set a cycle range before enabling Cycle");
+            return Result::ok();
+        }
+        Result apply() override
+        {
+            auto& settings = document.getSettingsForCommands();
+            oldRange = settings.loopRange;
+            oldEnabled = settings.loopEnabled;
+            if (requestedRange)
+            {
+                rangeCommand = std::make_unique<project::SetLoopRangeCommand> (settings, *requestedRange);
+                if (auto r = rangeCommand->validate(); r.failed())
+                    return r;
+                if (auto r = rangeCommand->apply(); r.failed())
+                    return r;
+            }
+            const bool enable = requestedEnabled.value_or (requestedRange.has_value() || settings.loopEnabled);
+            return document.setLoopEnabled (enable);
+        }
+        void revert() override
+        {
+            if (rangeCommand)
+                rangeCommand->revert();
+            (void) document.setLoopEnabled (oldEnabled);
+        }
+        void revertForRollback() override { revert(); }
+        bool shouldAddToHistory() const noexcept override { return requestedRange.has_value(); }
+
+    private:
+        engine::EditSession& session;
+        project::ProjectDocument& document;
+        std::optional<project::LoopRange> requestedRange, oldRange;
+        std::optional<bool> requestedEnabled;
+        bool oldEnabled = false;
+        std::unique_ptr<project::SetLoopRangeCommand> rangeCommand;
+    };
+
     /** Readable numbers for AI clients: the engine stores gains as floats, so 0 dB can read back as -2.4e-7. */
     double roundToHundredths (double value)
     {
@@ -97,7 +183,8 @@ Result resolveTrack (const engine::EditSession& session, const Json& args, engin
     return Result::fail ("No track given");
 }
 
-Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document)
+Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document,
+                         std::function<Result (bool)> onSetMetronomeEnabled)
 {
     std::vector<Tool> tools;
 
@@ -133,8 +220,58 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
+                       { "metronome_enabled", session.getMetronomeSettings().enabled },
+                       { "cycle_enabled", settings.loopEnabled },
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
                        { "tracks", std::move (tracks) } };
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "set_metronome";
+        t.spec.description = "Turn the application metronome on or off. Its settings are application preferences, not project edits.";
+        t.spec.parameters = { { "enabled", ParameterType::boolean, "true = on, false = off", true, std::nullopt, std::nullopt, {} } };
+        t.makeCommand = [&session, callback = std::move (onSetMetronomeEnabled)] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            command = std::make_unique<SetMetronomeCommand> (session, args.at ("enabled").get<bool>(), callback);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "set_loop";
+        t.spec.description = "Set the cycle range by inclusive bar numbers and optionally enable or disable cycle playback.";
+        t.spec.parameters = { { "start_bar", ParameterType::integer, "First bar, counting from 1", false, 1.0, std::nullopt, {} },
+                              { "end_bar", ParameterType::integer, "Last bar, inclusive", false, 1.0, std::nullopt, {} },
+                              { "enabled", ParameterType::boolean, "true = cycle on, false = cycle off (range only defaults on)", false, std::nullopt, std::nullopt, {} } };
+        t.makeCommand = [&session, &document] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const bool hasStart = args.contains ("start_bar") && ! args.at ("start_bar").is_null();
+            const bool hasEnd = args.contains ("end_bar") && ! args.at ("end_bar").is_null();
+            if (hasStart != hasEnd)
+                return Result::fail ("Give both start_bar and end_bar");
+            if (! hasStart && (! args.contains ("enabled") || args.at ("enabled").is_null()))
+                return Result::fail ("Give a bar range or an enabled value");
+
+            std::optional<project::LoopRange> range;
+            if (hasStart)
+            {
+                const auto first = args.at ("start_bar").get<int>();
+                const auto last = args.at ("end_bar").get<int>();
+                if (first < 1 || last < first)
+                    return Result::fail ("Cycle bars must be positive and end_bar must not precede start_bar");
+                const auto& signature = document.getSettings().timeSignature;
+                const auto beatsPerBar = signature.numerator * 4.0 / std::max (1, signature.denominator);
+                range = project::LoopRange { (first - 1) * beatsPerBar, last * beatsPerBar };
+            }
+            const auto enabled = args.contains ("enabled") && ! args.at ("enabled").is_null()
+                                   ? std::optional<bool> (args.at ("enabled").get<bool>()) : std::nullopt;
+            command = std::make_unique<SetLoopCommand> (session, document, range, enabled);
             return Result::ok();
         };
         tools.push_back (std::move (t));

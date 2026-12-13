@@ -53,7 +53,7 @@ TEST_CASE ("project.json has the documented shape", "[project][format]")
 
     const auto text = ProjectFile::toJson (ProjectSettings {});
     CHECK (text.find ("\"format\": \"aurora-project\"") != std::string::npos);
-    CHECK (text.find ("\"version\": 2") != std::string::npos);
+    CHECK (text.find ("\"version\": 3") != std::string::npos);
     CHECK (text.find ("\"time_signature\"") != std::string::npos);
 }
 
@@ -79,11 +79,43 @@ TEST_CASE ("Invalid project.json is rejected with a reason", "[project][format]"
     CHECK (errorFor ("[]").find ("JSON object") != std::string::npos);
     CHECK (errorFor (R"({"format":"other","version":1})").find ("Not an AURORA project") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project"})").find ("version") != std::string::npos);
-    CHECK (errorFor (R"({"format":"aurora-project","version":3,"project":{}})").find ("newer AURORA") != std::string::npos);
+    CHECK (errorFor (R"({"format":"aurora-project","version":4,"project":{}})").find ("newer AURORA") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1})").find ("\"project\"") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"time_signature":[4,4]}})").find ("tempo") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4]}})").find ("time_signature") != std::string::npos);
     CHECK (errorFor (R"({"format":"aurora-project","version":1,"project":{"name":"a","sample_rate":48000,"tempo":5,"time_signature":[4,4]}})").find ("Tempo must be") != std::string::npos);
+}
+
+TEST_CASE ("Cycle range is serialized and version 2 projects migrate with cycling off", "[project][format]")
+{
+    auto settings = sample();
+    settings.loopRange = LoopRange { 16.0, 32.0 };
+    settings.loopEnabled = true;
+    const auto loaded = ProjectFile::fromJson (ProjectFile::toJson (settings));
+    REQUIRE (loaded);
+    CHECK (*loaded.settings == settings);
+    CHECK (ProjectFile::toJson (settings).find ("\"start_beat\": 16") != std::string::npos);
+
+    const auto old = ProjectFile::fromJson (R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":120,"time_signature":[4,4]}})");
+    REQUIRE (old);
+    CHECK_FALSE (old.settings->loopEnabled);
+    CHECK_FALSE (old.settings->loopRange.has_value());
+    CHECK (old.fileVersion == 2);
+}
+
+TEST_CASE ("ProjectDocument saves and reloads cycle range and enabled state", "[project][document][cycle]")
+{
+    TempDir dir;
+    ProjectDocument document;
+    REQUIRE (document.execute (std::make_unique<SetLoopRangeCommand> (document.getSettingsForCommands(), LoopRange { 8.0, 24.0 })));
+    REQUIRE (document.execute (std::make_unique<SetLoopEnabledCommand> (document, true)));
+    REQUIRE (document.saveAs (dir.path / "Cycle Song"));
+
+    ProjectDocument reopened;
+    REQUIRE (reopened.open (dir.path / "Cycle Song.aurora"));
+    CHECK (reopened.getSettings().loopRange == LoopRange { 8.0, 24.0 });
+    CHECK (reopened.getSettings().loopEnabled);
+    CHECK_FALSE (reopened.hasUnsavedChanges());
 }
 
 TEST_CASE ("Saving and loading a project folder", "[project][format][file]")

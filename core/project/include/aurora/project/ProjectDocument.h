@@ -33,6 +33,9 @@ public:
     /** Mutable access for constructing commands. Do not modify it directly. */
     ProjectSettings& getSettingsForCommands() noexcept   { return settings; }
 
+    /** Changes the saved cycle on/off state without adding an undo step. */
+    core::Result setLoopEnabled (bool enabled);
+
     commands::CommandBus& getCommandBus() noexcept       { return bus; }
     core::Result execute (std::unique_ptr<commands::Command> c) { return bus.execute (std::move (c)); }
 
@@ -91,6 +94,7 @@ private:
     std::optional<std::filesystem::path> folder;
     ProjectContent* content = nullptr;
     commands::CommandBus::HistoryPosition savedPosition = 0;
+    bool savedLoopEnabled = false;
     bool recoveredUnsaved = false;   ///< opened from an autosave: unsaved until the next save
     std::vector<Listener> listeners;
 };

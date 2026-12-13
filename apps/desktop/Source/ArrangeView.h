@@ -53,6 +53,8 @@ struct TimelineContent
     std::vector<Clip> clips;
     double tempoBpm = 120.0;
     int beatsPerBar = 4, beatUnit = 4;
+    std::optional<std::pair<double, double>> loopRangeSeconds;
+    bool loopEnabled = false;
 
     bool operator== (const TimelineContent&) const;
 };
@@ -112,6 +114,8 @@ public:
     std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
+    /** The cycle range was drawn, moved or resized on the ruler. */
+    std::function<void (double startSeconds, double endSeconds)> onSetLoopRange;
     /** A clip was dragged to another time and/or track. */
     std::function<void (juce::uint64 clipId, juce::uint64 trackId, double startSeconds)> onMoveClip;
     /** A clip's left or right edge was dragged. */

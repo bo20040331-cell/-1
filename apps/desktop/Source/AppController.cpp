@@ -82,6 +82,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     auto& transport = view.getTransportBar();
     transport.onPlayStopClicked = [this] { togglePlayStop(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
+    transport.onMetronomeClicked = [this] { toggleMetronome(); };
+    transport.onCycleClicked = [this] { toggleCycle(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
@@ -158,9 +160,15 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         session.setPositionSeconds (seconds);
         refreshPosition();
     };
+    arrange.onSetLoopRange = [this] (double start, double end) { (void) setLoopRangeFromRuler (start, end); };
 
     // M6b: the AI assistant in AI Studio. Its tools build the same commands as the UI.
-    if (auto r = agent::registerDawTools (aiTools, session, document); r.failed())
+    if (auto r = agent::registerDawTools (aiTools, session, document, [this] (bool enabled)
+        {
+            auto click = session.getMetronomeSettings();
+            click.enabled = enabled;
+            return setMetronomeSettings (click);
+        }); r.failed())
         jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
@@ -288,6 +296,8 @@ void AppController::refreshViews()
     auto& transport = view.getTransportBar();
     transport.setTempoText (project::formatTempo (s.tempoBpm));
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
+    transport.setMetronomeEnabled (session.getMetronomeSettings().enabled);
+    transport.setCycleEnabled (s.loopEnabled);
     shownAsPlaying = session.isPlaying();
     transport.setPlaying (shownAsPlaying);
     shownAsRecording = session.isRecording();
@@ -342,6 +352,10 @@ TimelineContent AppController::makeTimelineContent() const
     content.tempoBpm = s.tempoBpm;
     content.beatsPerBar = s.timeSignature.numerator;
     content.beatUnit = s.timeSignature.denominator;
+    if (s.loopRange)
+        content.loopRangeSeconds = std::pair { session.beatsToSeconds (s.loopRange->startBeat),
+                                               session.beatsToSeconds (s.loopRange->endBeat) };
+    content.loopEnabled = s.loopEnabled;
     return content;
 }
 
@@ -620,6 +634,10 @@ namespace
     }
 
     constexpr const char* mcpEnabledKey = "mcpEnabled";
+    constexpr const char* clickEnabledKey = "metronomeEnabled";
+    constexpr const char* clickGainKey = "metronomeGainDb";
+    constexpr const char* clickRecordingOnlyKey = "metronomeRecordingOnly";
+    constexpr const char* clickCountInKey = "metronomeCountInOneBar";
 }
 
 bool AppController::isMcpEnabled() const
@@ -657,8 +675,101 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
 void AppController::restoreAssistantSettings()
 {
     juce::PropertiesFile settings (assistantSettingsOptions());
+    engine::MetronomeSettings click;
+    click.enabled = settings.getBoolValue (clickEnabledKey, click.enabled);
+    click.gainDb = (float) settings.getDoubleValue (clickGainKey, click.gainDb);
+    click.recordingOnly = settings.getBoolValue (clickRecordingOnlyKey, click.recordingOnly);
+    click.countInOneBar = settings.getBoolValue (clickCountInKey, click.countInOneBar);
+    (void) session.setMetronomeSettings (click);
+    refreshViews();
     if (settings.getBoolValue (mcpEnabledKey, false))
         (void) setMcpEnabled (true, false);
+}
+
+void AppController::persistMetronomeSettings (const engine::MetronomeSettings& click)
+{
+    juce::PropertiesFile settings (assistantSettingsOptions());
+    settings.setValue (clickEnabledKey, click.enabled);
+    settings.setValue (clickGainKey, (double) click.gainDb);
+    settings.setValue (clickRecordingOnlyKey, click.recordingOnly);
+    settings.setValue (clickCountInKey, click.countInOneBar);
+    settings.saveIfNeeded();
+}
+
+core::Result AppController::setMetronomeSettings (const engine::MetronomeSettings& click)
+{
+    if (auto result = session.setMetronomeSettings (click); result.failed())
+        return result;
+    persistMetronomeSettings (click);
+    refreshViews();
+    return core::Result::ok();
+}
+
+void AppController::toggleMetronome()
+{
+    auto click = session.getMetronomeSettings();
+    click.enabled = ! click.enabled;
+    const auto result = setMetronomeSettings (click);
+    reportResult (result, click.enabled ? "Metronome on" : "Metronome off");
+}
+
+void AppController::toggleCycle()
+{
+    if (session.isRecording())
+    {
+        view.showStatusMessage ("Finish recording before changing Cycle", true);
+        return;
+    }
+
+    endMasterVolumeDrag();
+    auto& settings = document.getSettingsForCommands();
+    if (settings.loopEnabled)
+    {
+        reportResult (document.execute (std::make_unique<project::SetLoopEnabledCommand> (document, false)), "Cycle off");
+        return;
+    }
+
+    std::optional<project::LoopRange> selectedRange;
+    if (! settings.loopRange)
+    {
+        const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
+        if (const auto audio = session.findAudioClip (selected))
+            selectedRange = project::LoopRange { session.secondsToBeats (audio->startSeconds),
+                                                 session.secondsToBeats (audio->startSeconds + audio->lengthSeconds) };
+        else if (const auto midi = session.findMidiClip (selected))
+            selectedRange = project::LoopRange { session.secondsToBeats (midi->startSeconds),
+                                                 session.secondsToBeats (midi->startSeconds + midi->lengthSeconds) };
+
+        const auto& sig = settings.timeSignature;
+        const auto beatsPerBar = sig.numerator * 4.0 / std::max (1, sig.denominator);
+        const auto range = project::defaultLoopRange (selectedRange, beatsPerBar);
+        auto& bus = document.getCommandBus();
+        auto result = bus.beginTransaction ("Set Cycle Range");
+        if (result.wasOk())
+            result = document.execute (std::make_unique<project::SetLoopRangeCommand> (settings, range));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<project::SetLoopEnabledCommand> (document, true));
+        if (result.wasOk())
+            result = bus.commitTransaction();
+        else if (bus.isInTransaction())
+            bus.rollbackTransaction();
+        reportResult (result, "Cycle on");
+        return;
+    }
+
+    reportResult (document.execute (std::make_unique<project::SetLoopEnabledCommand> (document, true)), "Cycle on");
+}
+
+core::Result AppController::setLoopRangeFromRuler (double startSeconds, double endSeconds)
+{
+    if (session.isRecording())
+        return core::Result::fail ("Finish recording before changing the cycle range");
+
+    endMasterVolumeDrag();
+    project::LoopRange range { session.secondsToBeats (startSeconds), session.secondsToBeats (endSeconds) };
+    const auto result = document.execute (std::make_unique<project::SetLoopRangeCommand> (document.getSettingsForCommands(), range));
+    reportResult (result, "Cycle range changed (Ctrl+Z to undo)");
+    return result;
 }
 
 void AppController::refreshMcpState()
@@ -1158,16 +1269,24 @@ core::Result AppController::toggleRecording()
         recordingInput = 0;
 
     updateRecordingFolder();
+    const bool cycleWasEnabled = document.getSettings().loopEnabled;
+    if (cycleWasEnabled)
+        session.setLoopingForPlayback (false);
     const auto result = session.startRecording (recordingInput);
+    if (result.failed() && cycleWasEnabled)
+        session.applySettings (document.getSettings());
     refreshViews();
-    reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
-                              + "... (R or Space to stop)");
+    const auto recordingStatus = "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
+                               + (cycleWasEnabled ? "... Cycle is temporarily disabled while recording. (R or Space to stop)"
+                                                  : "... (R or Space to stop)");
+    reportResult (result, recordingStatus);
     return result;
 }
 
 core::Result AppController::finishRecording()
 {
     const auto takes = session.stopRecording();
+    session.applySettings (document.getSettings()); // restore the saved cycle and click state after recording/count-in
     if (takes.empty())
     {
         refreshViews();
@@ -1823,7 +1942,8 @@ void AppController::importAudioWithChooser()
 
 void AppController::openAudioSettings()
 {
-    showAudioSettings (session.getEngineHost().getAudioDeviceManager(), &view);
+    showAudioSettings (session.getEngineHost().getAudioDeviceManager(), session.getMetronomeSettings(),
+                       [this] (engine::MetronomeSettings settings) { (void) setMetronomeSettings (settings); }, &view);
 }
 
 //==============================================================================
@@ -2008,7 +2128,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
                          quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand });
+                         analyseClipsCommand, toggleMetronomeCommand, toggleCycleCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -2058,6 +2178,16 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case recordToggle:
             info.setInfo (session.isRecording() ? "Stop Recording" : "Record", "Record from the chosen audio input onto a new track", "Transport", 0);
             info.addDefaultKeypress ('r', 0);
+            break;
+        case toggleMetronomeCommand:
+            info.setInfo ("Metronome", "Toggle the metronome", "Transport", 0);
+            info.setTicked (session.getMetronomeSettings().enabled);
+            info.addDefaultKeypress ('k', 0);
+            break;
+        case toggleCycleCommand:
+            info.setInfo ("Cycle", "Toggle cycle playback", "Transport", 0);
+            info.setTicked (document.getSettings().loopEnabled);
+            info.addDefaultKeypress ('c', 0);
             break;
         case goToStart:
             info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
@@ -2164,6 +2294,8 @@ bool AppController::perform (const InvocationInfo& info)
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
     if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayStop(); return true; }
+    if (info.commandID == toggleMetronomeCommand) { toggleMetronome(); return true; }
+    if (info.commandID == toggleCycleCommand) { toggleCycle(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
     // while recording (Ctrl+S, Ctrl+Z, ...): finish that first so the action sees it.
@@ -2290,6 +2422,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
         case 3:
             menu.addCommandItem (&commandManager, playStop);
             menu.addCommandItem (&commandManager, recordToggle);
+            menu.addCommandItem (&commandManager, toggleMetronomeCommand);
+            menu.addCommandItem (&commandManager, toggleCycleCommand);
             menu.addCommandItem (&commandManager, goToStart);
             menu.addSeparator();
             {

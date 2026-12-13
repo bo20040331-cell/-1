@@ -200,6 +200,20 @@ TEST_CASE ("Export WAV writes the whole project with the master volume", "[engin
     CHECK (session.getAudioClips().size() == 1);
 }
 
+TEST_CASE ("Export WAV excludes the application metronome", "[engine][export][metronome]")
+{
+    TempFolder temp;
+    const auto silent = writeSineWav (temp.folder.getChildFile ("silence.wav"), 1.0, 0.0f);
+    const auto target = temp.folder.getChildFile ("click-free.wav");
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, silent)).wasOk());
+    REQUIRE (session.setMetronomeSettings ({ true, -6.0f, false, false }).wasOk());
+    REQUIRE (session.exportWav (target).wasOk());
+    CHECK (readWav (target).peak < 0.005f);
+    CHECK (session.getMetronomeSettings().enabled); // export restores the monitoring preference
+}
+
 TEST_CASE ("Export refuses an empty project and bad options without touching the target", "[engine][export]")
 {
     TempFolder temp;

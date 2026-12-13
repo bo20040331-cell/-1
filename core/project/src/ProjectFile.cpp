@@ -70,6 +70,14 @@ namespace
             fileVersion = 2;
         }
 
+        // 2 -> 3: adds an optional cycle range and its enabled state. Existing
+        // projects have no loop range and start with cycling disabled.
+        if (fileVersion == 2)
+        {
+            document["version"] = 3;
+            fileVersion = 3;
+        }
+
         if (fileVersion == currentVersion)
             return Result::ok();
 
@@ -80,15 +88,22 @@ namespace
 //==============================================================================
 std::string toJson (const ProjectSettings& s)
 {
+    json project {
+        { "name", s.name },
+        { "sample_rate", s.sampleRate },
+        { "tempo", s.tempoBpm },
+        { "time_signature", { s.timeSignature.numerator, s.timeSignature.denominator } },
+        { "loop_enabled", s.loopEnabled }
+    };
+
+    if (s.loopRange)
+        project["loop_range"] = { { "start_beat", s.loopRange->startBeat },
+                                  { "end_beat", s.loopRange->endBeat } };
+
     const json document {
         { "format", formatId },
         { "version", currentVersion },
-        { "project", {
-            { "name", s.name },
-            { "sample_rate", s.sampleRate },
-            { "tempo", s.tempoBpm },
-            { "time_signature", { s.timeSignature.numerator, s.timeSignature.denominator } }
-        } }
+        { "project", std::move (project) }
     };
 
     // Invalid UTF-8 in the name is replaced instead of throwing, so saving never crashes.
@@ -149,6 +164,25 @@ LoadResult fromJson (std::string_view text)
     s.sampleRate = *sampleRate;
     s.tempoBpm = *tempo;
     s.timeSignature = { *numerator, *denominator };
+
+    if (const auto enabled = p.find ("loop_enabled"); enabled != p.end())
+    {
+        if (! enabled->is_boolean())
+            return failure ("Invalid \"project.loop_enabled\"");
+        s.loopEnabled = enabled->get<bool>();
+    }
+
+    if (const auto loop = p.find ("loop_range"); loop != p.end())
+    {
+        if (! loop->is_object())
+            return failure ("Invalid \"project.loop_range\"");
+
+        const auto start = getField<double> (*loop, "start_beat");
+        const auto end = getField<double> (*loop, "end_beat");
+        if (! start || ! end)
+            return failure ("Invalid \"project.loop_range\" (expected start_beat and end_beat)");
+        s.loopRange = LoopRange { *start, *end };
+    }
 
     if (auto r = validate (s); r.failed())
         return failure (r.getError());
