@@ -22,7 +22,7 @@
 | **M4e** | Bus 路由：總線、音軌輸出選擇 | 完成，已合併（PR #24）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M5** | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | 完成，已合併（M5a PR #11、M5b PR #25，皆經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 進行中（PR #12，已經 Codex 審查並修正）；M6b～M6e 已寫好並經 Codex 審查修正，依序開 PR；尚未在開發者的 Windows 電腦上實機試用 |
-| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI）；M7c：iPad 版可編譯並打包未簽章 .ipa（只在 CI） | M7a–M7c 進行中；尚未在開發者的 Windows 電腦上實機試用 |
+| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI）；M7c：iPad 版可編譯並打包未簽章 .ipa（只在 CI）；M7d：修復 iPad 編譯並提供免費側載步驟 | M7a–M7d 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
 
@@ -151,3 +151,9 @@
 - 已完成：CMake 預設 `ios`（Xcode、iPadOS 16.0 以上、arm64 實機、未簽章、不建測試）；同一個 App 在 iOS 上只支援 iPad、橫向全螢幕、麥克風權限說明、「檔案」App 可存取文件資料夾；`packaging/ios/make-ipa.sh` 打包未簽章的 `AURORA-<版本>-iPadOS-unsigned.ipa`；新的 CI `.github/workflows/ios.yml` 編譯、檢查 Info.plist（實機版本、只限 iPad）後上傳 .ipa。沒有改任何 C++ 程式碼。
 - 驗證方式：只在 GitHub Actions 的 macOS runner 上編譯，結果以 PR 頁面的 iPadOS CI 為準。**沒有人在 iPad 上安裝或執行過**；未簽章的 .ipa 需要開發者用自己的 Apple ID 簽章才能安裝（見 docs/BUILD_IPADOS.md）。
 - 刻意未做：觸控介面、AVAudioSession 中斷與背景處理、AUv3 插件宿主、簽章與上架。
+
+## M7d 交付紀錄
+
+- 已完成：iOS 建置關閉 JUCE VST3 插件宿主；iOS 不編譯或啟動插件掃描子進程，Mix 工作區的插件選項會顯示為不可用；新增免費側載中文步驟（docs/INSTALL_IPAD.md），並從 README 與 iPadOS 建置文件連結到該指南。
+- 驗證方式：iPadOS 只能由 GitHub Actions 的 iPadOS build check 編譯；這次變更的 CI 建置結果以該分支的 workflow 執行紀錄為準。**只做 CI 編譯，沒有在 iPad 上安裝或測試。**
+- 刻意未做：觸控介面、AUv3 插件宿主，以及 iPad 實機測試。

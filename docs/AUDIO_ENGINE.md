@@ -67,7 +67,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 ## 外部插件 VST3（M4d）
 
-- 開啟 JUCE 的 VST3 主機功能（`JUCE_PLUGINHOST_VST3=1`）。VST3 SDK 隨 JUCE 附帶，採 GPLv3 授權選項（與 AGPLv3 相容，見 docs/THIRD_PARTY_LICENSES.md）。目前只支援 VST3 效果器；樂器插件、macOS 的 Audio Unit 之後再做。
+- 在 Windows／macOS 開啟 JUCE 的 VST3 主機功能（`JUCE_PLUGINHOST_VST3=1`）；iOS 設為 `0`，因為 iPad 不支援 VST3。VST3 SDK 隨 JUCE 附帶，採 GPLv3 授權選項（與 AGPLv3 相容，見 docs/THIRD_PARTY_LICENSES.md）。桌面版目前只支援 VST3 效果器；樂器插件、macOS 的 Audio Unit 之後再做。
 - 掃描（`EngineHost::scanForPlugins`）：在指定資料夾（預設是系統的標準 VST3 資料夾，`getDefaultPluginFolders`）與子資料夾裡找 VST3，加入 Tracktion 的已知插件清單；清單存在設定檔裡，下次啟動還在。檔案已不存在的插件會從清單移除。桌面程式在背景執行緒掃描，並讓 Tracktion 在**另一個行程**裡載入每個插件（AURORA.exe 以特殊命令列再啟動一次，`EngineHost::runPluginScanProcess`），所以掃描時當掉的插件不會讓 AURORA 當掉，只會列為「無法載入」。可以取消（關閉 AURORA 時會取消）。掃描前先試著啟動一次這個掃描行程；啟動不了（例如被防毒軟體擋住）就不掃描並顯示原因，不會退回在 AURORA 裡面掃描（Tracktion 預設會退回）。限制：掃描中途掃描行程當掉後若無法重新啟動，Tracktion 仍可能在 AURORA 裡掃描下一個插件。
 - 測試與冒煙測試各用自己的設定資料夾（`EngineHost::Options::applicationName`），不會把測試插件加進使用者的清單。
 - 載入（`EditSession::insertPluginEffect`，命令 `AddEffectCommand` 的插件版本，名稱仍是 `add_effect`）：放在效果器鏈裡，和內建效果器一樣可以移除、Bypass、改參數、Automation、Undo／Redo。參數是插件自己公開的參數（數值 0～1，顯示文字由插件提供），Tracktion 另加 Dry／Wet 兩個音量。

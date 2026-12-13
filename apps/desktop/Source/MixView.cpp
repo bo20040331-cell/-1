@@ -109,6 +109,7 @@ public:
                 menu.addItem (4, "Delay");
                 menu.addSeparator();
 
+#if JUCE_PLUGINHOST_VST3
                 // M4d: VST3 effect plug-ins, by manufacturer.
                 const auto plugins = owner.content.plugins;
                 juce::PopupMenu pluginMenu;
@@ -122,6 +123,10 @@ public:
                     pluginMenu.addItem (-1, "(none found: scan first)", false);
                 menu.addSubMenu ("Plug-ins", pluginMenu);
                 menu.addItem (scanItem, "Scan for Plug-ins...");
+#else
+                const auto plugins = owner.content.plugins;
+                menu.addItem (-1, "Plug-ins (not available on this device)", false);
+#endif
 
                 const auto track = strip.trackId;
                 juce::Component::SafePointer<MixView> view (&owner);

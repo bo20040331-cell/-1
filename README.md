@@ -32,6 +32,7 @@ ctest --preset windows-release
 - [docs/ROADMAP.md](docs/ROADMAP.md)：里程碑
 - [docs/PROJECT_FORMAT.md](docs/PROJECT_FORMAT.md)：.aurora 專案格式
 - [docs/BUILD_MACOS.md](docs/BUILD_MACOS.md)、[docs/BUILD_IPADOS.md](docs/BUILD_IPADOS.md)：其他平台狀態
+- [docs/INSTALL_IPAD.md](docs/INSTALL_IPAD.md)：免費側載 AURORA 到 iPad
 - [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md)：第三方授權
 
 ## 授權

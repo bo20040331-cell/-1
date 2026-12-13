@@ -1,6 +1,8 @@
 # iPadOS 建置
 
-> **狀態（M7c）：只在 CI 確認「可以編譯成 iPad 版（arm64 實機版本、未簽章）並打包成 .ipa」。** 沒有人在 iPad 上安裝或執行過 AURORA；介面仍是桌面版的介面（滑鼠與鍵盤操作），觸控介面尚未開始。
+免費側載到 iPad 的步驟請見[《在 iPad 上安裝 AURORA》](INSTALL_IPAD.md)。
+
+> **狀態（M7d）：iPad 版只以 GitHub Actions 編譯並打包未簽章的 .ipa；本分支的建置結果以 iPadOS build check 執行紀錄為準。** 沒有人在 iPad 上安裝或執行過 AURORA；介面仍是桌面版的介面（滑鼠與鍵盤操作），觸控介面尚未開始。iPad 不支援 VST3，插件選單會顯示為不可用。
 
 ## CI
 

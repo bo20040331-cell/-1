@@ -71,7 +71,7 @@ ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）�
 | HarfBuzz（juce_graphics） | Old MIT | 是 | 是 |
 | SheenBidi（juce_graphics） | Apache-2.0 | 是 | 是（Apache-2.0 與 GPLv3/AGPLv3 相容） |
 | LV2 SDK 與相關函式庫（juce_audio_processors） | ISC | 原始檔會編譯，但 `JUCE_PLUGINHOST_LV2` 未開啟，無實際功能 | 是 |
-| VST3 SDK（juce_audio_processors） | Steinberg VST3 License 或 GPLv3 | 是（M4d 起 `JUCE_PLUGINHOST_VST3=1`，用來載入 VST3 插件） | 是（採 GPLv3 選項；GPLv3 與 AGPLv3 可合併，見 AGPLv3 第 13 條） |
+| VST3 SDK（juce_audio_processors） | Steinberg VST3 License 或 GPLv3 | 是（Windows／macOS 的 M4d 起 `JUCE_PLUGINHOST_VST3=1`，用來載入 VST3 插件；iOS 設為 `0`） | 是（採 GPLv3 選項；GPLv3 與 AGPLv3 可合併，見 AGPLv3 第 13 條） |
 | Oboe、AudioUnitSDK、AAX、GLEW/Mesa、CHOC＋QuickJS（juce_javascript）、Box2D、pslextensions | 各自授權 | 否（所屬模組或平台未使用） | 不適用（未散布） |
 
 ## 版本選擇說明

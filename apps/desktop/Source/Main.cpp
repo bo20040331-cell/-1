@@ -32,13 +32,15 @@ public:
     {
         // M4d: started by AURORA itself to scan plug-ins in a separate process:
         // no window, no project; it quits when the scanning AURORA goes away.
+#if JUCE_PLUGINHOST_VST3
         if (engine::EngineHost::runPluginScanProcess (commandLine))
             return;
+#endif
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
         engine::EngineHost::Options options;
-        options.scanPluginsInSeparateProcess = true;
+        options.scanPluginsInSeparateProcess = JUCE_PLUGINHOST_VST3 != 0;
         if (SmokeTest::isRequested (commandLine))
             options.applicationName = "AURORA Smoke Test";   // own settings: never adds to the user's plug-in list
         engineHost = std::make_unique<engine::EngineHost> (options);
