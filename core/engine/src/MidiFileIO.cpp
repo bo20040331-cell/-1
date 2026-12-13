@@ -116,6 +116,7 @@ Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks)
                 continue;
             MidiFileTrack track;
             track.name = name;
+            track.channel = channel;
             if (channels.size() > 1)
                 track.name = (name.empty() ? std::string ("Channel") : name + " ch") + " " + std::to_string (channel);
             track.notes = notes;

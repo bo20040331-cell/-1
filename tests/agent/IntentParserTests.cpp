@@ -29,7 +29,7 @@ namespace
     {
         static const auto r = registryWith ({ "set_tempo", "set_time_signature", "rename_project", "set_master_volume",
                                               "add_track", "delete_track", "set_track_mute", "set_track_solo",
-                                              "set_track_volume", "add_effect" });
+                                              "set_track_volume", "add_effect", "set_instrument" });
         return r;
     }
 
@@ -103,6 +103,21 @@ TEST_CASE ("Parser: adding tracks", "[agent][parser]")
     requireStep (parse ("add an instrument track"), 0, "add_track", { { "kind", "instrument" } });
     CHECK (parse ("add 3 tracks").steps.size() == 3);
     CHECK_FALSE (failure ("加一百条轨").empty());   // too many at once
+}
+
+TEST_CASE ("Parser: changing a track instrument", "[agent][parser]")
+{
+    requireStep (parse ("把第二轨换成钢琴"), 0, "set_instrument", { { "track", 2 }, { "instrument", "piano" } });
+    requireStep (parse ("把第二轨换成贝斯"), 0, "set_instrument", { { "track", 2 }, { "instrument", "bass" } });
+    requireStep (parse ("把第三轨改为电钢琴"), 0, "set_instrument", { { "track", 3 }, { "instrument", "electric_piano" } });
+    requireStep (parse ("把第一轨换成鼓"), 0, "set_instrument", { { "track", 1 }, { "instrument", "drum_kit" } });
+    requireStep (parse ("把第四轨换成铺底"), 0, "set_instrument", { { "track", 4 }, { "instrument", "pad" } });
+    requireStep (parse ("set track 2 to bass"), 0, "set_instrument", { { "track", 2 }, { "instrument", "bass" } });
+    requireStep (parse ("change track 3 to electric piano"), 0, "set_instrument", { { "track", 3 }, { "instrument", "electric_piano" } });
+    requireStep (parse ("set track 2 to lead"), 0, "set_instrument", { { "track", 2 }, { "instrument", "lead" } });
+    requireStep (parse ("switch track 1 to pluck"), 0, "set_instrument", { { "track", 1 }, { "instrument", "pluck" } });
+    requireStep (parse ("set track 1 to drum kit"), 0, "set_instrument", { { "track", 1 }, { "instrument", "drum_kit" } });
+    CHECK (failure ("set track 2 to bass", registryWith ({ "set_track_mute" })).find ("instrument") != std::string::npos);
 }
 
 TEST_CASE ("Parser: master and track volume", "[agent][parser]")

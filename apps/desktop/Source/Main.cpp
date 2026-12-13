@@ -332,6 +332,10 @@ private:
                 check (commands.invokeDirectly (AppController::addInstrumentTrackCommand, false)
                          && arrange.getContent().tracks.size() == 1 && arrange.getContent().tracks[0].instrument, "Add Instrument Track (Ctrl+Shift+T)");
                 const auto track = arrange.getContent().tracks.at (0).trackId;
+                check (controller->setInstrument (track, engine::InstrumentPreset::bass).wasOk()
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Bass", "switch the instrument preset");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Piano", "undo the instrument preset");
                 arrange.onCreateMidiClip (track, 0.0);   // as a double-click in the first bar reports it
                 check (editSession->getMidiClips().size() == 1 && editSession->getMidiClips()[0].startSeconds < 0.001
                          && arrange.getContent().clips.size() == 1 && arrange.getContent().clips[0].midi, "create a one-bar MIDI clip");
@@ -438,6 +442,25 @@ private:
                            "import MIDI as a new instrument track");
                     check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
                            "undo Import MIDI in one step");
+
+                    const auto drumMidiFile = getSmokeTestFolder().getChildFile ("drums-channel-10.mid");
+                    juce::MidiFile drumMidi;
+                    drumMidi.setTicksPerQuarterNote (960);
+                    juce::MidiMessageSequence drumSequence;
+                    drumSequence.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0.0);
+                    drumSequence.addEvent (juce::MidiMessage::noteOff (10, 36), 240.0);
+                    drumSequence.addEvent (juce::MidiMessage::endOfTrack(), 960.0);
+                    drumMidi.addTrack (drumSequence);
+                    {
+                        juce::FileOutputStream out (drumMidiFile);
+                        check (out.openedOk() && drumMidi.writeTo (out, 0), "write channel 10 MIDI fixture");
+                    }
+                    check (controller->importMidiFile (drumMidiFile).wasOk()
+                             && editSession->getAudioTracks().size() == 2
+                             && editSession->getAudioTracks()[1].instrumentPreset == "Drum Kit",
+                           "MIDI channel 10 imports as Drum Kit");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo channel 10 MIDI import in one step");
 
                     // The same file dropped onto Arrange below the tracks, as the OS delivers a drop.
                     const juce::StringArray dropped { midiFile.getFullPathName() };

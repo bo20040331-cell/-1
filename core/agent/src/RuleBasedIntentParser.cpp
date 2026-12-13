@@ -410,6 +410,7 @@ namespace
         Result parse (std::vector<PlanStep>& steps)
         {
             if (isRename())         return rename (steps);
+            if (isSetInstrument()) return setInstrument (steps);
             if (isTimeSignature())  return timeSignature (steps);
             if (isTempo())          return tempo (steps);
             if (isMasterVolume())   return masterVolume (steps);
@@ -472,6 +473,76 @@ namespace
 
         /** A value after `from`, skipping the track reference. */
         std::optional<FoundNumber> valueAfter (std::size_t from) const   { return findNumber (s, from); }
+
+        struct InstrumentWord
+        {
+            std::string_view word;
+            std::string_view id;
+            std::string_view display;
+            bool english = false;
+        };
+
+        std::optional<InstrumentWord> findInstrumentWord() const
+        {
+            // Longer aliases come first so "electric piano" is not read as "piano".
+            static constexpr InstrumentWord words[] = {
+                { "electric piano", "electric_piano", "Electric Piano", true },
+                { "electric_piano", "electric_piano", "Electric Piano", true },
+                { "epiano", "electric_piano", "Electric Piano", true },
+                { "电钢琴", "electric_piano", "Electric Piano" },
+                { "电钢", "electric_piano", "Electric Piano" },
+                { "drum kit", "drum_kit", "Drum Kit", true },
+                { "drum_kit", "drum_kit", "Drum Kit", true },
+                { "drums", "drum_kit", "Drum Kit", true },
+                { "鼓组", "drum_kit", "Drum Kit" },
+                { "架子鼓", "drum_kit", "Drum Kit" },
+                { "钢琴", "piano", "Piano" },
+                { "piano", "piano", "Piano", true },
+                { "贝斯", "bass", "Bass" },
+                { "低音", "bass", "Bass" },
+                { "bass", "bass", "Bass", true },
+                { "铺底", "pad", "Pad" },
+                { "弦垫", "pad", "Pad" },
+                { "pad", "pad", "Pad", true },
+                { "主音", "lead", "Lead" },
+                { "lead", "lead", "Lead", true },
+                { "拨弦", "pluck", "Pluck" },
+                { "弹拨", "pluck", "Pluck" },
+                { "pluck", "pluck", "Pluck", true },
+                { "drum", "drum_kit", "Drum Kit", true },
+                { "鼓", "drum_kit", "Drum Kit" }
+            };
+
+            for (const auto& word : words)
+                if (word.english ? containsWord (s, word.word) : s.find (word.word) != std::string::npos)
+                    return word;
+            return std::nullopt;
+        }
+
+        bool isSetInstrument() const
+        {
+            return findInstrumentWord().has_value()
+                && (containsAny (s, { "换成", "换为", "改成", "改为", "设置为", "设为", "变成" })
+                    || containsAnyWord (s, { "set", "change", "switch" }));
+        }
+
+        Result setInstrument (std::vector<PlanStep>& steps) const
+        {
+            if (auto r = needsTool ("set_instrument", "更换乐器音色", "change the instrument"); r.failed())
+                return r;
+
+            std::optional<TrackReference> ref;
+            if (auto r = needTrack (ref); r.failed())
+                return r;
+
+            const auto preset = *findInstrumentWord();
+            Json args = ref->arguments;
+            args["instrument"] = std::string (preset.id);
+            steps.push_back ({ "set_instrument", args,
+                               say ("把" + ref->zh + "换成" + std::string (preset.display),
+                                    "Set " + ref->en + " to " + std::string (preset.display)) });
+            return Result::ok();
+        }
 
         enum class Direction { none, up, down };
 

@@ -124,6 +124,7 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 tracks.push_back ({ { "track", ++number },
                                     { "name", track.name },
                                     { "kind", track.instrument ? "instrument" : "audio" },
+                                    { "instrument", track.instrumentPreset },
                                     { "muted", track.muted },
                                     { "solo", track.solo },
                                     { "audio_clips", audioClips[track.trackId] },
@@ -208,7 +209,7 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     {
         Tool t;
         t.spec.name = "add_track";
-        t.spec.description = "Add an empty track: \"audio\" for audio clips or \"instrument\" (built-in synth) for MIDI.";
+        t.spec.description = "Add an empty track: \"audio\" for audio clips or \"instrument\" (built-in Piano) for MIDI.";
         t.spec.parameters = { { "kind", ParameterType::string, "audio or instrument (default audio)", false, std::nullopt, std::nullopt, { "audio", "instrument" } },
                               { "position", ParameterType::integer, "Where the new track goes, 1 = top (default: at the bottom)", false, 1.0, std::nullopt, {} } };
         t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
@@ -219,6 +220,30 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                 ? args.at ("position").get<int>() - 1
                                 : -1;
             command = std::make_unique<engine::AddTrackCommand> (session, index, kind);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "set_instrument";
+        t.spec.description = "Change a MIDI track to a built-in sound: piano, electric_piano, bass, pad, lead, pluck or drum_kit.";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { "instrument", ParameterType::string, "Built-in instrument preset", true,
+                                std::nullopt, std::nullopt,
+                                { "piano", "electric_piano", "bass", "pad", "lead", "pluck", "drum_kit" } } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed())
+                return r;
+
+            const auto preset = engine::parseInstrumentPreset (args.at ("instrument").get<std::string>());
+            if (! preset)
+                return Result::fail ("Unknown built-in instrument");
+            command = std::make_unique<engine::SetInstrumentCommand> (session, track, *preset);
             return Result::ok();
         };
         tools.push_back (std::move (t));

@@ -8,6 +8,7 @@ AURORA 的 AI 助手讓使用者用一句話操作 DAW，例如「把第二軌�
 
 | 塊 | 內容 | 狀態 |
 |---|---|---|
+| M3d | 新增 `set_instrument` 工具，支援七種內建樂器與 Undo／Redo | 本地實作完成；待 CI 編譯與測試 |
 | M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 完成，已合併（PR #12） |
 | M6b | AI Studio 的助手面板（`AssistantPanel`，放在 M5 的 AIStudioView 分析面板下方）：輸入一句話 → 看步驟 → Apply／Cancel → Undo AI change | 完成，已合併（PR #26） |
 | M6c | MCP 伺服器（標準 MCP，stdio）：任何支援 MCP 的用戶端（Claude Desktop、OpenCode 等，可接免費模型）都能用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按 Apply | 完成，已合併（PR #27） |
@@ -121,8 +122,11 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 | 獨奏第三軌、只聽軌道 1、solo／unsolo track 1 | `set_track_solo` |
 | 總音量調小一點（-3 dB）、總音量調到 -6 dB、make the master quieter | `set_master_volume` |
 | 把第二軌調小聲、把第二軌音量調到 -12 | `set_track_volume`（M4 合併後才有此工具） |
+| 把第二軌換成電鋼琴、把第一軌換成鼓組 | `set_instrument`（Piano、Electric Piano、Bass、Pad、Lead、Pluck、Drum Kit；可 Undo） |
 | 給第二軌加混響／延遲／壓縮／EQ | `add_effect`（M4 合併後才有此工具） |
 | 把專案改名為「夏天」、rename the project to Summer | `rename_project` |
+
+`set_instrument` 的 AI 參數為 `track` 或 `track_name` 加上 `instrument`。穩定值為 `piano`、`electric_piano`、`bass`、`pad`、`lead`、`pluck`、`drum_kit`。規則式解析器接受中文與英文音色名稱；修改只透過 `SetInstrumentCommand` 寫入，並由 CommandBus 管理 Undo／Redo。
 
 - 軌道：「第二軌」「第 2 條軌」「軌道 2」「track 2」，或引號中的名稱（「"Vocal" 軌」、`track "Vocal"`）。中文數字一到九百九十九、「兩」、「負」都可以；「一點」「一些」「一下」不當成數字 1。
 - 「去掉／刪除 … 混響」這類**移除效果器**的說法一律拒絕，絕不會被當成刪除音軌。
