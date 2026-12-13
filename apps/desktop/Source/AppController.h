@@ -7,7 +7,10 @@
 #include "MainComponent.h"
 
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/CloudModel.h"
 #include "aurora/agent/McpServer.h"
+#include "aurora/agent/LocalModelStore.h"
+#include "aurora/agent/CloudUsageLedger.h"
 #include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
@@ -18,6 +21,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <atomic>
 #include <filesystem>
 #include <atomic>
 #include <functional>
@@ -213,6 +217,22 @@ public:
     juce::File mcpConnectionFile;
     /** The JSON to paste into an MCP client's configuration (the aurora-mcp path). */
     juce::String getMcpClientSetup() const;
+    /** M6d: when the built-in rules do not understand a request and the local
+        model is installed, previewAiRequest asks the model on a background thread
+        and the preview appears when it answers (Cancel stops it). */
+    bool isLocalModelAvailable() const;
+    void downloadOrCancelLocalModel();
+
+    /** M6e: the cloud tier, after the rules and the local model. `newApiKey`
+        empty keeps the stored key. Saved to Assistant.settings only after
+        restoreAssistantSettings (the smoke test never writes the user's settings). */
+    /** `model` empty = keep the current one; an unknown name is ignored. */
+    void setCloudSettings (bool enabled, const juce::String& newApiKey, int monthlyRequestLimit, const juce::String& model = {});
+    const agent::cloud::CloudSettings& getCloudSettings() const noexcept   { return cloudSettings; }
+    agent::cloud::CloudUsage getCloudUsage() const    { return cloudUsage->read (agent::cloud::currentMonth()); }
+    /** Where cloud requests go (the smoke test points it at a local fake). */
+    std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
+
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
@@ -375,6 +395,23 @@ private:
     std::unique_ptr<agent::McpServer> mcpServer;
     std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
+    void refreshLocalModelState();
+    void askLocalModel (const juce::String& request);
+    core::Result askCloudModel (const juce::String& request, const juce::String& why);
+    void refreshCloudState();
+    void saveCloudSettings();
+    agent::cloud::CloudSettings cloudSettings;
+    std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
+    bool cloudSettingsPersist = false;
+    void stopThinking();
+    std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
+    int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
+    std::shared_ptr<std::atomic<bool>> aiThinkingCancel;
+    std::shared_ptr<void> localPlanner;           ///< agent::LocalLlmPlanner, loaded on first use (worker thread only)
+    std::atomic<bool> localPlannerLoaded { false };   ///< what the message thread may read about localPlanner
+    std::unique_ptr<agent::LocalModelDownload> modelDownload;
+    juce::String modelDownloadStatus;
+    juce::ThreadPool aiWorker { juce::ThreadPoolOptions{}.withThreadName ("AURORA AI").withNumberOfThreads (1) };
     void showAiPreview (const juce::String& from);
     /** Tells a waiting MCP client that its change was not applied, and why. */
     void declineMcpRequest (const std::string& reason);

@@ -9,11 +9,17 @@ add_library(aurora_agent STATIC
     include/aurora/agent/Agent.h
     include/aurora/agent/RuleBasedIntentParser.h
     include/aurora/agent/McpServer.h
+    include/aurora/agent/Sha256.h
+    include/aurora/agent/LlmPlanPrompt.h
+    include/aurora/agent/CloudModel.h
     src/ToolRegistry.cpp
     src/Plan.cpp
     src/Agent.cpp
     src/RuleBasedIntentParser.cpp
-    src/McpServer.cpp)
+    src/McpServer.cpp
+    src/Sha256.cpp
+    src/LlmPlanPrompt.cpp
+    src/CloudModel.cpp)
 add_library(aurora::agent ALIAS aurora_agent)
 
 target_include_directories(aurora_agent PUBLIC include)

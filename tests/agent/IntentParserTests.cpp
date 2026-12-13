@@ -188,3 +188,20 @@ TEST_CASE ("Parser: examples it shows are understood", "[agent][parser]")
         for (const auto& example : agent::RuleBasedIntentParser::examples (chinese))
             CHECK_FALSE (parse (example).steps.empty());
 }
+
+TEST_CASE ("Parser: tells \"not understood\" apart from other failures", "[agent][parser]")
+{
+    agent::Plan plan;
+    bool notUnderstood = false;
+    const agent::RuleBasedIntentParser parser;
+
+    CHECK (parser.parse ("帮我写一首歌", allTools(), plan, notUnderstood).failed());
+    CHECK (notUnderstood);
+    CHECK (parser.parse ("把速度设为 120，然后来点爵士味", allTools(), plan, notUnderstood).failed());
+    CHECK (notUnderstood);
+
+    CHECK (parser.parse ("静音", allTools(), plan, notUnderstood).failed());   // understood, but no track named
+    CHECK_FALSE (notUnderstood);
+    CHECK (parser.parse ("把速度设为 120", allTools(), plan, notUnderstood).wasOk());
+    CHECK_FALSE (notUnderstood);
+}

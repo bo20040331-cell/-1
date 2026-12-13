@@ -3,7 +3,12 @@
 
 #include "AudioSettingsDialog.h"
 
+#include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
+#include "aurora/agent/LlmPlanPrompt.h"
+#if AURORA_HAS_LOCAL_LLM
+ #include "aurora/agent/LocalLlmPlanner.h"
+#endif
 #include "aurora/agent/RuleBasedIntentParser.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
@@ -187,6 +192,13 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
+        panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
+        refreshLocalModelState();
+        panel.onCloudChanged = [this] (bool enabled, const juce::String& key, int limit, const juce::String& model)
+        {
+            setCloudSettings (enabled, key, limit, model);
+        };
+        refreshCloudState();
         panel.onCopyMcpSetup = [this]
         {
             juce::SystemClipboard::copyTextToClipboard (getMcpClientSetup());
@@ -331,6 +343,10 @@ AppController::~AppController()
     mp3DecodeThread.reset();
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
+    if (aiThinkingCancel != nullptr)
+        *aiThinkingCancel = true;
+    modelDownload.reset();                       // cancels and waits for the download thread
+    aiWorker.removeAllJobs (true, 60000);        // a model answer in progress stops at the next token
     if (mcpSocket != nullptr)
         mcpSocket->stop();   // no MCP message arrives after this
     mcpAnswer = nullptr;
@@ -548,8 +564,24 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     aiPending = {};
     panel.clearPreview();
 
+    stopThinking();
+
     agent::Plan plan;
-    auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan);
+    bool notUnderstood = false;
+    auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan, notUnderstood);
+
+    // Three tiers (docs/AI_AGENT.md): the free rules first, then the local
+    // model, then the cloud model. The preview appears when a model answers.
+    if (result.failed() && notUnderstood && isLocalModelAvailable())
+    {
+        askLocalModel (request);
+        return core::Result::ok();
+    }
+
+    if (result.failed() && notUnderstood && cloudSettings.isUsable())
+    {
+        return askCloudModel (request, "The built-in rules don't know this one");
+    }
 
     if (result.wasOk())
         result = aiAgent->prepare (plan, aiPending);
@@ -564,11 +596,184 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     return result;
 }
 
+//==============================================================================
+// Local model (M6d)
+
+bool AppController::isLocalModelAvailable() const
+{
+   #if AURORA_HAS_LOCAL_LLM
+    return agent::isLocalModelInstalled (agent::defaultLocalModel());
+   #else
+    return false;
+   #endif
+}
+
+void AppController::stopThinking()
+{
+    ++aiRequestSerial;   // an answer still on its way is ignored
+    if (aiThinkingCancel != nullptr)
+        *aiThinkingCancel = true;
+    aiThinkingCancel = nullptr;
+    view.getWorkspaces().getAssistantPanel().setThinking (false);
+}
+
+void AppController::askLocalModel (const juce::String& request)
+{
+   #if AURORA_HAS_LOCAL_LLM
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+    agent::Json project;
+    if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+        project = nullptr;
+
+    const auto serial = ++aiRequestSerial;
+    auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
+    aiThinkingCancel = cancelFlag;
+    panel.setThinking (true);
+    panel.showMessage (! localPlannerLoaded ? "The built-in rules don't know this one; asking the local model (loading it the first time takes a while)..."
+                                               : "The built-in rules don't know this one; asking the local model...", false);
+
+    const auto text = request.toStdString();
+    const auto modelFile = agent::localModelFile (agent::defaultLocalModel());
+    std::weak_ptr<bool> alive = aliveToken;
+    auto* tools = &aiTools;
+    auto* plannerSlot = &localPlanner;
+    auto* plannerLoaded = &localPlannerLoaded;
+
+    aiWorker.addJob ([=, this]
+    {
+        agent::Plan plan;
+        core::Result result = core::Result::ok();
+
+        // localPlanner is only touched on this (single) worker thread, one job
+        // after the other; the message thread only reads localPlannerLoaded.
+        bool loadFailed = false;
+        if (*plannerSlot == nullptr)
+        {
+            std::unique_ptr<agent::LocalLlmPlanner> loaded;
+            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded);
+            if (result.wasOk())
+            {
+                *plannerSlot = std::shared_ptr<agent::LocalLlmPlanner> (std::move (loaded));
+                *plannerLoaded = true;
+            }
+            else
+            {
+                loadFailed = true;
+            }
+        }
+
+        if (result.wasOk() && ! *cancelFlag)
+            result = std::static_pointer_cast<agent::LocalLlmPlanner> (*plannerSlot)->makePlan (text, *tools, project, plan, cancelFlag.get());
+
+        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile]
+        {
+            if (alive.expired())
+                return;
+
+            if (loadFailed)
+            {
+                // A file that does not load is offered for download again.
+                agent::forgetLocalModel (modelFile);
+                refreshLocalModelState();
+            }
+
+            if (serial != aiRequestSerial)
+                return;
+
+            aiThinkingCancel = nullptr;
+            auto& p = view.getWorkspaces().getAssistantPanel();
+            p.setThinking (false);
+
+            auto r = result;
+            if (r.wasOk())
+                r = aiAgent->prepare (plan, aiPending);
+
+            if (r.failed())
+            {
+                if (cloudSettings.isUsable())
+                {
+                    (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
+                                   "The local model could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
+                    return;
+                }
+
+                p.showMessage ("Local model: " + juce::String::fromUTF8 (r.getError().c_str())
+                                   + (loadFailed ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                return;
+            }
+
+            showAiPreview ("Local model");
+        });
+    });
+   #else
+    juce::ignoreUnused (request);
+   #endif
+}
+
+void AppController::refreshLocalModelState()
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+   #if AURORA_HAS_LOCAL_LLM
+    const auto& info = agent::defaultLocalModel();
+    const auto sizeText = juce::String (static_cast<double> (info.approxBytes) / 1.0e9, 1) + " GB";
+
+    if (modelDownload != nullptr && modelDownload->isRunning())
+        panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
+    else if (isLocalModelInstalled (info))
+        panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
+                                  + "): used, on this computer, when the built-in rules don't understand.", {});
+    else
+        panel.setLocalModelState ("Local model not installed: only the built-in phrasings are understood. Free, works offline.",
+                                  "Download (" + sizeText + ")");
+   #else
+    panel.setLocalModelState ({}, {});
+   #endif
+}
+
+void AppController::downloadOrCancelLocalModel()
+{
+    if (modelDownload != nullptr && modelDownload->isRunning())
+    {
+        modelDownload->cancel();
+        return;
+    }
+
+    const auto& info = agent::defaultLocalModel();
+    modelDownload = std::make_unique<agent::LocalModelDownload> (info, agent::localModelFile (info),
+                                                                [] (std::function<void()> f) { juce::MessageManager::callAsync (std::move (f)); });
+    std::weak_ptr<bool> alive = aliveToken;
+    modelDownloadStatus = "Downloading the local model...";
+
+    modelDownload->start ([this, alive] (double progress)
+                          {
+                              if (alive.expired())
+                                  return;
+                              modelDownloadStatus = progress >= 0.0 ? "Downloading the local model: " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
+                                                                    : juce::String ("Downloading the local model...");
+                              refreshLocalModelState();
+                          },
+                          [this, alive] (core::Result result)
+                          {
+                              if (alive.expired())
+                                  return;
+                              modelDownloadStatus = {};
+                              refreshLocalModelState();
+                              view.getWorkspaces().getAssistantPanel().showMessage (
+                                  result.wasOk() ? juce::String ("The local model is ready.")
+                                                 : "Local model: " + juce::String::fromUTF8 (result.getError().c_str()),
+                                  result.failed());
+                          });
+    refreshLocalModelState();
+}
+
 void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange change, const std::string& clientName,
                                      std::function<void (const agent::ExecutionReport&)> done)
 {
     // One request at a time: a newer one replaces the one still waiting.
     declineMcpRequest ("Another request replaced it before the user decided");
+    stopThinking();
 
     aiPending = std::move (change);
     mcpAnswer = std::move (done);
@@ -643,11 +848,13 @@ core::Result AppController::applyAiChange()
 
 void AppController::cancelAiChange()
 {
+    const bool wasThinking = view.getWorkspaces().getAssistantPanel().isThinking();
+    stopThinking();
     aiPending = {};
     declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
-    panel.showMessage ("Cancelled. Nothing was changed.", false);
+    panel.showMessage (wasThinking ? "Stopped the local model. Nothing was changed." : "Cancelled. Nothing was changed.", false);
 }
 
 core::Result AppController::undoAiChange()
@@ -670,6 +877,124 @@ core::Result AppController::undoAiChange()
 }
 
 //==============================================================================
+// Cloud model (M6e)
+
+namespace
+{
+    bool isKnownCloudModel (const juce::String& model)
+    {
+        const auto& models = agent::cloud::selectableModels();
+        return std::find (models.begin(), models.end(), model.toStdString()) != models.end();
+    }
+}
+
+core::Result AppController::askCloudModel (const juce::String& request, const juce::String& why)
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+    // Counted, and saved, before anything is sent (shared by every AURORA window):
+    // the request counts even if it fails halfway, and nothing goes out if the
+    // count cannot be saved.
+    if (auto r = cloudUsage->reserve (cloudSettings, agent::cloud::currentMonth()); r.failed())
+    {
+        panel.showMessage (why + ". " + juce::String::fromUTF8 (r.getError().c_str()), true);
+        refreshCloudState();
+        return r;
+    }
+
+    refreshCloudState();
+
+    // Only the tools and the project summary go out: no audio, no file paths.
+    agent::Json project;
+    if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+        project = nullptr;
+
+    const auto systemPrompt = agent::llm::buildSystemPrompt (aiTools, project);
+    const auto text = request.toStdString();
+    const auto settings = cloudSettings;
+    const auto url = cloudUrl;
+
+    const auto serial = ++aiRequestSerial;
+    auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
+    aiThinkingCancel = cancelFlag;
+    panel.setThinking (true);
+    panel.showMessage (why + "; asking the cloud model (" + juce::String (settings.model) + ")...", false);
+
+    std::weak_ptr<bool> alive = aliveToken;
+
+    aiWorker.addJob ([=, this]
+    {
+        agent::cloud::CloudAnswer answer;
+        const auto result = agent::cloud::askForPlan (settings, systemPrompt, text, cancelFlag.get(), answer, url);
+
+        juce::MessageManager::callAsync ([this, alive, serial, result, answer, text]
+        {
+            if (alive.expired())
+                return;
+
+            // Tokens count even when the request was replaced or cancelled meanwhile.
+            cloudUsage->addTokens (answer.inputTokens, answer.outputTokens);
+            refreshCloudState();
+
+            if (serial != aiRequestSerial)
+                return;
+
+            aiThinkingCancel = nullptr;
+            auto& p = view.getWorkspaces().getAssistantPanel();
+            p.setThinking (false);
+
+            agent::Plan plan;
+            auto r = result;
+            if (r.wasOk())
+                r = agent::llm::parsePlanOutput (answer.text, text, plan);
+            if (r.wasOk())
+                r = aiAgent->prepare (plan, aiPending);
+
+            if (r.failed())
+            {
+                p.showMessage ("Cloud model: " + juce::String::fromUTF8 (r.getError().c_str()), true);
+                return;
+            }
+
+            showAiPreview ("Cloud model");
+        });
+    });
+
+    return core::Result::ok();
+}
+
+void AppController::setCloudSettings (bool enabled, const juce::String& newApiKey, int monthlyRequestLimit, const juce::String& model)
+{
+    if (isKnownCloudModel (model))
+        cloudSettings.model = model.toStdString();
+
+    cloudSettings.enabled = enabled;
+    if (newApiKey.trim().isNotEmpty())
+        cloudSettings.apiKey = newApiKey.trim().toStdString();
+    cloudSettings.monthlyRequestLimit = juce::jlimit (0, agent::cloud::CloudSettings::maxMonthlyRequestLimit, monthlyRequestLimit);
+    saveCloudSettings();
+    refreshCloudState();
+}
+
+void AppController::refreshCloudState()
+{
+    const auto usage = cloudUsage->read (agent::cloud::currentMonth());
+    juce::String status;
+
+    if (! cloudSettings.enabled)
+        status = "Off. Your own key; sends only the sentence and track info, never audio.";
+    else if (cloudSettings.apiKey.empty())
+        status = "Paste your Anthropic API key to use it.";
+    else
+        status = "Used " + juce::String (usage.requests) + " of " + juce::String (cloudSettings.monthlyRequestLimit)
+                 + " requests this month (" + juce::String (static_cast<juce::int64> (usage.inputTokens + usage.outputTokens)) + " tokens).";
+
+    view.getWorkspaces().getAssistantPanel().setCloudState (cloudSettings.enabled, ! cloudSettings.apiKey.empty(),
+                                                             cloudSettings.monthlyRequestLimit, status,
+                                                             juce::String::fromUTF8 (cloudSettings.model.c_str()));
+}
+
+//==============================================================================
 // MCP (M6c)
 
 namespace
@@ -689,6 +1014,26 @@ namespace
     }
 
     constexpr const char* mcpEnabledKey = "mcpEnabled";
+    constexpr const char* cloudEnabledKey = "cloudEnabled";
+    constexpr const char* cloudApiKeyKey = "cloudApiKey";
+    constexpr const char* cloudModelKey = "cloudModel";
+    constexpr const char* cloudLimitKey = "cloudMonthlyRequestLimit";
+}
+
+void AppController::saveCloudSettings()
+{
+    if (! cloudSettingsPersist)
+        return;
+
+    // Stored as plain text in the user's own settings folder (docs/AI_AGENT.md).
+    juce::PropertiesFile settings (assistantSettingsOptions());
+    settings.setValue (cloudEnabledKey, cloudSettings.enabled);
+    settings.setValue (cloudApiKeyKey, juce::String::fromUTF8 (cloudSettings.apiKey.c_str()));
+    settings.setValue (cloudModelKey, juce::String::fromUTF8 (cloudSettings.model.c_str()));
+    settings.setValue (cloudLimitKey, cloudSettings.monthlyRequestLimit);
+    if (! settings.saveIfNeeded())
+        view.getWorkspaces().getAssistantPanel().showMessage ("Could not save the cloud settings ("
+                                                              + settings.getFile().getFullPathName() + ")", true);
 }
 
 bool AppController::isMcpEnabled() const
@@ -728,6 +1073,21 @@ void AppController::restoreAssistantSettings()
     juce::PropertiesFile settings (assistantSettingsOptions());
     if (settings.getBoolValue (mcpEnabledKey, false))
         (void) setMcpEnabled (true, false);
+
+    cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
+    cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
+    if (const auto model = settings.getValue (cloudModelKey).trim(); model.isNotEmpty())
+        cloudSettings.model = model.toStdString();
+    cloudSettings.monthlyRequestLimit = juce::jlimit (0, agent::cloud::CloudSettings::maxMonthlyRequestLimit,
+                                                      settings.getIntValue (cloudLimitKey, cloudSettings.monthlyRequestLimit));
+    if (const auto model = juce::String::fromUTF8 (cloudSettings.model.c_str()); ! isKnownCloudModel (model))
+        cloudSettings.model = agent::cloud::CloudSettings().model;
+
+    // The monthly count lives in its own file, shared by every AURORA window.
+    cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger> (agent::cloud::CloudUsageLedger::defaultFile());
+
+    cloudSettingsPersist = true;
+    refreshCloudState();
 }
 
 void AppController::refreshMcpState()

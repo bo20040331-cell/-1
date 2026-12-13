@@ -405,6 +405,8 @@ namespace
             : text (partText), s (normalise (partText)), zh (chineseText), registry (r), lastTrack (previousTrack) {}
 
         /** Fails with a message for the user. */
+        bool didNotUnderstand = false;
+
         Result parse (std::vector<PlanStep>& steps)
         {
             if (isRename())         return rename (steps);
@@ -432,8 +434,9 @@ namespace
 
         std::string say (const std::string& chinese, const std::string& english) const { return zh ? chinese : english; }
 
-        Result notUnderstood() const
+        Result notUnderstood()
         {
+            didNotUnderstand = true;
             return Result::fail (say ("我还听不懂「" + text + "」。可以这样说：把速度设为 120、把第二轨静音、加一条乐器轨、总音量调小一点。",
                                       "I don't understand \"" + text + "\" yet. Try: set the tempo to 120, mute track 2, add an instrument track, make the master quieter."));
         }
@@ -879,6 +882,14 @@ namespace
 //==============================================================================
 Result RuleBasedIntentParser::parse (const std::string& request, const ToolRegistry& registry, Plan& out) const
 {
+    bool notUnderstood = false;
+    return parse (request, registry, out, notUnderstood);
+}
+
+Result RuleBasedIntentParser::parse (const std::string& request, const ToolRegistry& registry, Plan& out, bool& notUnderstood) const
+{
+    notUnderstood = false;
+
     const bool zh = hasChinese (request);
     const auto parts = splitIntoParts (request);
 
@@ -894,7 +905,10 @@ Result RuleBasedIntentParser::parse (const std::string& request, const ToolRegis
         PartParser parser (part, zh, registry, lastTrack);
 
         if (auto r = parser.parse (plan.steps); r.failed())
+        {
+            notUnderstood = parser.didNotUnderstand;
             return r;
+        }
     }
 
     if (plan.steps.size() == 1)
