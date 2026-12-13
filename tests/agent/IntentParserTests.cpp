@@ -77,6 +77,8 @@ TEST_CASE ("Parser: metronome and cycle", "[agent][parser]")
     requireStep (parse ("metronome off"), 0, "set_metronome", { { "enabled", false } });
     requireStep (parse ("打開節拍器"), 0, "set_metronome", { { "enabled", true } });
     requireStep (parse ("關掉節拍器"), 0, "set_metronome", { { "enabled", false } });
+    requireStep (parse ("关掉节拍器"), 0, "set_metronome", { { "enabled", false } });
+    requireStep (parse ("打开节拍器"), 0, "set_metronome", { { "enabled", true } });
     requireStep (parse ("loop bars 5-8"), 0, "set_loop", { { "start_bar", 5 }, { "end_bar", 8 } });
     requireStep (parse ("循環第 5 到 8 小節"), 0, "set_loop", { { "start_bar", 5 }, { "end_bar", 8 } });
     requireStep (parse ("关闭循环"), 0, "set_loop", { { "enabled", false } });

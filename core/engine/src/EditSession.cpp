@@ -689,6 +689,7 @@ namespace
             trackState.addChild (liveState, i, nullptr);
         }
     }
+}
 
 namespace
 {

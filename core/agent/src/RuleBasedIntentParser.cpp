@@ -493,7 +493,7 @@ namespace
             if (auto r = needsTool ("set_metronome", "開關節拍器", "toggle the metronome"); r.failed())
                 return r;
 
-            const bool off = containsAny (s, { "關掉", "关闭", "關閉", "關掉節拍器", "关闭节拍器" })
+            const bool off = containsAny (s, { "關掉", "关掉", "关闭", "關閉" })
                           || containsAnyWord (s, { "off", "disable", "stop" });
             const bool on = containsAny (s, { "打開", "打开", "開啟", "开启" })
                          || containsAnyWord (s, { "on", "enable", "start" });
