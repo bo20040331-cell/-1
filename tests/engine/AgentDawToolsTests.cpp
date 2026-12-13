@@ -5,12 +5,18 @@
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/RuleBasedIntentParser.h"
+#include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "EngineTestHost.h"
+#include "EngineTestUtils.h"
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <vector>
 
 using namespace aurora;
 using agent::Json;
@@ -76,6 +82,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
     CHECK_FALSE (p.tools.find ("get_project")->spec.modifiesProject);
     CHECK (p.tools.find ("set_track_mute")->spec.modifiesProject);
     CHECK (p.tools.find ("set_instrument")->spec.modifiesProject);
+    CHECK (p.tools.find ("duplicate_clip")->spec.modifiesProject);
 }
 
 TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")
@@ -91,6 +98,68 @@ TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent
     CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Piano");
     REQUIRE (p.document.getCommandBus().redo().wasOk());
     CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
+}
+
+TEST_CASE ("DAW tools: duplicate_clip repeats a clip in one undoable change", "[engine][agent][clips]")
+{
+    Project p;
+    tests::TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("repeat.wav"), 0.5);
+    REQUIRE (p.document.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    REQUIRE (p.document.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    const auto track = p.session.getAudioTracks()[1].trackId;
+    REQUIRE (p.document.execute (std::make_unique<engine::ImportAudioClipCommand> (p.session, wav, 0.0, track)).wasOk());
+    const auto original = p.session.getAudioClips()[0];
+    const auto steps = p.document.getCommandBus().getNumUndoSteps();
+
+    const auto report = p.run ("把第二轨的片段重复 4 次");
+    REQUIRE (report.succeeded);
+    CHECK (p.session.getAudioClips().size() == 5);
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == steps + 1);
+    std::vector<double> starts;
+    for (const auto& clip : p.session.getAudioClips())
+        starts.push_back (clip.startSeconds);
+    std::sort (starts.begin(), starts.end());
+    REQUIRE (starts.size() == 5);
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        CHECK (starts[i] == Approx ((double) i * 0.5).margin (0.01));
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    REQUIRE (p.session.getAudioClips().size() == 1);
+    CHECK (p.session.getAudioClips()[0].clipId == original.clipId);
+    REQUIRE (p.document.getCommandBus().redo().wasOk());
+    CHECK (p.session.getAudioClips().size() == 5);
+}
+
+TEST_CASE ("DAW tools: duplicate_clip addresses a MIDI clip by track sequence", "[engine][agent][midi]")
+{
+    Project p;
+    auto trackCommand = std::make_unique<engine::AddTrackCommand> (p.session, -1, engine::TrackKind::instrument);
+    auto* trackRaw = trackCommand.get();
+    REQUIRE (p.document.execute (std::move (trackCommand)).wasOk());
+    auto clipCommand = std::make_unique<engine::CreateMidiClipCommand> (p.session, trackRaw->getTrackId(), 0.0, 4.0);
+    auto* clipRaw = clipCommand.get();
+    REQUIRE (p.document.execute (std::move (clipCommand)).wasOk());
+    REQUIRE (p.document.execute (std::make_unique<engine::AddNotesCommand> (p.session, clipRaw->getClipId(),
+                                                                           std::vector { engine::MidiNoteInfo { 60, 0.0, 1.0, 100 } })).wasOk());
+    const auto steps = p.document.getCommandBus().getNumUndoSteps();
+
+    agent::PendingChange change;
+    REQUIRE (p.agent.prepare (p.plan ("duplicate_clip", { { "track", 1 }, { "sequence", 1 }, { "times", 2 } }), change).wasOk());
+    const auto report = p.agent.approve (std::move (change));
+    REQUIRE (report.succeeded);
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 3);
+    std::sort (clips.begin(), clips.end(), [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+    CHECK (clips[0].startBeat == Approx (0.0));
+    CHECK (clips[1].startBeat == Approx (4.0));
+    CHECK (clips[2].startBeat == Approx (8.0));
+    CHECK (clips[0].notes == clips[1].notes);
+    CHECK (clips[0].notes == clips[2].notes);
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == steps + 1);
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getMidiClips().size() == 1);
 }
 
 TEST_CASE ("DAW tools: one sentence becomes one undoable change", "[engine][agent]")

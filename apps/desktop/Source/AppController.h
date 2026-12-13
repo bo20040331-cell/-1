@@ -26,6 +26,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace aurora::desktop
 {
@@ -71,6 +73,11 @@ public:
         addInstrumentTrackCommand,
         quantizeNotesCommand,
         selectAllNotesCommand,
+        copySelectionCommand,
+        cutSelectionCommand,
+        pasteClipboardCommand,
+        duplicateSelectionCommand,
+        clearSelectionCommand,
         importMidiCommand,
         exportMidiCommand,
         analyseClipsCommand
@@ -332,6 +339,14 @@ private:
     void exportMidiWithChooser();
     void beginMasterVolumeDrag();
     void endMasterVolumeDrag();
+    core::Result moveClips (std::vector<ClipMoveRequest>);
+    core::Result copySelection();
+    core::Result cutSelection();
+    core::Result pasteClipboard();
+    core::Result duplicateSelection();
+    void clearSelection();
+    core::Result transactClipCommands (const std::string& description, std::vector<std::unique_ptr<commands::Command>>,
+                                       const juce::String& successMessage);
 
     /** Commits a fader drag that is still open, so that save, undo, quit and
         every other action see it as one finished undo step. Called first by
@@ -366,6 +381,18 @@ private:
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
     engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)
     juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
+
+    struct ClipboardClip
+    {
+        engine::EditItemSnapshot snapshot;
+        engine::TrackId trackId = 0;
+        double startSeconds = 0.0, lengthSeconds = 0.0;
+    };
+    enum class EditClipboardKind { empty, clips, notes };
+    EditClipboardKind editClipboardKind = EditClipboardKind::empty;
+    std::vector<ClipboardClip> clipClipboard;
+    std::vector<PianoRollNote> noteClipboard;
+    double noteClipboardFirstBeat = 0.0;
     PianoRollContent makePianoRollContent() const;
     MixContent makeMixContent() const;
 

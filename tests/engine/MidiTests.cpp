@@ -236,6 +236,39 @@ TEST_CASE ("MIDI clips only go on instrument tracks, at valid beats", "[engine][
     CHECK (session.findMidiClip (clip)->trackId == instrument);
 }
 
+TEST_CASE ("Copying a MIDI clip keeps its notes and is one undo step", "[engine][midi][clips][commands][render]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto source = createClip (session, bus, track, 0.0, 8.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, source,
+                                                                     std::vector { note (60, 0.0, 1.0), note (64, 1.0, 1.0) })).wasOk());
+    const auto sourceInfo = session.findMidiClip (source);
+    REQUIRE (sourceInfo);
+    const auto snapshot = session.snapshotClip (source);
+    const auto steps = bus.getNumUndoSteps();
+
+    auto copy = std::make_unique<engine::DuplicateClipCommand> (session, snapshot, track, 4.0, "Paste Clip");
+    auto* raw = copy.get();
+    REQUIRE (bus.execute (std::move (copy)).wasOk());
+    const auto copyId = raw->getCreatedClipId();
+    REQUIRE (copyId != 0);
+    const auto copyInfo = session.findMidiClip (copyId);
+    REQUIRE (copyInfo);
+    CHECK (bus.getNumUndoSteps() == steps + 1);
+    CHECK (copyInfo->trackId == sourceInfo->trackId);
+    CHECK (copyInfo->startSeconds == Approx (4.0));
+    CHECK (copyInfo->lengthBeats == Approx (sourceInfo->lengthBeats));
+    CHECK (copyInfo->notes == sourceInfo->notes);
+    CHECK (session.measureOutputPeak (0.1, 1.9) == Approx (session.measureOutputPeak (4.1, 5.9)).margin (0.01));
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK_FALSE (session.findMidiClip (copyId).has_value());
+    REQUIRE (bus.redo().wasOk());
+    CHECK (session.findMidiClip (copyId)->notes == sourceInfo->notes);
+}
+
 TEST_CASE ("Note commands add, change and delete notes; undo and redo restore them exactly", "[engine][midi][commands]")
 {
     engine::EditSession session (getHost());

@@ -44,8 +44,15 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 ## 介面（apps/desktop）
 
 - Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭的選單可選 Piano、Electric Piano、Bass、Pad、Lead、Pluck 或 Drum Kit。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
-- Compose：`PianoRollView`。點空白處加音符（長度同上一次拉的長度，預設一拍），點音符選取（Shift 加選），拖動移動、拖右邊緣改長度，對齊格線（1/4–1/32，按住 Alt 不對齊），雙擊或右鍵刪除，Delete 刪除選取的音符，Ctrl+滾輪縮放。拖動中只顯示預覽，放開才送出一個命令（一個 Undo 步驟）。
-- M3b：在空白處拖曳框選（Shift 加選），Edit > Select All Notes（Ctrl+A）；下方力度條，拖動長條改力度（選取中的音符一起改，一個 Undo 步驟「Change Velocity」）；Quantize 按鈕或 Q 鍵把選取的音符（沒選就是全部）對齊目前格線；按住音符或點空白處加音符時會聽到那個音，拖到別的音高時跟著變。
+- Compose：`PianoRollView`。點空白處加音符（長度同上一次拉的長度，預設一拍），點音符選取（Shift／Ctrl 加選或取消），拖動移動、拖右邊緣改長度，對齊格線（1/4–1/32，按住 Alt 不對齊），雙擊或右鍵刪除，Delete 刪除選取的音符，Ctrl+滾輪縮放。拖動中只顯示預覽，放開才送出一個命令（一個 Undo 步驟）。
+- M3b：在空白處拖曳框選（Shift／Ctrl 保留既有選取），Edit > Select All Notes（Ctrl+A）；下方力度條，拖動長條改力度（選取中的音符一起改，一個 Undo 步驟「Change Velocity」）；Quantize 按鈕或 Q 鍵把選取的音符（沒選就是全部）對齊目前格線；按住音符或點空白處加音符時會聽到那個音，拖到別的音高時跟著變。
+
+## 音符多選與複製貼上
+
+- Ctrl+C／Ctrl+X 將選取音符存進 AURORA 程式內剪貼簿；Ctrl+V 在目前 MIDI 片段建立音符副本，最早的音符對齊播放頭在片段內的位置，其餘音符保留相對時間與音高。貼到已有相同音高與起點的地方會整筆拒絕，不改片段。
+- Ctrl+D 把選取音符複製到選取範圍尾端。新增音符用一個 `AddNotesCommand`，剪下／Delete 用一個 `DeleteNotesCommand`，拖動多個音符用一個 `ChangeNotesCommand`，所以各操作都只需一步 Undo。
+- `PianoRollView` 保持選取值而非音符索引；CommandBus 更新後，視圖只留下仍存在的音符。New、Open 或復原另一個專案時，應用程式剪貼簿與音符選取一併清空。
+- `MidiTests.cpp` 覆蓋複製片段後的音符與離線聲音、Undo／Redo id；`AgentDawToolsTests.cpp` 與 `IntentParserTests.cpp` 覆蓋 AI 片段重複工具的呼叫與中英文解析。
 
 ## 測試
 
@@ -53,4 +60,4 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 ## 尚未做
 
-複製貼上、MIDI 鍵盤輸入與錄音、Tempo 變化（目前整個專案一個 Tempo）、匯入時採用檔案的 Tempo、內建音色編輯器與 VST3/AU 樂器、量化音符長度與「強度」。
+MIDI 鍵盤輸入與錄音、Tempo 變化（目前整個專案一個 Tempo）、匯入時採用檔案的 Tempo、內建音色編輯器與 VST3/AU 樂器、量化音符長度與「強度」。

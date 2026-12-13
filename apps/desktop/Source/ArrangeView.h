@@ -58,6 +58,12 @@ struct TimelineContent
     bool operator== (const TimelineContent&) const;
 };
 
+struct ClipMoveRequest
+{
+    juce::uint64 clipId = 0, trackId = 0;
+    double startSeconds = 0.0;
+};
+
 /** Waveform overviews of audio files, one per file, shared by all clips that
     play it. JUCE's AudioThumbnail reads the file on its own background thread
     and calls the listener when more of it is ready; drawing never waits. */
@@ -116,6 +122,8 @@ public:
     std::function<void (double seconds)> onPositionClicked;
     /** A clip was dragged to another time and/or track. */
     std::function<void (juce::uint64 clipId, juce::uint64 trackId, double startSeconds)> onMoveClip;
+    /** Several clips were dragged together; the controller commits them as one undo step. */
+    std::function<void (std::vector<ClipMoveRequest>)> onMoveClips;
     /** A clip's left or right edge was dragged. */
     std::function<void (juce::uint64 clipId, double startSeconds, double lengthSeconds)> onTrimClip;
     /** Audio files were dropped: onto a track (trackId), or below the last one (trackId 0: new tracks). */
@@ -123,7 +131,11 @@ public:
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
+    const std::vector<juce::uint64>& getSelectedClipIds() const noexcept { return selectedClipIds; }
     void setSelectedClipId (juce::uint64);
+    void setSelectedClipIds (std::vector<juce::uint64>);
+    void selectAllClips();
+    void clearSelection() { setSelectedClipIds ({}); }
 
     /** Hold Alt while dragging to turn this off: clip edges snap to beats
         within this many pixels. */
@@ -144,6 +156,9 @@ public:
 
     void setContent (const TimelineContent&);
     const TimelineContent& getContent() const noexcept   { return content; }
+
+    /** The clip lanes for the desktop smoke test's synthetic mouse gestures. */
+    juce::Component& getLaneComponentForTesting() noexcept { return *lanes; }
 
     /** The automation editor below the lanes (M4c); shown while its content has a track. */
     void setAutomationContent (const AutomationContent&);
@@ -205,6 +220,7 @@ private:
     int scrollY = 0;
     double playheadSeconds = 0.0;
     juce::uint64 selectedClipId = 0;
+    std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
     juce::TextButton addTrackButton { "+ Audio" }, addInstrumentButton { "+ Synth" }, zoomOutButton { "-" }, zoomInButton { "+" };

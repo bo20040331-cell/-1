@@ -420,6 +420,7 @@ namespace
             if (isMute())           return trackFlag (steps, true);
             if (isSolo())           return trackFlag (steps, false);
             if (isSetInstrument()) return setInstrument (steps);
+            if (isRepeatClip())     return repeatClip (steps);
             if (isDelete())         return deleteTrack (steps);
             if (isAddTrack())       return addTrack (steps);
 
@@ -849,6 +850,55 @@ namespace
         bool isMute() const   { return containsAny (s, { "静音" }) || containsAnyWord (s, { "mute", "unmute" }); }
         bool isSolo() const   { return containsAny (s, { "独奏", "单独听", "只听" }) || containsAnyWord (s, { "solo", "unsolo" }); }
 
+        bool isRepeatClip() const
+        {
+            return (containsAny (s, { "重复", "重複", "再来一遍" })
+                    || containsAnyWord (s, { "repeat", "duplicate" }))
+                && (containsAny (s, { "片段", "音频片段", "midi" })
+                    || containsAnyWord (s, { "clip", "clips" }));
+        }
+
+        Result repeatClip (std::vector<PlanStep>& steps) const
+        {
+            if (auto r = needsTool ("duplicate_clip", "重复片段", "repeat a clip"); r.failed())
+                return r;
+
+            std::optional<TrackReference> ref;
+            if (auto r = needTrack (ref); r.failed())
+                return r;
+
+            std::optional<FoundNumber> count = findNumber (s, ref->end);
+            int times = 0;
+            if (count && std::floor (count->value) == count->value)
+            {
+                times = toBoundedInt (count->value);
+            }
+            else
+            {
+                const auto remainder = s.substr (ref->end);
+                static const std::pair<std::string_view, int> englishCounts[] = {
+                    { "one", 1 }, { "two", 2 }, { "three", 3 }, { "four", 4 }, { "five", 5 }, { "six", 6 },
+                    { "seven", 7 }, { "eight", 8 }, { "nine", 9 }, { "ten", 10 } };
+                for (const auto& [word, value] : englishCounts)
+                    if (containsWord (remainder, word))
+                    {
+                        times = value;
+                        break;
+                    }
+            }
+
+            if (times < 1 || times > 64)
+                return Result::fail (say ("请说明重复次数，例如“把第二轨的片段重复 4 次”（最多 64 次）。",
+                                          "Give a repeat count, e.g. \"repeat the clip on track 2 four times\" (up to 64)."));
+
+            auto args = ref->arguments;
+            args["times"] = times;
+            steps.push_back ({ "duplicate_clip", args,
+                               say ("把" + ref->zh + "的片段重复 " + std::to_string (times) + " 次",
+                                    "Repeat the clip on " + ref->en + " " + std::to_string (times) + " times") });
+            return Result::ok();
+        }
+
         bool saysOff() const
         {
             return containsAny (s, { "取消", "解除", "关掉", "关闭", "不要", "别", "恢复" })
@@ -1043,10 +1093,11 @@ std::vector<std::string> RuleBasedIntentParser::examples (bool chinese)
 {
     if (chinese)
         return { "把速度设为 120", "把第二轨静音，然后独奏第三轨", "加两条乐器轨", "总音量调小一点", "拍号改成 3/4",
-                 "删除第一轨", "把项目改名为“夏天”" };
+                 "删除第一轨", "把第二轨的片段重复 4 次", "把项目改名为“夏天”" };
 
     return { "Set the tempo to 120", "Mute track 2 and solo track 3", "Add two instrument tracks",
-             "Make the master quieter", "Set the time signature to 3/4", "Delete track 1", "Rename the project to \"Summer\"" };
+             "Make the master quieter", "Set the time signature to 3/4", "Delete track 1",
+             "Repeat the clip on track 2 four times", "Rename the project to \"Summer\"" };
 }
 
 } // namespace aurora::agent

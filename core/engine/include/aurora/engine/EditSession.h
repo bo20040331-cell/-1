@@ -462,6 +462,16 @@ public:
         trim). Fails if the track no longer exists. */
     core::Result restoreClip (const EditItemSnapshot&);
 
+    /** Checks whether a saved audio or MIDI clip can be copied onto a track.
+        The snapshot retains the clip's source and musical content, so this also
+        works after the original clip has been cut from the Edit. */
+    core::Result checkCanDuplicateClip (const EditItemSnapshot&, TrackId targetTrack) const;
+
+    /** Creates a new clip from a snapshot at startSeconds. Audio clips keep
+        referencing the same source file; MIDI clips keep their notes. */
+    core::Result duplicateClip (const EditItemSnapshot&, TrackId targetTrack, double startSeconds,
+                                ClipId& newClipId);
+
     /** End of the last clip (audio or MIDI) in seconds, 0 for an empty Edit. */
     double getContentEndSeconds() const;
 
