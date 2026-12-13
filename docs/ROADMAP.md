@@ -14,10 +14,11 @@
 | **M2b** | 片段拖曳移動、修剪、分割、刪除；把檔案拖進時間軸 | 完成，已合併（PR #8）；開發者同意合併 |
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
-| **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3c** | MIDI 檔匯入匯出 | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3d** | 音色選擇：樂器音軌從內建 4OSC 音色清單換音色（可 Undo、隨專案存檔） | 進行中（PR #15 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3e** | 鋼琴卷簾的複製、剪下、貼上；量化強度與長度 | 進行中（PR #16 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3f** | MIDI 鍵盤即時彈奏（選輸入，彈奏打開片段的樂器音軌） | 進行中（PR #17 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3g** | Tempo 變化（專案格式版本 3 與遷移、時間軸尺規上新增／修改／刪除） | 進行中（PR #18 審查中，已合併 main 並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
@@ -112,6 +113,13 @@
 - 已完成：`EditSession::getMidiInputs`、`setLiveMidiInput`、`setLiveMidiTrack`（Tracktion 的 MIDI 輸入路徑，監聽一直開；不是命令，不存進專案）；Transport > MIDI Keyboard 選單（預設 All MIDI Ins）；彈奏打開片段的樂器音軌，沒有就第一條樂器音軌；`testing::HostedAudio::process (buffer, midi)` 讓測試從虛擬 MIDI 輸入彈奏。
 - 驗證方式：合併 M4a–M5b 後，雲端 Linux 編譯、136 個測試全部通過（main 的 133 個＋3 個：2 個用虛擬音效卡與虛擬 MIDI 輸入確認發聲、停止、換音軌、刪除音軌、存檔不含路由的測試，1 個確認停止時改 Delay 長度（會重建播放圖）後鍵盤仍有聲音）、冒烟測試 PASS（預設輸入、彈奏的音軌、選單選 Off 與選輸入不改專案）。沒有接實體 MIDI 鍵盤試過；尚未在開發者的 Windows 電腦上實機試用（實際延遲與手感只能實機確認）。
 - 刻意未做：MIDI 錄音、記住選的輸入、在 Arrange 點音軌決定誰發聲。
+
+## M3g 交付紀錄
+
+- 已完成：`ProjectSettings::tempoChanges`（跳變，依拍）、`validateTempoChanges`、`SetTempoChangesCommand`（可復原）、`project::TempoMap`；專案格式版本 3（`project.tempo_changes`），版本 1／2 開啟時遷移；`EditSession::applySettings` 寫成 Tracktion 的 Tempo 序列，片段留在原本的拍上；Arrange 的尺規、格線、貼齊、雙擊建立片段、MIDI 音符縮圖都照 Tempo 變化畫；在尺規按右鍵新增（第 2 小節起）、修改、刪除 Tempo 變化，各一個 Undo 步驟；File > Export MIDI 把 Tempo 變化寫進 MIDI 檔；Automation 點（音量、聲像、效果器與插件參數）也跟著拍移動。
+- 驗證方式：雲端 Linux 編譯、99 個測試（M3b 的 92 個＋格式版本 2→3 遷移、`tempo_changes` 欄位檢查、命令驗證與 Undo/Redo、`TempoMap` 換算、引擎的 Tempo 序列與 `TempoMap` 一致、Tempo 變化後片段在新的時間發聲與 Undo、存檔重開；合併 main 後再加 1 個：輸出的 MIDI 檔帶有 Tempo 變化；再合併 M4／M5 的 main 後共 142 個，新增 1 個：Tempo 變化時音量與效果器的 Automation 點留在原本的拍上，Undo 還原）、冒烟測試（尺規選單、新增、修改、同一小節第二個變化被拒絕、刪除、Undo，片段時間跟著變），並看過尺規的畫面截圖。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：漸變（Ramp）、拖動 Tempo 標記、拍號變化、匯入 MIDI 檔時採用檔案裡的 Tempo 變化。
+
 ## M4a 交付紀錄
 
 - 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。

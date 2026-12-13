@@ -23,6 +23,26 @@ Result SetTempoCommand::apply()
 void SetTempoCommand::revert()                       { settings.tempoBpm = oldTempo; }
 
 //==============================================================================
+SetTempoChangesCommand::SetTempoChangesCommand (ProjectSettings& target, std::vector<TempoChange> changes, std::string text)
+    : settings (target), newChanges (std::move (changes)), description (std::move (text)) {}
+
+Result SetTempoChangesCommand::validate() const
+{
+    if (newChanges == settings.tempoChanges)
+        return Result::fail ("The tempo changes are already like that");
+    return validateTempoChanges (newChanges);
+}
+
+Result SetTempoChangesCommand::apply()
+{
+    oldChanges = settings.tempoChanges;
+    settings.tempoChanges = newChanges;
+    return Result::ok();
+}
+
+void SetTempoChangesCommand::revert()                { settings.tempoChanges = oldChanges; }
+
+//==============================================================================
 SetTimeSignatureCommand::SetTimeSignatureCommand (ProjectSettings& target, TimeSignature ts)
     : settings (target), newSignature (ts) {}
 

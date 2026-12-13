@@ -43,6 +43,7 @@ if(AURORA_BUILD_APP)
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp
         engine/LiveMidiTests.cpp
+        engine/TempoTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
         engine/AutomationTests.cpp

@@ -70,6 +70,15 @@ namespace
             fileVersion = 2;
         }
 
+        // 2 -> 3: tempo changes after the start; older projects have none.
+        if (fileVersion == 2)
+        {
+            if (auto project = document.find ("project"); project != document.end() && project->is_object())
+                (*project)["tempo_changes"] = json::array();
+            document["version"] = 3;
+            fileVersion = 3;
+        }
+
         if (fileVersion == currentVersion)
             return Result::ok();
 
@@ -87,6 +96,13 @@ std::string toJson (const ProjectSettings& s)
             { "name", s.name },
             { "sample_rate", s.sampleRate },
             { "tempo", s.tempoBpm },
+            { "tempo_changes", [&s]
+                {
+                    auto changes = json::array();
+                    for (const auto& c : s.tempoChanges)
+                        changes.push_back ({ { "beat", c.beat }, { "bpm", c.bpm } });
+                    return changes;
+                }() },
             { "time_signature", { s.timeSignature.numerator, s.timeSignature.denominator } }
         } }
     };
@@ -144,6 +160,18 @@ LoadResult fromJson (std::string_view text)
     }
     if (! numerator || ! denominator)
         return failure ("Missing or invalid \"project.time_signature\" (expected [numerator, denominator])");
+
+    const auto changesIt = p.find ("tempo_changes");
+    if (changesIt == p.end() || ! changesIt->is_array())
+        return failure ("Missing or invalid \"project.tempo_changes\" (expected a list)");
+    for (const auto& c : *changesIt)
+    {
+        const auto beat = c.is_object() ? getField<double> (c, "beat") : std::nullopt;
+        const auto bpm = c.is_object() ? getField<double> (c, "bpm") : std::nullopt;
+        if (! beat || ! bpm)
+            return failure ("Invalid entry in \"project.tempo_changes\" (expected {\"beat\": ..., \"bpm\": ...})");
+        s.tempoChanges.push_back ({ *beat, *bpm });
+    }
 
     s.name = *name;
     s.sampleRate = *sampleRate;
