@@ -223,6 +223,15 @@ key 不會顯示在畫面上（輸入後即清空，只提示「Key saved」）�
 **誠實說明**：雲端開發環境沒有 API key，也不應花使用者的錢，所以**尚未真的呼叫過 Anthropic**。已測：請求內容（key 只在標頭）、各種回答與錯誤的讀取、
 每月上限與換月、以及透過本機 127.0.0.1 的假伺服器走完真正的 HTTP 來回（`tests/engine/CloudModelClientTests.cpp`）。Linux 版 JUCE 未開 curl，所以 HTTPS 只在 Windows／macOS 有效（Linux 只是開發檢查）。
 
+## 重複片段工具
+
+`core/agent/daw` 註冊 `duplicate_clip`，用 `RepeatClipCommand` 複製音訊或 MIDI 片段，音訊仍引用同一個來源檔。工具需要 `times`（1–64），並以其中一種方式指定片段：
+
+- `{ "clip": 123, "times": 4 }`：指定片段 id。
+- `{ "track": 2, "sequence": 1, "times": 4 }`：指定音軌及片段排序位置；省略 `sequence` 時使用該軌第一段。也可用 `track_name` 代替 `track`。
+
+解析器支援「把第二軌的片段重複 4 次」與「repeat the clip on track 2 four times」。重複緊接在原片段之後；工具預覽、核准、驗證、執行與 Undo 都遵守一般 Agent 的 CommandBus 交易流程。
+
 ## 執行緒
 
 除了本機模型的推論與雲端請求（背景執行緒「AURORA AI」，只產生 Plan，不碰專案），全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
@@ -241,7 +250,7 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - `tests/agent/CloudModelTests.cpp`（`aurora_tests`）：雲端請求內容、回答與各種錯誤、每月上限與換月、損壞的用量紀錄被拒且不會拋例外。
 - `tests/engine/CloudUsageLedgerTests.cpp`（`aurora_engine_tests`）：兩個「視窗」與 8 個執行緒同時用，送出次數剛好等於上限；損壞的檔案擋下請求；存不了檔就不送。
 - `tests/engine/CloudModelClientTests.cpp`（`aurora_engine_tests`）：對本機假伺服器的真正 HTTP 來回、錯誤原因、連不上、伺服器一直不回答時按取消在幾秒內結束。
-- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、執行中失敗整組回復。
+- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、`duplicate_clip` 重複後的位置與 Undo、執行中失敗整組回復。
 
 ## 目前的限制
 

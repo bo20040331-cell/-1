@@ -315,6 +315,46 @@ private:
                     clip = editSession->findAudioClip (clipId);
                     check (clip && clip->trackId == first && clip->startSeconds < 0.001 && editSession->getAudioClips().size() == 1
                              && editSession->getNumAudioTracks() == 2, "undo brings the clip back where it was");
+
+                    // E: marquee-select two clips, copy them in-app, paste at the playhead, undo the paste.
+                    arrange.onFilesDropped (juce::StringArray { wav.getFullPathName() }, second, 0.0);
+                    const auto originals = editSession->getAudioClips();
+                    check (originals.size() == 2, "prepare two clips for marquee copy");
+                    const auto originalFirst = originals[0].clipId;
+                    const auto originalSecond = originals[1].clipId;
+                    auto& lanes = arrange.getLaneComponentForTesting();
+                    auto gesture = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+                    {
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        auto event = [&] (juce::Point<float> p, bool dragged)
+                        {
+                            return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                     juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                     juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                     juce::MouseInputSource::defaultTiltY, &c, &c, now, from, now, 1, dragged);
+                        };
+                        c.mouseDown (event (from, false));
+                        for (int i = 1; i <= 8; ++i)
+                            c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
+                        c.mouseUp (event (to, true));
+                    };
+                    arrange.clearSelection();
+                    gesture (lanes, { 0.0f, 0.0f }, { 50.0f, 150.0f });
+                    check (arrange.getSelectedClipIds().size() == 2, "marquee selects both clips");
+                    check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected clips");
+                    editSession->setPositionSeconds (5.0);
+                    const auto beforePaste = document->getCommandBus().getNumUndoSteps();
+                    check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                             && editSession->getAudioClips().size() == 4
+                             && document->getCommandBus().getNumUndoSteps() == beforePaste + 1,
+                           "paste both clips in one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 2
+                             && editSession->findAudioClip (originalFirst).has_value()
+                             && editSession->findAudioClip (originalSecond).has_value(),
+                           "undo removes the pasted copies and keeps the original ids");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 1,
+                           "undo the second clip used by the clipboard smoke test");
                 }
 
                 check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tracks.size() == 1, "undo Add Track");
@@ -409,6 +449,31 @@ private:
                 pianoRoll.setGridBeats (0.25);
                 pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
                 pianoRoll.onStopPreview();
+
+                const std::vector<PianoRollNote> notesToMove { { 62, 0.5, 1.0, 100 }, { 64, 1.0, 1.0, 100 } };
+                const std::vector<PianoRollNote> movedNotes { { 62, 0.75, 1.0, 100 }, { 64, 1.25, 1.0, 100 } };
+                pianoRoll.setSelectedNotes (notesToMove);
+                const auto beforeMultiMove = document->getCommandBus().getNumUndoSteps();
+                pianoRoll.onChangeNotes (clip, notesToMove, movedNotes);
+                check (pianoRoll.getContent().notes.at (0).startBeat == 0.75
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.25
+                         && document->getCommandBus().getNumUndoSteps() == beforeMultiMove + 1,
+                       "move two selected notes in one command");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && pianoRoll.getContent().notes.at (0).startBeat == 0.5
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.0,
+                       "undo the two-note move");
+
+                pianoRoll.setSelectedNotes (notesToMove);
+                check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected notes");
+                editSession->setPositionSeconds (1.5);   // beat 3 within the MIDI clip
+                check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                         && pianoRoll.getContent().notes.size() == 5
+                         && pianoRoll.getContent().notes.at (3).startBeat == 3.0
+                         && pianoRoll.getContent().notes.at (4).startBeat == 3.5,
+                       "paste two notes at the playhead in one command");
+                check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes.size() == 3,
+                       "undo the two-note paste");
 
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2

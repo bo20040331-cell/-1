@@ -40,6 +40,14 @@ struct EditItemSnapshot::Data
     bool isEffect = false;     ///< state is a PLUGIN (an effect on track trackId)
     int trackIndex = 0;        ///< track: its position among the audio tracks; effect: its position in the chain
     te::EditItemID trackId;    ///< clip: the track it was on
+
+    // A clipboard snapshot also keeps the editable source data needed to make
+    // a new clip after the original has been removed (Cut).
+    bool isMidiClip = false;
+    std::string clipName, sourceFileUtf8;
+    double clipStartSeconds = 0.0, clipLengthSeconds = 0.0, clipOffsetSeconds = 0.0, sourceLengthSeconds = 0.0;
+    double midiLengthBeats = 0.0;
+    std::vector<MidiNoteInfo> midiNotes;
 };
 
 //==============================================================================
@@ -789,6 +797,26 @@ EditItemSnapshot EditSession::snapshotClip (ClipId clipId) const
             auto data = std::make_shared<EditItemSnapshot::Data>();
             data->state = clip->state.createCopy();
             data->trackId = track->itemID;
+            const auto position = clip->getPosition();
+            data->clipName = clip->getName().toStdString();
+            data->clipStartSeconds = position.getStart().inSeconds();
+            data->clipLengthSeconds = position.getLength().inSeconds();
+            data->clipOffsetSeconds = position.getOffset().inSeconds();
+
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+            {
+                data->sourceFileUtf8 = toUtf8 (wave->getSourceFileReference().getFile());
+                data->sourceLengthSeconds = wave->getMaximumLength().inSeconds();
+            }
+            else if (auto* midi = dynamic_cast<te::MidiClip*> (clip))
+            {
+                data->isMidiClip = true;
+                const auto beats = impl->edit->tempoSequence.toBeats (position.time);
+                data->midiLengthBeats = beats.getLength().inBeats();
+                for (auto* note : midi->getSequence().getNotes())
+                    data->midiNotes.push_back ({ note->getNoteNumber(), note->getStartBeat().inBeats(),
+                                                 note->getLengthBeats().inBeats(), note->getVelocity() });
+            }
             snapshot.data = std::move (data);
         }
     }
@@ -853,6 +881,94 @@ namespace
     }
 
     bool isValidTime (double t)    { return std::isfinite (t) && t >= 0.0; }
+}
+
+Result EditSession::checkCanDuplicateClip (const EditItemSnapshot& snapshot, TrackId targetTrack) const
+{
+    if (isRecording())
+        return Result::fail ("Stop recording first");
+    if (snapshot.isEmpty() || snapshot.data->isTrack || snapshot.data->isEffect
+         || snapshot.data->clipName.empty())
+        return Result::fail ("The clip is no longer available to copy");
+
+    auto* track = findAudioTrack (*impl->edit, targetTrack);
+    if (track == nullptr || te::EditItemID::fromRawID (targetTrack) == impl->recordTrackId)
+        return Result::fail ("The target track no longer exists");
+    if (isBus (*track))
+        return Result::fail ("A bus cannot contain clips");
+    if (snapshot.data->isMidiClip != hasSynth (*track))
+        return Result::fail (snapshot.data->isMidiClip ? "A MIDI clip can only go onto an instrument track"
+                                                       : "An audio clip can only go onto an audio track");
+    if (track->getClips().size() >= impl->engine.getEngineBehaviour().getEditLimits().maxClipsInTrack)
+        return Result::fail ("The target track is full");
+
+    if (snapshot.data->isMidiClip)
+    {
+        if (! std::isfinite (snapshot.data->midiLengthBeats) || snapshot.data->midiLengthBeats < minMidiClipBeats)
+            return Result::fail ("The MIDI clip is invalid");
+        for (const auto& note : snapshot.data->midiNotes)
+            if (auto r = checkMidiNote (note); r.failed())
+                return r;
+        return Result::ok();
+    }
+
+    const auto source = resolveImportFile (fileFromUtf8 (snapshot.data->sourceFileUtf8));
+    if (auto r = checkAudioFile (source); r.failed())
+        return r;
+    if (! std::isfinite (snapshot.data->clipOffsetSeconds) || snapshot.data->clipOffsetSeconds < 0.0
+         || ! std::isfinite (snapshot.data->clipLengthSeconds) || snapshot.data->clipLengthSeconds < minClipSeconds
+         || snapshot.data->clipOffsetSeconds + snapshot.data->clipLengthSeconds > snapshot.data->sourceLengthSeconds + 1.0e-6)
+        return Result::fail ("The audio clip's source range is invalid");
+    return Result::ok();
+}
+
+Result EditSession::duplicateClip (const EditItemSnapshot& snapshot, TrackId targetTrack, double startSeconds,
+                                  ClipId& newClipId)
+{
+    if (! isValidTime (startSeconds))
+        return Result::fail ("Clip start must be zero or later");
+    if (auto r = checkCanDuplicateClip (snapshot, targetTrack); r.failed())
+        return r;
+
+    const auto& data = *snapshot.data;
+    if (data.isMidiClip)
+    {
+        const auto startBeat = secondsToBeats (startSeconds);
+        if (auto r = insertMidiClip (targetTrack, startBeat, data.midiLengthBeats, newClipId, data.clipName); r.failed())
+            return r;
+
+        if (auto* clip = dynamic_cast<te::MidiClip*> (te::findClipForID (*impl->edit, te::EditItemID::fromRawID (newClipId))))
+        {
+            auto position = clip->getPosition();
+            clip->setPosition ({ position.time, te::TimeDuration::fromSeconds (data.clipOffsetSeconds) });
+        }
+
+        if (auto r = setMidiNotes (newClipId, data.midiNotes); r.failed())
+        {
+            removeClip (newClipId);
+            newClipId = 0;
+            return r;
+        }
+        return Result::ok();
+    }
+
+    const auto source = resolveImportFile (fileFromUtf8 (data.sourceFileUtf8));
+    if (auto r = insertAudioClipOnTrack (source, targetTrack, startSeconds, newClipId); r.failed())
+        return r;
+
+    if (auto* clip = dynamic_cast<te::WaveAudioClip*> (te::findClipForID (*impl->edit, te::EditItemID::fromRawID (newClipId))))
+    {
+        const auto start = te::TimePosition::fromSeconds (startSeconds);
+        clip->setName (juce::String::fromUTF8 (data.clipName.c_str()));
+        clip->setPosition ({ { start, start + te::TimeDuration::fromSeconds (data.clipLengthSeconds) },
+                             te::TimeDuration::fromSeconds (data.clipOffsetSeconds) });
+        impl->clearEngineUndoHistory();
+        return Result::ok();
+    }
+
+    removeClip (newClipId);
+    newClipId = 0;
+    return Result::fail ("Could not create the copied audio clip");
 }
 
 Result EditSession::moveClip (ClipId clipId, TrackId trackId, double startSeconds)

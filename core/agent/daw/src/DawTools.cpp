@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/DawTools.h"
 
+#include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/MixerCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
@@ -237,6 +238,56 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 return r;
 
             command = std::make_unique<engine::DeleteTrackCommand> (session, track);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "duplicate_clip";
+        t.spec.description = "Repeat an audio or MIDI clip the requested number of times immediately after the original.";
+        t.spec.parameters = { { "clip", ParameterType::integer, "Clip ID to repeat", false, 1.0, std::nullopt, {} },
+                              trackNumberParameter(),
+                              trackNameParameter(),
+                              { "sequence", ParameterType::integer, "1-based clip position on the given track, ordered by start time", false, 1.0, std::nullopt, {} },
+                              { "times", ParameterType::integer, "Number of extra copies (1 to 64)", true, 1.0, 64.0, {} } };
+        t.spec.oneOf = { { "clip" }, { "track" }, { "track_name" } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::ClipId clipId = 0;
+            if (args.contains ("clip") && ! args.at ("clip").is_null())
+            {
+                if (args.contains ("sequence") && ! args.at ("sequence").is_null())
+                    return Result::fail ("Give a clip ID or a track and sequence position, not both");
+                clipId = static_cast<engine::ClipId> (args.at ("clip").get<std::uint64_t>());
+            }
+            else
+            {
+                engine::TrackId trackId = 0;
+                if (auto r = resolveTrack (session, args, trackId); r.failed())
+                    return r;
+
+                std::vector<std::pair<double, engine::ClipId>> clips;
+                for (const auto& clip : session.getAudioClips())
+                    if (clip.trackId == trackId)
+                        clips.emplace_back (clip.startSeconds, clip.clipId);
+                for (const auto& clip : session.getMidiClips())
+                    if (clip.trackId == trackId)
+                        clips.emplace_back (clip.startSeconds, clip.clipId);
+                std::sort (clips.begin(), clips.end(), [] (const auto& a, const auto& b)
+                {
+                    return a.first == b.first ? a.second < b.second : a.first < b.first;
+                });
+
+                const auto sequence = args.contains ("sequence") && ! args.at ("sequence").is_null()
+                                          ? args.at ("sequence").get<int>() : 1;
+                if (sequence < 1 || sequence > static_cast<int> (clips.size()))
+                    return Result::fail ("That track has no clip at sequence position " + std::to_string (sequence));
+                clipId = clips[(size_t) sequence - 1].second;
+            }
+
+            command = std::make_unique<engine::RepeatClipCommand> (session, clipId, args.at ("times").get<int>());
             return Result::ok();
         };
         tools.push_back (std::move (t));

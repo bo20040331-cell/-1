@@ -103,6 +103,14 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 桌面程式的 `--smoke-test` 另外產生一秒 WAV，經由 UI 命令匯入、播放、停止、播到結尾自動停止、從結尾重新播放、Undo；並檢查 New 與 Open 專案會停止播放、清空 Edit，Open 會套用專案的 Tempo。
 
+## 片段多選與複製貼上
+
+- Arrange 用 Shift／Ctrl 點擊加選，也可以在空白處拖曳框選；Ctrl+A 全選，Esc 清除選取。拖動一組片段時，時間差與音軌差保持一致，起點吸附到拍；Delete、剪下、貼上與 Ctrl+D 都透過命令執行。
+- 複製剪貼簿保存 `EditItemSnapshot` 與原音軌 id、位置、長度。貼上時片段組以播放頭為基準保留相對位置，仍放回原音軌；原音軌不存在或類型不合時，整個 CommandBus 交易回復並在狀態列說明。
+- `EditSession::duplicateClip` 從快照建立新的 Tracktion 片段。音訊副本沿用來源檔案路徑與片段內的起點／長度，不複製 WAV；MIDI 副本保留音符、內容起點與長度。`DuplicateClipCommand` 的 Undo 移除副本，Redo 放回同一個 id；`RepeatClipCommand` 把片段連續重複指定次數，整組是一個命令。
+- 一次移動、刪除、剪下或貼上多個片段，都由 `AppController` 在 `CommandBus` 交易內逐個送入已驗證的命令，因此一次 Undo 還原整組；失敗時不留部分變更。片段剪貼簿只存在程式記憶體，New、Open 或復原另一個專案時清空。
+- `ClipEditTests.cpp` 覆蓋來源範圍與離線聲音相同、檔案路徑共用、錯誤音軌無副作用、批次移動／刪除的一步 Undo 與 id 還原；`AURORA --smoke-test` 覆蓋框選兩段、複製、貼上與 Undo。
+
 ## 限制
 
 - 外部插件只在雲端 Linux 與 CI 上用測試插件驗證過；真實的商業插件（各家實作差異很大）只能由開發者在 Windows 實機確認。

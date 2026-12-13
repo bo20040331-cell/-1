@@ -29,7 +29,7 @@ namespace
     {
         static const auto r = registryWith ({ "set_tempo", "set_time_signature", "rename_project", "set_master_volume",
                                               "add_track", "delete_track", "set_track_mute", "set_track_solo",
-                                              "set_track_volume", "add_effect" });
+                                              "set_track_volume", "add_effect", "duplicate_clip" });
         return r;
     }
 
@@ -103,6 +103,14 @@ TEST_CASE ("Parser: adding tracks", "[agent][parser]")
     requireStep (parse ("add an instrument track"), 0, "add_track", { { "kind", "instrument" } });
     CHECK (parse ("add 3 tracks").steps.size() == 3);
     CHECK_FALSE (failure ("加一百条轨").empty());   // too many at once
+}
+
+TEST_CASE ("Parser: repeat a clip on a track", "[agent][parser]")
+{
+    requireStep (parse ("把第二轨的片段重复 4 次"), 0, "duplicate_clip", { { "track", 2 }, { "times", 4 } });
+    requireStep (parse ("repeat the clip on track 2 four times"), 0, "duplicate_clip", { { "track", 2 }, { "times", 4 } });
+    CHECK_FALSE (failure ("把第二轨的片段重复 0 次").empty());
+    CHECK_FALSE (failure ("repeat the clip on track 2").empty());
 }
 
 TEST_CASE ("Parser: master and track volume", "[agent][parser]")
