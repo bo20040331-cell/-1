@@ -73,7 +73,13 @@ if(AURORA_BUILD_APP AND AURORA_WITH_LOCAL_LLM)
         GIT_TAG        ${AURORA_LLAMA_CPP_TAG}
         GIT_SHALLOW    ON
         GIT_PROGRESS   ON)
+    # llama.cpp is written for C++17. Under C++20 its u8"" literals become char8_t,
+    # and MSVC (whose __cplusplus stays 199711 without /Zc:__cplusplus) misses
+    # llama.cpp's own C++20 workaround, so build it as C++17 like upstream does.
+    set(AURORA_SAVED_CXX_STANDARD ${CMAKE_CXX_STANDARD})
+    set(CMAKE_CXX_STANDARD 17)
     FetchContent_MakeAvailable(llama_cpp)
+    set(CMAKE_CXX_STANDARD ${AURORA_SAVED_CXX_STANDARD})
 endif()
 
 if(AURORA_BUILD_TESTS)
