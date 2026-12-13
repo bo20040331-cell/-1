@@ -17,6 +17,7 @@
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3d** | 音色選擇：樂器音軌從內建 4OSC 音色清單換音色（可 Undo、隨專案存檔） | 進行中（PR #15 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3e** | 鋼琴卷簾的複製、剪下、貼上；量化強度與長度 | 進行中（PR #16 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3f** | MIDI 鍵盤即時彈奏（選輸入，彈奏打開片段的樂器音軌） | 進行中（PR #17 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
@@ -106,6 +107,11 @@
 - 驗證方式：合併 M4a–M5b 後，雲端 Linux 編譯、136 個測試全部通過（main 的 133 個＋新增 3 個測試：量化強度、量化長度、複製貼上含離線渲染確認貼上的音符有聲音）、冒烟測試 PASS（Ctrl+C／V／X 與 Undo、50% 加長度量化）。剪下失敗時（例如錄音中）保留原本複製的音符。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：系統剪貼簿（跟別的程式交換音符）、複製整個片段、Swing 量化。
 
+## M3f 交付紀錄
+
+- 已完成：`EditSession::getMidiInputs`、`setLiveMidiInput`、`setLiveMidiTrack`（Tracktion 的 MIDI 輸入路徑，監聽一直開；不是命令，不存進專案）；Transport > MIDI Keyboard 選單（預設 All MIDI Ins）；彈奏打開片段的樂器音軌，沒有就第一條樂器音軌；`testing::HostedAudio::process (buffer, midi)` 讓測試從虛擬 MIDI 輸入彈奏。
+- 驗證方式：合併 M4a–M5b 後，雲端 Linux 編譯、136 個測試全部通過（main 的 133 個＋3 個：2 個用虛擬音效卡與虛擬 MIDI 輸入確認發聲、停止、換音軌、刪除音軌、存檔不含路由的測試，1 個確認停止時改 Delay 長度（會重建播放圖）後鍵盤仍有聲音）、冒烟測試 PASS（預設輸入、彈奏的音軌、選單選 Off 與選輸入不改專案）。沒有接實體 MIDI 鍵盤試過；尚未在開發者的 Windows 電腦上實機試用（實際延遲與手感只能實機確認）。
+- 刻意未做：MIDI 錄音、記住選的輸入、在 Arrange 點音軌決定誰發聲。
 ## M4a 交付紀錄
 
 - 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。
