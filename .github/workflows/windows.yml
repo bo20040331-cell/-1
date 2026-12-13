@@ -56,10 +56,12 @@ jobs:
           if (Test-Path $env:AURORA_SMOKE_LOG) { Get-Content $env:AURORA_SMOKE_LOG }
           if ($p.ExitCode -ne 0) { throw "Smoke test failed" }
 
-      - name: Upload AURORA.exe
+      - name: Upload AURORA.exe and aurora-mcp.exe
         if: ${{ !cancelled() }}   # also when only the smoke test failed, to look at it on a real PC
         uses: actions/upload-artifact@v7
         with:
           name: AURORA-windows-x64-${{ github.sha }}
-          path: build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
+          path: |
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/aurora-mcp.exe
           retention-days: 14

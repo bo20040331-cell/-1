@@ -8,6 +8,8 @@ add_executable(aurora_tests
     project/AutosaveTests.cpp
     agent/AgentTests.cpp
     agent/IntentParserTests.cpp
+    agent/McpServerTests.cpp
+
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
@@ -18,6 +20,7 @@ target_link_libraries(aurora_tests PRIVATE
     aurora::commands
     aurora::project
     aurora::agent
+    aurora::mcp_bridge
     aurora::analysis
     Catch2::Catch2WithMain)
 
@@ -46,6 +49,7 @@ if(AURORA_BUILD_APP)
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp
         engine/AgentDawToolsTests.cpp
+        engine/McpEndToEndTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
         engine/AutomationTests.cpp
@@ -58,6 +62,7 @@ if(AURORA_BUILD_APP)
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
         aurora::agent_daw
+        aurora::mcp_bridge
         aurora::analysis
         Catch2::Catch2)
 

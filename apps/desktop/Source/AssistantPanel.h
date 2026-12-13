@@ -39,6 +39,14 @@ public:
     std::function<void()> onApply;
     std::function<void()> onCancel;
     std::function<void()> onUndo;
+    /** "Allow AI apps (MCP)" was switched (by the user). */
+    std::function<void (bool)> onMcpToggled;
+    /** "Copy setup" was pressed. */
+    std::function<void()> onCopyMcpSetup;
+
+    /** Shows whether MCP clients may connect, and a short status line. */
+    void setMcpState (bool enabled, const juce::String& status);
+    bool isMcpEnabled() const                              { return mcpToggle.getToggleState(); }
 
     /** Shows the steps and enables Apply / Cancel. */
     void showPreview (const AssistantPreview&);
@@ -66,7 +74,9 @@ public:
 private:
     void requestPreview();
 
-    juce::Label title, hint, examples, message;
+    juce::Label title, hint, examples, message, mcpStatus;
+    juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
+    juce::TextButton copySetupButton { "Copy setup" };
     juce::TextEditor input;
     juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
                      undoButton { "Undo AI change" };

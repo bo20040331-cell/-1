@@ -7,6 +7,8 @@
 #include "MainComponent.h"
 
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/McpServer.h"
+#include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 
@@ -34,7 +36,8 @@ namespace aurora::desktop
 class AppController final : public juce::ApplicationCommandTarget,
                             public juce::MenuBarModel,
                             private juce::Timer,
-                            private juce::ChangeListener
+                            private juce::ChangeListener,
+                            private agent::ApprovalHandler
 {
 public:
     enum CommandIDs : juce::CommandID
@@ -198,6 +201,20 @@ public:
     void cancelAiChange();
     core::Result undoAiChange();
 
+    /** M6c: lets MCP clients (through aurora-mcp) reach this AURORA. Their changes
+        appear in the assistant panel and wait for Apply. `remember` stores the
+        choice for the next start. The connection file is
+        McpSocketServer::connectionFile() unless mcpConnectionFile is set first. */
+    core::Result setMcpEnabled (bool enabled, bool remember);
+    bool isMcpEnabled() const;
+    /** Turns MCP on at start-up if the user left it on (not called by the smoke test). */
+    void restoreAssistantSettings();
+    juce::File mcpConnectionFile;
+    /** The JSON to paste into an MCP client's configuration (the aurora-mcp path). */
+    juce::String getMcpClientSetup() const;
+    /** The MCP server, for the smoke test. */
+    agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
+
     /** Starts recording from the chosen input, or stops it and adds what was
         recorded as clips on new tracks (one undo step, "Record"). */
     core::Result toggleRecording();
@@ -346,7 +363,19 @@ private:
     agent::ToolRegistry aiTools;
     std::unique_ptr<agent::Agent> aiAgent;
     agent::PendingChange aiPending;   ///< the preview the assistant panel shows
+    /** Set while aiPending came from an MCP client: answers it once. */
+    std::function<void (const agent::ExecutionReport&)> mcpAnswer;
+    std::uint64_t mcpTicket = 0;   ///< the MCP request mcpAnswer answers
+    std::unique_ptr<agent::McpServer> mcpServer;
+    std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
+    void showAiPreview (const juce::String& from);
+    /** Tells a waiting MCP client that its change was not applied, and why. */
+    void declineMcpRequest (const std::string& reason);
+    void refreshMcpState();
+    void requestApproval (std::uint64_t ticket, agent::PendingChange, const std::string& clientName,
+                          std::function<void (const agent::ExecutionReport&)> done) override;
+    void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
