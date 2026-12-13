@@ -8,7 +8,7 @@
 
 ```bash
 cmake --preset macos
-cmake --build --preset macos --parallel
+cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)"   # 一定要給數字：只寫 --parallel 時 make 不限工作數，記憶體耗盡
 ctest --preset macos
 ```
 
@@ -26,7 +26,7 @@ App 只做「臨時簽章」（ad-hoc，`codesign --sign -`）：Apple Silicon �
 
 ```bash
 cmake --preset macos
-cmake --build --preset macos --parallel
+cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)"   # 一定要給數字：只寫 --parallel 時 make 不限工作數，記憶體耗盡
 ctest --preset macos
 open build/macos/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.app
 ```

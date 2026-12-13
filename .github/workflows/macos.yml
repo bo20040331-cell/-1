@@ -37,7 +37,11 @@ jobs:
         run: cmake --preset macos
 
       - name: Build
-        run: cmake --build --preset macos --parallel
+        # Bare --parallel makes Unix Makefiles run `make -j` with NO limit:
+        # hundreds of clang processes exhaust the runner's memory and the
+        # build swaps for an hour or more (Build cancelled at the time limit
+        # on main 3154445). Limit jobs to the number of CPU cores.
+        run: cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)"
 
       - name: Unit tests
         run: ctest --preset macos
