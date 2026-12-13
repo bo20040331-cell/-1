@@ -8,6 +8,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -85,9 +86,21 @@ namespace
             juce::Thread::sleep (100);   // then close (cut short for shortBody)
         }
 
+        /** Writes all of `text`. The earlier read left the socket non-blocking (JUCE), so a
+            large body can come back partly written when the send buffer is full (macOS has a
+            small loopback buffer): wait until writable and go on. */
         static void send (juce::StreamingSocket& s, const std::string& text)
         {
-            s.write (text.data(), static_cast<int> (text.size()));
+            std::size_t sent = 0;
+            const auto end = juce::Time::getMillisecondCounter() + 10000;
+            while (sent < text.size() && juce::Time::getMillisecondCounter() < end)
+            {
+                const auto n = s.write (text.data() + sent, static_cast<int> (std::min<std::size_t> (16384, text.size() - sent)));
+                if (n > 0)
+                    sent += static_cast<std::size_t> (n);
+                else if (s.waitUntilReady (false, 100) < 0)
+                    return;
+            }
         }
 
         juce::StreamingSocket listener;
