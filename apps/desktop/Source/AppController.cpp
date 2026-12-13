@@ -4,6 +4,9 @@
 #include "AudioSettingsDialog.h"
 
 #include "aurora/agent/DawTools.h"
+#if AURORA_HAS_LOCAL_LLM
+ #include "aurora/agent/LocalLlmPlanner.h"
+#endif
 #include "aurora/agent/RuleBasedIntentParser.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
@@ -186,6 +189,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
+        panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
+        refreshLocalModelState();
         panel.onCopyMcpSetup = [this]
         {
             juce::SystemClipboard::copyTextToClipboard (getMcpClientSetup());
@@ -262,6 +267,10 @@ AppController::~AppController()
     pluginScan.reset();   // stops a running scan first
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
+    if (aiThinkingCancel != nullptr)
+        *aiThinkingCancel = true;
+    modelDownload.reset();                       // cancels and waits for the download thread
+    aiWorker.removeAllJobs (true, 60000);        // a model answer in progress stops at the next token
     if (mcpSocket != nullptr)
         mcpSocket->stop();   // no MCP message arrives after this
     mcpAnswer = nullptr;
@@ -479,8 +488,17 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     aiPending = {};
     panel.clearPreview();
 
+    stopThinking();
+
     agent::Plan plan;
-    auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan);
+    bool notUnderstood = false;
+    auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan, notUnderstood);
+
+    if (result.failed() && notUnderstood && isLocalModelAvailable())
+    {
+        askLocalModel (request);   // the preview appears when the model answers
+        return core::Result::ok();
+    }
 
     if (result.wasOk())
         result = aiAgent->prepare (plan, aiPending);
@@ -495,11 +513,177 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     return result;
 }
 
+//==============================================================================
+// Local model (M6d)
+
+bool AppController::isLocalModelAvailable() const
+{
+   #if AURORA_HAS_LOCAL_LLM
+    return agent::isLocalModelInstalled (agent::defaultLocalModel());
+   #else
+    return false;
+   #endif
+}
+
+void AppController::stopThinking()
+{
+    ++aiRequestSerial;   // an answer still on its way is ignored
+    if (aiThinkingCancel != nullptr)
+        *aiThinkingCancel = true;
+    aiThinkingCancel = nullptr;
+    view.getWorkspaces().getAssistantPanel().setThinking (false);
+}
+
+void AppController::askLocalModel (const juce::String& request)
+{
+   #if AURORA_HAS_LOCAL_LLM
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+    agent::Json project;
+    if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+        project = nullptr;
+
+    const auto serial = ++aiRequestSerial;
+    auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
+    aiThinkingCancel = cancelFlag;
+    panel.setThinking (true);
+    panel.showMessage (! localPlannerLoaded ? "The built-in rules don't know this one; asking the local model (loading it the first time takes a while)..."
+                                               : "The built-in rules don't know this one; asking the local model...", false);
+
+    const auto text = request.toStdString();
+    const auto modelFile = agent::localModelFile (agent::defaultLocalModel());
+    std::weak_ptr<bool> alive = aliveToken;
+    auto* tools = &aiTools;
+    auto* plannerSlot = &localPlanner;
+    auto* plannerLoaded = &localPlannerLoaded;
+
+    aiWorker.addJob ([=, this]
+    {
+        agent::Plan plan;
+        core::Result result = core::Result::ok();
+
+        // localPlanner is only touched on this (single) worker thread, one job
+        // after the other; the message thread only reads localPlannerLoaded.
+        bool loadFailed = false;
+        if (*plannerSlot == nullptr)
+        {
+            std::unique_ptr<agent::LocalLlmPlanner> loaded;
+            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded);
+            if (result.wasOk())
+            {
+                *plannerSlot = std::shared_ptr<agent::LocalLlmPlanner> (std::move (loaded));
+                *plannerLoaded = true;
+            }
+            else
+            {
+                loadFailed = true;
+            }
+        }
+
+        if (result.wasOk() && ! *cancelFlag)
+            result = std::static_pointer_cast<agent::LocalLlmPlanner> (*plannerSlot)->makePlan (text, *tools, project, plan, cancelFlag.get());
+
+        juce::MessageManager::callAsync ([this, alive, serial, result, plan, loadFailed, modelFile]
+        {
+            if (alive.expired())
+                return;
+
+            if (loadFailed)
+            {
+                // A file that does not load is offered for download again.
+                agent::forgetLocalModel (modelFile);
+                refreshLocalModelState();
+            }
+
+            if (serial != aiRequestSerial)
+                return;
+
+            aiThinkingCancel = nullptr;
+            auto& p = view.getWorkspaces().getAssistantPanel();
+            p.setThinking (false);
+
+            auto r = result;
+            if (r.wasOk())
+                r = aiAgent->prepare (plan, aiPending);
+
+            if (r.failed())
+            {
+                p.showMessage ("Local model: " + juce::String::fromUTF8 (r.getError().c_str())
+                                   + (loadFailed ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                return;
+            }
+
+            showAiPreview ("Local model");
+        });
+    });
+   #else
+    juce::ignoreUnused (request);
+   #endif
+}
+
+void AppController::refreshLocalModelState()
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+   #if AURORA_HAS_LOCAL_LLM
+    const auto& info = agent::defaultLocalModel();
+    const auto sizeText = juce::String (static_cast<double> (info.approxBytes) / 1.0e9, 1) + " GB";
+
+    if (modelDownload != nullptr && modelDownload->isRunning())
+        panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
+    else if (isLocalModelInstalled (info))
+        panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
+                                  + "): used, on this computer, when the built-in rules don't understand.", {});
+    else
+        panel.setLocalModelState ("Local model not installed: only the built-in phrasings are understood. Free, works offline.",
+                                  "Download (" + sizeText + ")");
+   #else
+    panel.setLocalModelState ({}, {});
+   #endif
+}
+
+void AppController::downloadOrCancelLocalModel()
+{
+    if (modelDownload != nullptr && modelDownload->isRunning())
+    {
+        modelDownload->cancel();
+        return;
+    }
+
+    const auto& info = agent::defaultLocalModel();
+    modelDownload = std::make_unique<agent::LocalModelDownload> (info, agent::localModelFile (info),
+                                                                [] (std::function<void()> f) { juce::MessageManager::callAsync (std::move (f)); });
+    std::weak_ptr<bool> alive = aliveToken;
+    modelDownloadStatus = "Downloading the local model...";
+
+    modelDownload->start ([this, alive] (double progress)
+                          {
+                              if (alive.expired())
+                                  return;
+                              modelDownloadStatus = progress >= 0.0 ? "Downloading the local model: " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
+                                                                    : juce::String ("Downloading the local model...");
+                              refreshLocalModelState();
+                          },
+                          [this, alive] (core::Result result)
+                          {
+                              if (alive.expired())
+                                  return;
+                              modelDownloadStatus = {};
+                              refreshLocalModelState();
+                              view.getWorkspaces().getAssistantPanel().showMessage (
+                                  result.wasOk() ? juce::String ("The local model is ready.")
+                                                 : "Local model: " + juce::String::fromUTF8 (result.getError().c_str()),
+                                  result.failed());
+                          });
+    refreshLocalModelState();
+}
+
 void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange change, const std::string& clientName,
                                      std::function<void (const agent::ExecutionReport&)> done)
 {
     // One request at a time: a newer one replaces the one still waiting.
     declineMcpRequest ("Another request replaced it before the user decided");
+    stopThinking();
 
     aiPending = std::move (change);
     mcpAnswer = std::move (done);
@@ -574,11 +758,13 @@ core::Result AppController::applyAiChange()
 
 void AppController::cancelAiChange()
 {
+    const bool wasThinking = view.getWorkspaces().getAssistantPanel().isThinking();
+    stopThinking();
     aiPending = {};
     declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
-    panel.showMessage ("Cancelled. Nothing was changed.", false);
+    panel.showMessage (wasThinking ? "Stopped the local model. Nothing was changed." : "Cancelled. Nothing was changed.", false);
 }
 
 core::Result AppController::undoAiChange()

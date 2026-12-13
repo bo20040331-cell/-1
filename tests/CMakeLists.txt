@@ -9,7 +9,7 @@ add_executable(aurora_tests
     agent/AgentTests.cpp
     agent/IntentParserTests.cpp
     agent/McpServerTests.cpp
-
+    agent/LlmPromptTests.cpp
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
@@ -50,6 +50,7 @@ if(AURORA_BUILD_APP)
         engine/MidiTests.cpp
         engine/AgentDawToolsTests.cpp
         engine/McpEndToEndTests.cpp
+        engine/LocalModelDownloadTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
         engine/AutomationTests.cpp
@@ -72,6 +73,14 @@ if(AURORA_BUILD_APP)
 
     aurora_set_warnings(aurora_engine_tests)
     set_target_properties(aurora_engine_tests PROPERTIES FOLDER "tests")
+
+    # M6d: local language model tests, with the vocabulary-only Qwen2 file from llama.cpp.
+    if(TARGET aurora_agent_llm)
+        target_sources(aurora_engine_tests PRIVATE engine/LocalLlmTests.cpp)
+        target_link_libraries(aurora_engine_tests PRIVATE aurora::agent_llm)
+        target_compile_definitions(aurora_engine_tests PRIVATE
+            AURORA_TEST_LLAMA_VOCAB="${llama_cpp_SOURCE_DIR}/models/ggml-vocab-qwen2.gguf")
+    endif()
 
     catch_discover_tests(aurora_engine_tests)
 endif()

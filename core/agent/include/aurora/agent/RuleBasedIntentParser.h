@@ -37,6 +37,11 @@ public:
         if a part is not understood or needs a tool the registry does not have. */
     core::Result parse (const std::string& utf8Request, const ToolRegistry&, Plan& out) const;
 
+    /** Same; `notUnderstood` is set to true when it failed because a part
+        matched none of the phrasings (a language model may still help), and
+        false for every other failure (no track named, tool missing, ...). */
+    core::Result parse (const std::string& utf8Request, const ToolRegistry&, Plan& out, bool& notUnderstood) const;
+
     /** Example sentences, for the UI's help text. */
     static std::vector<std::string> examples (bool chinese);
 };

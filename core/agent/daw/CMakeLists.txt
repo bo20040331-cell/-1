@@ -6,8 +6,10 @@
 add_library(aurora_agent_daw STATIC
     include/aurora/agent/DawTools.h
     include/aurora/agent/McpSocketServer.h
+    include/aurora/agent/LocalModelStore.h
     src/DawTools.cpp
-    src/McpSocketServer.cpp)
+    src/McpSocketServer.cpp
+    src/LocalModelStore.cpp)
 add_library(aurora::agent_daw ALIAS aurora_agent_daw)
 
 target_include_directories(aurora_agent_daw PUBLIC include)
