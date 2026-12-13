@@ -3,6 +3,8 @@
 
 #include "aurora/core/Result.h"
 
+#include <juce_core/juce_core.h>
+
 #include <atomic>
 #include <string>
 #include <vector>
@@ -31,5 +33,14 @@ DecodedMonoAudio decodeMonoAudio (const std::string& fileUtf8,
                                   double lengthSeconds,
                                   double maxSeconds,
                                   const std::atomic<bool>* cancel = nullptr);
+
+/** Decodes an MP3 to a WAV in `outputFolder`, preserving the source name and
+    adding a numeric suffix rather than replacing an existing file. Writes to
+    a temporary file first and checks `cancel` between blocks. Safe to call on
+    a background thread; it does not access a project or the audio thread. */
+core::Result convertMp3ToWav (const juce::File& source,
+                              const juce::File& outputFolder,
+                              juce::File& decodedWav,
+                              const std::atomic<bool>* cancel = nullptr);
 
 } // namespace aurora::engine

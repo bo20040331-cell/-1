@@ -90,7 +90,7 @@
 
 - 已完成：`MidiFileIO`（讀 type 0／1 MIDI 檔、輸出 type 1）；File > Import MIDI（Ctrl+Shift+I）與拖入 .mid：每軌一條新的樂器音軌與片段，整次一個 Undo 步驟；File > Export MIDI。
 - 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
-- 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
+- 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、控制器（踏板等）。MIDI 匯入會讀取檔案 Tempo 與中途變速，並按原曲時間放置音符。
 
 ## M4a 交付紀錄
 

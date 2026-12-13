@@ -15,6 +15,8 @@
 
 nlohmann/json 單一標頭內含 Hedley 巨集（CC0-1.0）與 Grisu2 浮點數輸出演算法（MIT，Florian Loitsch），授權皆與 AGPL-3.0 相容。
 
+MP3 由 JUCE 內建的 `MP3AudioFormat` 解碼器處理（`JUCE_USE_MP3AUDIOFORMAT=1`），沒有新增第三方套件。JUCE 採 AGPLv3（或商業授權），與本專案授權相容；MP3 相關專利保護期限已屆滿。
+
 ## Tracktion Engine v3.2.0 內附程式碼
 
 版本即 Tracktion Engine v3.2.0 所附的版本。Tracktion 在三個位置放了第三方程式碼，以下分開列出。

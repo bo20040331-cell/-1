@@ -73,4 +73,82 @@ DecodedMonoAudio decodeMonoAudio (const std::string& fileUtf8, double offsetSeco
     return out;
 }
 
+core::Result convertMp3ToWav (const juce::File& source, const juce::File& outputFolder, juce::File& decodedWav,
+                              const std::atomic<bool>* cancel)
+{
+    decodedWav = {};
+    if (! source.existsAsFile() || ! source.hasFileExtension ("mp3"))
+        return core::Result::fail ("Choose an existing MP3 file");
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->numChannels == 0 || reader->lengthInSamples <= 0)
+        return core::Result::fail ("Could not decode MP3 file " + source.getFileName().toStdString());
+
+    if (! outputFolder.createDirectory() || ! outputFolder.hasWriteAccess())
+        return core::Result::fail ("Cannot write decoded WAV files to " + outputFolder.getFullPathName().toStdString());
+
+    const auto stem = source.getFileNameWithoutExtension();
+    auto target = outputFolder.getChildFile (stem + ".wav");
+    int suffix = 2;
+    while (target.existsAsFile() || target.isDirectory())
+        target = outputFolder.getChildFile (stem + " " + juce::String (suffix++) + ".wav");
+
+    const auto temporary = outputFolder.getChildFile (stem + "." + juce::Uuid().toString() + ".decoding.wav");
+    juce::WavAudioFormat wav;
+    auto output = temporary.createOutputStream();
+    if (output == nullptr)
+        return core::Result::fail ("Cannot create a temporary WAV file for " + source.getFileName().toStdString());
+
+    auto writer = std::unique_ptr<juce::AudioFormatWriter> (
+        wav.createWriterFor (std::move (output), reader->sampleRate, reader->numChannels, 24,
+                             juce::StringPairArray(), 0));
+    if (writer == nullptr)
+    {
+        temporary.deleteFile();
+        return core::Result::fail ("Could not create a WAV decoder output for " + source.getFileName().toStdString());
+    }
+
+    auto fail = [&] (std::string message)
+    {
+        writer.reset();
+        temporary.deleteFile();
+        return core::Result::fail (std::move (message));
+    };
+
+    constexpr int blockSize = 65536;
+    juce::AudioBuffer<float> block ((int) reader->numChannels, blockSize);
+    for (juce::int64 position = 0; position < reader->lengthInSamples;)
+    {
+        if (cancel != nullptr && cancel->load (std::memory_order_relaxed))
+            return fail ("Cancelled");
+
+        const auto samples = (int) std::min<juce::int64> (blockSize, reader->lengthInSamples - position);
+        if (! reader->read (&block, 0, samples, position, true, true)
+            || ! writer->writeFromAudioSampleBuffer (block, 0, samples))
+            return fail ("Could not decode " + source.getFileName().toStdString() + " into a WAV file");
+        position += samples;
+    }
+
+    writer.reset();   // close the WAV before publishing it
+    if (cancel != nullptr && cancel->load (std::memory_order_relaxed))
+    {
+        temporary.deleteFile();
+        return core::Result::fail ("Cancelled");
+    }
+
+    // Do not replace an asset that appeared while this file was being written.
+    while (target.existsAsFile() || target.isDirectory())
+        target = outputFolder.getChildFile (stem + " " + juce::String (suffix++) + ".wav");
+    if (! temporary.moveFileTo (target))
+    {
+        temporary.deleteFile();
+        return core::Result::fail ("Could not save decoded WAV file " + target.getFileName().toStdString());
+    }
+
+    decodedWav = target;
+    return core::Result::ok();
+}
+
 } // namespace aurora::engine

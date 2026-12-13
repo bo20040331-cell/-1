@@ -995,7 +995,7 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
 //==============================================================================
 // Instrument tracks and MIDI (M3)
 
-Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
+Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name, bool drums)
 {
     auto& edit = *impl->edit;
     auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
@@ -1009,7 +1009,24 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
     // The synth goes first, before Tracktion's volume and level meter plugins.
     auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
     if (synth != nullptr)
+    {
+        // Fresh instruments start quickly so short MIDI notes retain their
+        // attacks. Existing projects keep the parameter values in their saved
+        // 4OSC state. Tracktion's Oscillator::Waves values are none=0 and
+        // noise=5; only the first oscillator is enabled for a drum track.
+        synth->state.setProperty ("ampAttack", 0.002f, nullptr);
+        synth->state.setProperty ("ampRelease", drums ? 0.02f : 0.06f, nullptr);
+        if (drums)
+        {
+            synth->state.setProperty ("ampDecay", 0.08f, nullptr);
+            synth->state.setProperty ("ampSustain", 0.0f, nullptr);
+            synth->state.setProperty ("waveShape1", 5, nullptr);
+            synth->state.setProperty ("waveShape2", 0, nullptr);
+            synth->state.setProperty ("waveShape3", 0, nullptr);
+            synth->state.setProperty ("waveShape4", 0, nullptr);
+        }
         track->pluginList.insertPlugin (synth, 0, nullptr);
+    }
     impl->clearEngineUndoHistory();
 
     if (synth == nullptr)
@@ -1018,6 +1035,9 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
         impl->clearEngineUndoHistory();
         return Result::fail ("Could not create the built-in synth");
     }
+
+    if (! name.empty())
+        track->setName (juce::String::fromUTF8 (name.c_str()));
 
     newTrackId = track->itemID.getRawID();
     return Result::ok();

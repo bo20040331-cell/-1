@@ -17,6 +17,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
+#include <vector>
 
 namespace aurora::desktop
 {
@@ -320,6 +321,153 @@ private:
             check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo import");
             check (! document->hasUnsavedChanges(), "clean after undoing import");
 
+#if defined(AURORA_TEST_SOURCE_DIR)
+            // MP3 conversion and import stay responsive, produce project WAV
+            // assets, and remain one undoable command for both track targets.
+            {
+                const auto fixture = juce::File (AURORA_TEST_SOURCE_DIR).getChildFile ("engine/fixtures/test-tone.mp3");
+                const auto mp3 = getSmokeTestFolder().getChildFile ("smoke-import.mp3");
+                check (fixture.existsAsFile() && fixture.copyFileTo (mp3), "copy the generated MP3 fixture");
+
+                const auto previousRecordingFolder = editSession->getRecordingFolder();
+                editSession->setRecordingFolder (getSmokeTestFolder());
+                auto finishDecode = [&view]
+                {
+                    for (int i = 0; i < 1000 && view.getStatusMessage().startsWith ("Decoding "); ++i)
+                        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                    return ! view.getStatusMessage().startsWith ("Decoding ");
+                };
+
+                check (controller->importAudioFile (mp3).wasOk(), "start MP3 import");
+                check (finishDecode(), "MP3 decoding completes on the background thread");
+                auto audioClips = editSession->getAudioClips();
+                check (editSession->getNumAudioTracks() == 1 && audioClips.size() == 1, "MP3 adds one audio track and clip");
+                if (! audioClips.empty())
+                {
+                    const auto importedWav = juce::File (juce::String::fromUTF8 (audioClips.back().sourceFileUtf8.c_str()));
+                    check (importedWav.hasFileExtension ("wav") && importedWav.getFileName() == "smoke-import.wav",
+                           "MP3 project asset is a same-name WAV");
+                }
+                check (editSession->measureOutputPeak (0.05, 0.2) > 0.05f, "rendered MP3 import has audible samples");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0,
+                       "undo MP3 import once removes its clip and track");
+                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 1
+                         && editSession->measureOutputPeak (0.05, 0.2) > 0.05f, "redo restores audible MP3 import");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0,
+                       "return to an empty project after MP3 undo");
+
+                check (controller->addInstrumentTrack().wasOk(), "add instrument target for MP3 drop");
+                const auto instrumentTrack = editSession->getAudioTracks().back().trackId;
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                arrange.onFilesDropped ({ mp3.getFullPathName() }, instrumentTrack, 0.0);
+                check (finishDecode(), "MP3 dropped on an instrument track completes");
+                check (editSession->getNumAudioTracks() == 2 && editSession->getAudioClips().size() == 1
+                         && view.getStatusMessage().containsIgnoreCase ("instrument track"),
+                       "dropping MP3 on an instrument track creates a new audio track with an explanation");
+                check (editSession->measureOutputPeak (0.05, 0.2) > 0.05f, "instrument-track MP3 drop renders sound");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                       "undo instrument-track MP3 drop");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0,
+                       "undo temporary instrument track");
+
+                check (controller->addBus().wasOk(), "add bus target for MP3 drop");
+                const auto busTrack = editSession->getAudioTracks().back().trackId;
+                arrange.onFilesDropped ({ mp3.getFullPathName() }, busTrack, 0.0);
+                check (finishDecode(), "MP3 dropped on a bus completes");
+                check (editSession->getNumAudioTracks() == 2 && editSession->getAudioClips().size() == 1
+                         && view.getStatusMessage().containsIgnoreCase ("bus"),
+                       "dropping MP3 on a bus creates a new audio track with an explanation");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                       "undo bus MP3 drop");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0,
+                       "undo temporary bus");
+                editSession->setRecordingFolder (previousRecordingFolder);
+            }
+#endif
+
+            // MIDI tempo-map import: an empty project adopts its first tempo
+            // and meter in one undo step; a populated project keeps its tempo
+            // and scales beats so rendered notes keep their original seconds.
+            {
+                auto writeTempoMidi = [] (const juce::File& target, double tempoBpm, bool changeTempo,
+                                          int numerator, int denominator)
+                {
+                    juce::MidiFile midi;
+                    midi.setTicksPerQuarterNote (480);
+                    juce::MidiMessageSequence conductor, lead, drums;
+                    conductor.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / tempoBpm)), 0);
+                    conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (numerator, denominator), 0);
+                    lead.addEvent (juce::MidiMessage::textMetaEvent (3, "Lead"), 0);
+                    if (changeTempo)
+                        lead.addEvent (juce::MidiMessage::tempoMetaEvent (1000000), 480);  // tempo events may be on any track
+                    lead.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 90), 0);
+                    lead.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+                    lead.addEvent (juce::MidiMessage::noteOn (1, 67, (juce::uint8) 100), 480);
+                    lead.addEvent (juce::MidiMessage::noteOff (1, 67), 960);
+                    drums.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 100), 0);
+                    drums.addEvent (juce::MidiMessage::noteOff (10, 36), 48);
+                    midi.addTrack (conductor);
+                    midi.addTrack (lead);
+                    midi.addTrack (drums);
+                    juce::FileOutputStream out (target);
+                    return out.openedOk() && midi.writeTo (out, 1);
+                };
+
+                const auto originalSettings = document->getSettings();
+                const auto tempoMidi = getSmokeTestFolder().getChildFile ("tempo-change.mid");
+                check (writeTempoMidi (tempoMidi, 90.0, true, 3, 4), "write tempo-change MIDI fixture");
+                check (controller->importMidiFile (tempoMidi).wasOk(), "import tempo-change MIDI into an empty project");
+                check (document->getSettings().tempoBpm == 90.0 && document->getSettings().timeSignature.numerator == 3
+                         && document->getSettings().timeSignature.denominator == 4,
+                       "empty MIDI import adopts the file tempo and meter");
+                check (document->getCommandBus().getUndoDescription().rfind ("Import MIDI", 0) == 0
+                         && editSession->getNumAudioTracks() == 2 && editSession->getMidiClips().size() == 2,
+                       "tempo, meter and MIDI tracks share one undo step");
+                bool foundTimedNote = false;
+                bool foundDrumTrack = false;
+                for (const auto& clipInfo : editSession->getMidiClips())
+                    for (const auto& midiNote : clipInfo.notes)
+                        if (midiNote.pitch == 67)
+                            foundTimedNote = std::abs (midiNote.startBeat - 1.0) < 1.0e-6
+                                          && std::abs (midiNote.lengthBeats - 1.5) < 1.0e-6;
+                for (const auto& trackInfo : editSession->getAudioTracks())
+                    foundDrumTrack = foundDrumTrack || (trackInfo.instrument && trackInfo.name.find ("Drums") != std::string::npos);
+                check (foundTimedNote && foundDrumTrack, "tempo map places notes in original seconds and channel 10 is named Drums");
+                check (editSession->measureOutputPeak (0.7, 0.8) > 0.05f, "tempo-mapped MIDI note renders at its original time");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0
+                         && document->getSettings() == originalSettings,
+                       "one undo restores the empty project, tempo and meter");
+                check (commands.invokeDirectly (AppController::redo, false) && document->getSettings().tempoBpm == 90.0
+                         && editSession->measureOutputPeak (0.7, 0.8) > 0.05f,
+                       "redo restores MIDI, tempo and sound");
+                check (commands.invokeDirectly (AppController::undo, false), "return to the empty project after MIDI redo");
+
+                const auto steadyMidi = getSmokeTestFolder().getChildFile ("steady-90.mid");
+                check (writeTempoMidi (steadyMidi, 90.0, false, 2, 4), "write steady-tempo MIDI fixture");
+                check (controller->importAudioFile (wav).wasOk(), "add existing audio content before MIDI import");
+                const auto audioTrack = editSession->getAudioTracks().front().trackId;
+                check (controller->setTrackMute (audioTrack, true).wasOk(), "mute audio to isolate MIDI render");
+                const auto settingsBeforeSteadyMidi = document->getSettings();
+                check (controller->importMidiFile (steadyMidi).wasOk(), "import MIDI into a populated project");
+                check (document->getSettings() == settingsBeforeSteadyMidi && editSession->getNumAudioTracks() == 2,
+                       "populated project keeps its tempo and meter");
+                bool scaledNote = false;
+                for (const auto& clipInfo : editSession->getMidiClips())
+                    for (const auto& midiNote : clipInfo.notes)
+                        if (midiNote.pitch == 67)
+                            scaledNote = std::abs (midiNote.startBeat - 4.0 / 3.0) < 1.0e-5
+                                      && std::abs (midiNote.lengthBeats - 4.0 / 3.0) < 1.0e-5;
+                check (scaledNote && editSession->measureOutputPeak (0.68, 0.75) > 0.05f,
+                       "MIDI beat scaling preserves note time when project tempo differs");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1
+                         && editSession->getMidiClips().empty() && document->getSettings() == settingsBeforeSteadyMidi,
+                       "one undo removes the populated-project MIDI import only");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && ! editSession->getAudioTracks().front().muted, "undo the temporary audio mute");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0,
+                       "undo the existing audio clip");
+            }
+
             // M3a: instrument track, MIDI clip, notes in the piano roll; every edit one undo step.
             {
                 auto& arrange = view.getWorkspaces().getArrangeView();
@@ -365,6 +513,33 @@ private:
                         c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
                     c.mouseUp (event (to, true));
                 };
+
+                // The keyboard itself previews on press, switches notes when
+                // dragged to another key, and stops on release.
+                std::vector<int> previewedPitches;
+                int previewStops = 0;
+                const auto previewCallback = pianoRoll.onPreviewNote;
+                const auto stopCallback = pianoRoll.onStopPreview;
+                pianoRoll.onPreviewNote = [&] (int pitch, int velocity)
+                {
+                    previewedPitches.push_back (pitch);
+                    if (previewCallback)
+                        previewCallback (pitch, velocity);
+                };
+                pianoRoll.onStopPreview = [&]
+                {
+                    ++previewStops;
+                    if (stopCallback)
+                        stopCallback();
+                };
+                pianoRoll.centreOnPitch (63);
+                auto& keyboard = pianoRoll.getKeyboardComponent();
+                gesture (keyboard, { 20.0f, pianoRoll.pitchToY (60) + 7.0f },
+                                   { 20.0f, pianoRoll.pitchToY (64) + 7.0f });
+                check (previewedPitches.size() >= 2 && previewedPitches.front() == 60 && previewedPitches.back() == 64
+                         && previewStops >= 2, "press and drag across piano keys previews pitches and release stops");
+                pianoRoll.onPreviewNote = previewCallback;
+                pianoRoll.onStopPreview = stopCallback;
 
                 const auto stepsBeforeVelocity = document->getCommandBus().getNumUndoSteps();
                 auto& lane = pianoRoll.getVelocityComponent();

@@ -17,6 +17,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <filesystem>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -333,8 +334,13 @@ private:
 
     class PluginScanThread;
     std::unique_ptr<PluginScanThread> pluginScan;
-    std::shared_ptr<bool> alive = std::make_shared<bool> (true);   ///< for callbacks from the scan thread
+    class Mp3DecodeThread;
+    std::unique_ptr<Mp3DecodeThread> mp3DecodeThread;
+    juce::uint64 projectGeneration = 0;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     void finishPluginScan (const engine::PluginScanResult&);
+    core::Result importFilesNow (const juce::StringArray&, engine::TrackId, double startSeconds,
+                                 const juce::String& successMessage = {});
     AutomationContent makeAutomationContent();
     void updateMeters();
 

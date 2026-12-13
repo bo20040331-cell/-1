@@ -349,7 +349,7 @@ public:
 
     /** Like insertAudioTrack(), with AURORA's built-in synth on it (Tracktion's
         4OSC plugin, part of Tracktion Engine), so MIDI clips on it make sound. */
-    core::Result insertInstrumentTrack (int index, TrackId& newTrackId);
+    core::Result insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name = {}, bool drums = false);
 
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;

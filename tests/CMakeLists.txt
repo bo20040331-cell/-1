@@ -63,6 +63,7 @@ if(AURORA_BUILD_APP)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)
     target_compile_definitions(aurora_engine_tests PRIVATE
+        AURORA_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         AURORA_TEST_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:aurora_test_gain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
     aurora_set_warnings(aurora_engine_tests)

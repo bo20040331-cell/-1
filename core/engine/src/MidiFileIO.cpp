@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <deque>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <tuple>
 
@@ -20,11 +22,111 @@ namespace
 {
     constexpr int ticksPerQuarter = 960;
 
+    struct TempoPoint
+    {
+        double tick = 0.0;
+        double microsecondsPerQuarter = 500000.0;
+        double startSeconds = 0.0;
+    };
+
+    struct TempoMap
+    {
+        std::vector<TempoPoint> points;
+        double firstTempoBpm = 120.0;
+        int changeCount = 0;
+    };
+
+    TempoMap makeTempoMap (const juce::MidiFile& midi, int ticksPerBeat)
+    {
+        struct Event { double tick; double microsecondsPerQuarter; int track, event; };
+        std::vector<Event> events;
+
+        for (int track = 0; track < midi.getNumTracks(); ++track)
+        {
+            const auto& sequence = *midi.getTrack (track);
+            for (int event = 0; event < sequence.getNumEvents(); ++event)
+            {
+                const auto& message = sequence.getEventPointer (event)->message;
+                if (message.isTempoMetaEvent())
+                {
+                    const auto microsecondsPerQuarter = message.getTempoSecondsPerQuarterNote() * 1000000.0;
+                    if (std::isfinite (microsecondsPerQuarter) && microsecondsPerQuarter > 0.0)
+                        events.push_back ({ message.getTimeStamp(), microsecondsPerQuarter, track, event });
+                }
+            }
+        }
+
+        std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
+        {
+            return std::tie (a.tick, a.track, a.event) < std::tie (b.tick, b.track, b.event);
+        });
+
+        // A file without a tempo event starts at the MIDI default: 120 BPM.
+        // Multiple events at tick zero use the last one in file track order.
+        double activeTempo = 500000.0;
+        size_t firstAfterZero = 0;
+        while (firstAfterZero < events.size() && events[firstAfterZero].tick <= 0.0)
+        {
+            activeTempo = events[firstAfterZero].microsecondsPerQuarter;
+            ++firstAfterZero;
+        }
+
+        TempoMap result;
+        result.firstTempoBpm = 60000000.0 / activeTempo;
+        result.points.push_back ({ 0.0, activeTempo, 0.0 });
+
+        // Coalesce events at the same tick before counting actual tempo
+        // changes. This also gives deterministic behavior for type 1 files
+        // whose conductor events are split across tracks.
+        std::vector<std::pair<double, double>> changes;
+        for (size_t i = firstAfterZero; i < events.size();)
+        {
+            const auto tick = events[i].tick;
+            auto tempo = events[i].microsecondsPerQuarter;
+            ++i;
+            while (i < events.size() && events[i].tick == tick)
+                tempo = events[i++].microsecondsPerQuarter;
+
+            if (tempo > 0.0 && std::abs (tempo - activeTempo) > 0.01)
+            {
+                changes.emplace_back (tick, tempo);
+                activeTempo = tempo;
+                ++result.changeCount;
+            }
+        }
+
+        activeTempo = result.points.front().microsecondsPerQuarter;
+        double elapsedSeconds = 0.0;
+        double previousTick = 0.0;
+        for (const auto& [tick, tempo] : changes)
+        {
+            elapsedSeconds += (tick - previousTick) * activeTempo / (1000000.0 * ticksPerBeat);
+            result.points.push_back ({ tick, tempo, elapsedSeconds });
+            previousTick = tick;
+            activeTempo = tempo;
+        }
+
+        return result;
+    }
+
+    double secondsAtTick (double tick, const TempoMap& tempoMap, int ticksPerBeat)
+    {
+        auto point = tempoMap.points.begin();
+        for (auto next = std::next (point); next != tempoMap.points.end(); ++point, ++next)
+            if (tick < next->tick)
+                return point->startSeconds + (tick - point->tick) * point->microsecondsPerQuarter
+                       / (1000000.0 * ticksPerBeat);
+
+        const auto& last = tempoMap.points.back();
+        return last.startSeconds + (tick - last.tick) * last.microsecondsPerQuarter / (1000000.0 * ticksPerBeat);
+    }
+
     /** Notes of one sequence, per channel (1-16). Note-offs (or note-ons with
         velocity 0) end the oldest open note of that channel and pitch (first in,
         first out), so overlapping notes of one pitch keep their own lengths.
         A note-on without a note-off ends at the end of the track. */
-    std::map<int, std::vector<MidiNoteInfo>> notesByChannel (const juce::MidiMessageSequence& sequence, double ticksPerBeat)
+    std::map<int, std::vector<MidiNoteInfo>> notesByChannel (const juce::MidiMessageSequence& sequence,
+                                                             const TempoMap& tempoMap, int ticksPerBeat)
     {
         struct Open { double tick; int velocity; };
         std::map<std::pair<int, int>, std::deque<Open>> open;   // (channel, pitch)
@@ -35,8 +137,10 @@ namespace
             MidiNoteInfo n;
             n.pitch = pitch;
             n.velocity = juce::jlimit (1, 127, on.velocity);
-            n.startBeat = on.tick / ticksPerBeat;
-            n.lengthBeats = std::max (EditSession::minNoteBeats, (offTick - on.tick) / ticksPerBeat);
+            const auto onSeconds = secondsAtTick (on.tick, tempoMap, ticksPerBeat);
+            const auto offSeconds = secondsAtTick (std::max (on.tick, offTick), tempoMap, ticksPerBeat);
+            n.startBeat = onSeconds * tempoMap.firstTempoBpm / 60.0;
+            n.lengthBeats = std::max (EditSession::minNoteBeats, (offSeconds - onSeconds) * tempoMap.firstTempoBpm / 60.0);
 
             auto& notes = result[channel];
             // Two note-ons of one pitch at one time: keep the first (AURORA allows one).
@@ -85,9 +189,11 @@ namespace
     }
 }
 
-Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks)
+Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks, MidiFileInfo* info)
 {
     tracks.clear();
+    if (info != nullptr)
+        *info = {};
 
     juce::FileInputStream in (file);
     if (! in.openedOk())
@@ -104,11 +210,36 @@ Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks)
     if (format <= 0)
         return Result::fail ("MIDI files with SMPTE time are not supported");
 
+    const auto tempoMap = makeTempoMap (midi, format);
+    int signatureNumerator = 4, signatureDenominator = 4;
+    double signatureTick = std::numeric_limits<double>::infinity();
+    for (int t = 0; t < midi.getNumTracks(); ++t)
+    {
+        const auto& sequence = *midi.getTrack (t);
+        for (int i = 0; i < sequence.getNumEvents(); ++i)
+        {
+            const auto& message = sequence.getEventPointer (i)->message;
+            if (message.isTimeSignatureMetaEvent() && message.getTimeStamp() < signatureTick)
+            {
+                message.getTimeSignatureInfo (signatureNumerator, signatureDenominator);
+                signatureTick = message.getTimeStamp();
+            }
+        }
+    }
+
+    if (info != nullptr)
+    {
+        info->firstTempoBpm = tempoMap.firstTempoBpm;
+        info->tempoChangeCount = tempoMap.changeCount;
+        info->timeSignatureNumerator = signatureNumerator;
+        info->timeSignatureDenominator = signatureDenominator;
+    }
+
     for (int t = 0; t < midi.getNumTracks(); ++t)
     {
         const auto& sequence = *midi.getTrack (t);
         const auto name = trackName (sequence);
-        const auto channels = notesByChannel (sequence, (double) format);
+        const auto channels = notesByChannel (sequence, tempoMap, format);
 
         for (const auto& [channel, notes] : channels)
         {
@@ -118,6 +249,9 @@ Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks)
             track.name = name;
             if (channels.size() > 1)
                 track.name = (name.empty() ? std::string ("Channel") : name + " ch") + " " + std::to_string (channel);
+            track.drums = channel == 10;
+            if (track.drums && track.name.find ("Drums") == std::string::npos)
+                track.name = track.name.empty() ? "Drums" : track.name + " Drums";
             track.notes = notes;
             std::sort (track.notes.begin(), track.notes.end(), [] (const MidiNoteInfo& a, const MidiNoteInfo& b)
             {
