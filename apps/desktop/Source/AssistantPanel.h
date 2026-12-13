@@ -49,6 +49,19 @@ public:
     void setLocalModelState (const juce::String& status, const juce::String& buttonText);
     std::function<void()> onLocalModelButton;
 
+    /** M6e: the cloud model row. The stored key is never shown; `hasKey`
+        only changes the hint in the key box. */
+    void setCloudState (bool enabled, bool hasKey, int monthlyRequestLimit, const juce::String& status,
+                        const juce::String& model = {});
+    /** The user changed the cloud switch, typed a key (empty = keep the stored
+        one) or changed the monthly limit. */
+    std::function<void (bool enabled, const juce::String& newApiKey, int monthlyRequestLimit, const juce::String& model)> onCloudChanged;
+    juce::String getCloudModel() const                     { return cloudModel.getText(); }
+    /** Picks a model in the list as the user would (sends onCloudChanged). */
+    void chooseCloudModel (const juce::String& model);
+    bool isCloudEnabled() const                            { return cloudToggle.getToggleState(); }
+    juce::String getCloudStatus() const                    { return cloudStatus.getText(); }
+
     /** While a language model works on a request: Cancel stays enabled, Preview is disabled. */
     void setThinking (bool);
     bool isThinking() const noexcept                       { return thinking; }
@@ -86,6 +99,11 @@ private:
     juce::Label title, hint, examples, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
     juce::TextButton copySetupButton { "Copy setup" };
+    void cloudEdited();
+    juce::ToggleButton cloudToggle { "Cloud model" };
+    juce::TextEditor cloudKey, cloudLimit;
+    juce::ComboBox cloudModel;
+    juce::Label cloudLimitLabel, cloudStatus;
     juce::Label localModelStatus;
     juce::TextButton localModelButton;
     bool thinking = false;

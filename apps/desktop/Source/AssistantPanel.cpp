@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AssistantPanel.h"
 
+#include "aurora/agent/CloudModel.h"
+
 #include "Theme.h"
 
 namespace aurora::desktop
@@ -53,13 +55,46 @@ AssistantPanel::AssistantPanel()
     localModelStatus.setFont (juce::FontOptions (13.0f));
     localModelStatus.setColour (juce::Label::textColourId, theme::dimText);
     localModelButton.onClick = [this] { if (onLocalModelButton) onLocalModelButton(); };
+    cloudToggle.setColour (juce::ToggleButton::textColourId, theme::text);
+    cloudToggle.setTooltip ("When neither the built-in rules nor the local model understand, ask a cloud model (Claude) "
+                            "with your own API key. Sends only the sentence, the tool list and the project summary "
+                            "(tempo, track names); never audio. You still see every step before Apply.");
+    cloudToggle.onClick = [this] { cloudEdited(); };
+    cloudKey.setPasswordCharacter ((juce::juce_wchar) 0x2022);
+    cloudKey.setFont (juce::FontOptions (14.0f));
+    cloudKey.setIndents (6, 5);
+    cloudKey.setTitle ("Anthropic API key");
+    cloudKey.onReturnKey = [this] { cloudEdited(); };
+    cloudKey.onFocusLost = [this] { if (cloudKey.getText().isNotEmpty()) cloudEdited(); };
+    cloudLimit.setInputRestrictions (5, "0123456789");
+    cloudLimit.setFont (juce::FontOptions (14.0f));
+    cloudLimit.setIndents (6, 5);
+    cloudLimit.setJustification (juce::Justification::centredRight);
+    cloudLimit.setTitle ("Cloud requests per month");
+    cloudLimit.setTooltip ("Most cloud requests per calendar month; 0 stops them");
+    cloudLimit.onReturnKey = [this] { cloudEdited(); };
+    cloudLimit.onFocusLost = [this] { cloudEdited(); };
+    {
+        int id = 1;
+        for (const auto& m : agent::cloud::selectableModels())
+            cloudModel.addItem (juce::String::fromUTF8 (m.c_str()), id++);
+    }
+    cloudModel.setTitle ("Cloud model");
+    cloudModel.setTooltip ("Which Claude model answers (your own key pays for it; smaller models cost less)");
+    cloudModel.onChange = [this] { cloudEdited(); };
+    cloudLimitLabel.setText ("/ month", juce::dontSendNotification);
+    cloudLimitLabel.setFont (juce::FontOptions (13.0f));
+    cloudLimitLabel.setColour (juce::Label::textColourId, theme::dimText);
+    cloudStatus.setFont (juce::FontOptions (13.0f));
+    cloudStatus.setColour (juce::Label::textColourId, theme::dimText);
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
     for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input,
                                                              &previewButton, &applyButton, &cancelButton, &undoButton,
                                                              &mcpToggle, &copySetupButton, &mcpStatus,
-                                                             &localModelStatus, &localModelButton })
+                                                             &localModelStatus, &localModelButton,
+                                                             &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         addAndMakeVisible (c);
 
     clearPreview();
@@ -110,6 +145,36 @@ void AssistantPanel::setLocalModelState (const juce::String& status, const juce:
     localModelButton.setButtonText (buttonText);
     localModelButton.setVisible (status.isNotEmpty() && buttonText.isNotEmpty());
     resized();
+}
+
+void AssistantPanel::setCloudState (bool enabled, bool hasKey, int monthlyRequestLimit, const juce::String& status,
+                                    const juce::String& model)
+{
+    if (model.isNotEmpty())
+        for (int i = 0; i < cloudModel.getNumItems(); ++i)
+            if (cloudModel.getItemText (i) == model)
+                cloudModel.setSelectedItemIndex (i, juce::dontSendNotification);
+
+    cloudToggle.setToggleState (enabled, juce::dontSendNotification);
+    cloudKey.setTextToShowWhenEmpty (hasKey ? "Key saved (type to replace)" : "Your Anthropic API key", theme::dimText);
+    if (! cloudLimit.hasKeyboardFocus (true))
+        cloudLimit.setText (juce::String (monthlyRequestLimit), juce::dontSendNotification);
+    cloudStatus.setText (status, juce::dontSendNotification);
+}
+
+void AssistantPanel::chooseCloudModel (const juce::String& model)
+{
+    for (int i = 0; i < cloudModel.getNumItems(); ++i)
+        if (cloudModel.getItemText (i) == model)
+            cloudModel.setSelectedItemIndex (i, juce::sendNotificationSync);
+}
+
+void AssistantPanel::cloudEdited()
+{
+    const auto key = cloudKey.getText().trim();
+    cloudKey.clear();   // the key is not kept on screen
+    if (onCloudChanged)
+        onCloudChanged (cloudToggle.getToggleState(), key, cloudLimit.getText().getIntValue(), cloudModel.getText());
 }
 
 void AssistantPanel::setThinking (bool isThinking)
@@ -220,6 +285,17 @@ void AssistantPanel::resized()
         localModelStatus.setBounds (modelRow);
         area.removeFromBottom (4);
     }
+
+    auto cloudRow = area.removeFromBottom (rowHeight);
+    cloudToggle.setBounds (cloudRow.removeFromLeft (130));
+    cloudKey.setBounds (cloudRow.removeFromLeft (200).reduced (0, 3));
+    cloudRow.removeFromLeft (8);
+    cloudModel.setBounds (cloudRow.removeFromLeft (160).reduced (0, 3));
+    cloudRow.removeFromLeft (8);
+    cloudLimit.setBounds (cloudRow.removeFromLeft (60).reduced (0, 3));
+    cloudLimitLabel.setBounds (cloudRow.removeFromLeft (60));
+    cloudStatus.setBounds (cloudRow);
+    area.removeFromBottom (4);
 
     auto mcpRow = area.removeFromBottom (rowHeight);
     mcpToggle.setBounds (mcpRow.removeFromLeft (190));

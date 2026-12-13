@@ -966,6 +966,26 @@ private:
                 controller->startNewProject();
                 check (! panel.hasPreview() && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0,
                        "New makes the preview stale");
+
+                // M6e: cloud model. What the rules don't know goes to the cloud (here an
+                // address where nothing listens: nothing leaves this machine); Cancel stops
+                // it; the monthly limit is kept. The user's settings file is not touched.
+                if (! controller->isLocalModelAvailable())
+                {
+                    controller->cloudUrl = "http://127.0.0.1:9/v1/messages";
+                    controller->setCloudSettings (true, "smoke-test-key", 1);
+                    check (panel.isCloudEnabled() && panel.getCloudStatus().contains ("0 of 1"), "cloud model switched on");
+                    check (controller->previewAiRequest ("write me a song").wasOk() && panel.isThinking()
+                             && controller->getCloudUsage().requests == 1, "rules hand an unknown request to the cloud model");
+                    controller->cancelAiChange();
+                    check (! panel.isThinking() && ! panel.hasPreview(), "Cancel stops the cloud request");
+                    check (controller->previewAiRequest ("write me a song").failed() && ! panel.isThinking()
+                             && panel.getMessage().contains ("limit") && controller->getCloudUsage().requests == 1,
+                           "the monthly cloud limit is kept");
+                    controller->setCloudSettings (false, {}, 1);
+                    check (! panel.isCloudEnabled() && controller->previewAiRequest ("write me a song").failed(), "cloud model off");
+                }
+
                 // M6c: MCP. A client's change shows up in the panel and waits for Apply;
                 // Cancel answers the client with "not applied".
                 controller->mcpConnectionFile = getSmokeTestFolder().getChildFile ("mcp.json");
