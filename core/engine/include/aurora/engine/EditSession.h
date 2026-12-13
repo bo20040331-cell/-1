@@ -33,6 +33,84 @@ struct AudioTrackInfo
     bool muted = false;
     bool solo = false;
     bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
+    float volumeDb = 0.0f;           ///< the track's fader (M4a)
+    float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
+    bool bus = false;                ///< M4e: a bus: no clips, other tracks can send their sound to it
+    TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
+};
+
+/** Current output level of a track (or the master), for meters. */
+struct MeterLevel
+{
+    TrackId trackId = 0;             ///< 0 = master
+    float leftDb = -100.0f, rightDb = -100.0f;   ///< peak since the last call; -100 = silence
+};
+
+/** Identifies an effect on a track (Tracktion's EditItemID as a plain number). 0 = none. */
+using EffectId = std::uint64_t;
+
+/** The built-in effects (M4b), Tracktion Engine's own plugins, and (M4d)
+    an external VST3 plug-in. */
+enum class EffectKind
+{
+    equaliser,    ///< 4-band EQ
+    compressor,
+    reverb,
+    delay,
+    external      ///< a VST3 plug-in (M4d), see EffectInfo::pluginId
+};
+
+/** One adjustable value of an effect. */
+struct EffectParameterInfo
+{
+    std::string id;                  ///< stable id, e.g. "room size" (used by commands)
+    std::string name;                ///< for display, e.g. "Room Size"
+    float value = 0.0f, minValue = 0.0f, maxValue = 1.0f, defaultValue = 0.0f;
+    std::string valueText;           ///< value as text with its unit, e.g. "-6.0 dB"
+};
+
+/** One effect in a track's insert chain, top (first) to bottom. */
+struct EffectInfo
+{
+    EffectId effectId = 0;
+    EffectKind kind = EffectKind::equaliser;
+    std::string name;                ///< e.g. "Reverb", or the plug-in's name
+    bool enabled = true;             ///< false = bypassed
+    std::vector<EffectParameterInfo> parameters;
+
+    // External plug-ins only (M4d):
+    std::string pluginId;            ///< PluginInfo::id
+    std::string manufacturer;
+    /** false when the plug-in could not be loaded (not installed on this
+        computer): the sound passes through unchanged, its saved settings are
+        kept and come back when the project is opened where it is installed. */
+    bool available = true;
+};
+
+/** Display name of an effect kind ("EQ", "Compressor", "Reverb", "Delay", "Plug-in"). */
+const char* getEffectKindName (EffectKind);
+
+/** A parameter of a track that can follow an automation curve (M4c): the
+    track's volume ("volume", dB) and pan ("pan", -1..1) with effectId 0, or a
+    parameter of one of its effects. */
+struct AutomationParameterInfo
+{
+    EffectId effectId = 0;           ///< 0 = the track's own volume / pan
+    std::string id;                  ///< "volume", "pan" or an EffectParameterInfo id
+    std::string name;                ///< e.g. "Volume", "Reverb: Room Size"
+    float minValue = 0.0f, maxValue = 1.0f, defaultValue = 0.0f;
+};
+
+/** One point of an automation curve; the value changes in a straight line
+    (in the parameter's own scale) to the next point. Before the first and
+    after the last point the curve holds that point's value. */
+struct AutomationPoint
+{
+    double seconds = 0.0;
+    float value = 0.0f;              ///< in the parameter's unit (dB for volume)
+
+    /** Same value (within 0.001 units) and time (within a microsecond). */
+    bool operator== (const AutomationPoint&) const;
 };
 
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
@@ -276,6 +354,30 @@ public:
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
 
+    //==============================================================================
+    // Buses and routing (M4e; changed by AddTrackCommand(bus) and SetTrackOutputCommand only)
+    //
+    // A bus is a track without clips. Other tracks (and other buses) can send
+    // their sound to it instead of the master; the bus's own fader, pan,
+    // effects, mute and solo then act on their sum, and the bus goes to the
+    // master (or to another bus). The routing is saved with the project.
+
+    /** Adds an empty bus named "Bus <n>" at `index` (like insertAudioTrack). */
+    core::Result insertBusTrack (int index, TrackId& newTrackId);
+
+    bool isBusTrack (TrackId) const;
+
+    /** Where the track's sound goes: 0 = master, else a bus. */
+    TrackId getTrackOutput (TrackId) const;
+
+    /** Sends the track's sound to the master (0) or to a bus. Fails, changing
+        nothing, if either does not exist, the destination is not a bus, or the
+        route would make a loop (a bus into itself, directly or through others). */
+    core::Result setTrackOutput (TrackId, TrackId destination);
+
+    /** The tracks whose output is this bus, top to bottom. */
+    std::vector<TrackId> getTracksRoutedTo (TrackId bus) const;
+
     /** Shortest note and shortest MIDI clip, in beats. */
     static constexpr double minNoteBeats = 1.0 / 64.0;
     static constexpr double minMidiClipBeats = 1.0 / 16.0;
@@ -285,7 +387,8 @@ public:
 
     /** Adds an empty MIDI clip on an instrument track. Beats are project beats
         (0 = the start of the project). */
-    core::Result insertMidiClip (TrackId, double startBeat, double lengthBeats, ClipId& newClipId);
+    core::Result insertMidiClip (TrackId, double startBeat, double lengthBeats, ClipId& newClipId,
+                                 const std::string& name = "MIDI");
 
     /** MIDI clips of all tracks, track by track (top to bottom), with their notes. */
     std::vector<MidiClipInfo> getMidiClips() const;
@@ -342,6 +445,109 @@ public:
         silence. The master volume is NOT applied (use exportWav() to hear the
         final mix). Blocks the calling thread; never call it from the audio thread. */
     float measureOutputPeak (double startSeconds, double endSeconds);
+
+    //==============================================================================
+    // Track volume and pan (M4a, set by SetTrackVolumeCommand / SetTrackPanCommand only)
+
+    static constexpr float minTrackVolumeDb = -60.0f;
+    static constexpr float maxTrackVolumeDb = 6.0f;
+
+    /** Fail, changing nothing, if there is no such track or the value is out
+        of range (volume minTrackVolumeDb..maxTrackVolumeDb, pan -1..1). Saved
+        with the project (part of the Edit). */
+    core::Result setTrackVolumeDb (TrackId, float db);
+    core::Result setTrackPan (TrackId, float pan);
+
+    /** Peak levels of every track and the master (trackId 0, last) since the
+        previous call, read from Tracktion's level meters on the message
+        thread. Not a command: nothing changes. A meter is registered on its
+        first call, so a new track (or the master, once playback has started)
+        reads -100 dB once; the UI polls this, so that is not visible. */
+    std::vector<MeterLevel> getMeterLevels();
+
+    //==============================================================================
+    // Track effects (M4b, changed by the commands in EffectCommands.h only)
+    //
+    // Each track has an insert chain of built-in effects that sits after the
+    // synth (instrument tracks) and before the track's fader and pan, so the
+    // fader controls the effected sound. Effects are saved with the project.
+
+    static constexpr int maxEffectsPerTrack = 8;
+
+    /** The track's effects, first to last. Empty if there is no such track. */
+    std::vector<EffectInfo> getTrackEffects (TrackId) const;
+
+    /** Adds a new effect with its default settings at `index` in the track's
+        chain (-1 or past the end = last). Fails, changing nothing, if there is
+        no such track or the chain is full. */
+    core::Result insertEffect (TrackId, EffectKind, int index, EffectId& newEffectId);
+
+    /** M4d: adds an external effect plug-in (a PluginInfo::id from
+        EngineHost::getKnownPlugins()) at `index`. Fails, changing nothing, if
+        the plug-in is unknown, an instrument, or cannot be loaded. */
+    core::Result insertPluginEffect (TrackId, const std::string& pluginId, int index, EffectId& newEffectId);
+
+    /** A known plug-in by id (see EngineHost::getKnownPlugins). */
+    std::optional<PluginInfo> findKnownPlugin (const std::string& pluginId) const;
+
+    /** M4d: opens the plug-in's own editor in a window (closed again when the
+        effect is removed or the project is closed). Fails for built-in or
+        unavailable effects. */
+    core::Result showEffectWindow (TrackId, EffectId);
+    bool isEffectWindowShowing (TrackId, EffectId) const;
+    void closeEffectWindow (TrackId, EffectId);
+
+    /** M4d: the plug-in's whole saved state (an opaque text), as the plug-in reports it now.
+        Changes made in the plug-in's own window show up here. Empty if there is no such
+        plug-in effect or it is not installed. Asks the plug-in, so call it at most a few
+        times a second (message thread). */
+    std::string getPluginState (TrackId, EffectId) const;
+
+    /** M4d: puts back a state from getPluginState(). Used by SetPluginStateCommand. */
+    core::Result setPluginState (TrackId, EffectId, const std::string& state);
+
+    /** A copy of the effect (settings, position, track). Empty if there is no such effect. */
+    EditItemSnapshot snapshotEffect (TrackId, EffectId) const;
+
+    /** Removes one effect. Returns false if there is no such effect. */
+    bool removeEffect (TrackId, EffectId);
+
+    /** Puts an effect from snapshotEffect() back at its old position with the
+        same id and settings. Fails if the track no longer exists or the effect
+        is still there. */
+    core::Result restoreEffect (const EditItemSnapshot&);
+
+    /** Sets one parameter (an id from EffectParameterInfo). Fails, changing
+        nothing, if the effect or parameter does not exist or the value is out
+        of range. Changing the delay's "length" releases the playback graph first
+        (a longer delay needs a bigger buffer, which the audio thread must not
+        allocate) and resumes playback, so there is a short gap while playing. */
+    core::Result setEffectParameter (TrackId, EffectId, const std::string& parameterId, float value);
+
+    /** Bypasses (false) or re-enables an effect. */
+    core::Result setEffectEnabled (TrackId, EffectId, bool enabled);
+
+    //==============================================================================
+    // Automation (M4c, changed by SetAutomationCommand only)
+    //
+    // A parameter with at least one point follows its curve while playing and
+    // rendering; its fader or knob value is then only used when the curve is
+    // cleared. Curves are saved with the project (inside the Edit) and move
+    // with their track or effect (delete + undo brings them back).
+
+    static constexpr int maxAutomationPoints = 4096;
+
+    /** What can be automated on the track: volume, pan, then every effect parameter. */
+    std::vector<AutomationParameterInfo> getAutomatableParameters (TrackId) const;
+
+    /** The curve's points in time order. Empty if none (or no such parameter). */
+    std::vector<AutomationPoint> getAutomation (TrackId, EffectId, const std::string& parameterId) const;
+
+    /** Replaces the whole curve (empty = no automation). Fails, changing
+        nothing, if the parameter does not exist, a time is negative or the
+        times are not in order, a value is out of range, or there are more
+        than maxAutomationPoints points. */
+    core::Result setAutomation (TrackId, EffectId, const std::string& parameterId, const std::vector<AutomationPoint>&);
 
     //==============================================================================
     // Master volume (set by SetMasterVolumeCommand only)

@@ -20,7 +20,7 @@ namespace aurora::engine
 class CreateMidiClipCommand final : public commands::Command
 {
 public:
-    CreateMidiClipCommand (EditSession&, TrackId, double startBeat, double lengthBeats);
+    CreateMidiClipCommand (EditSession&, TrackId, double startBeat, double lengthBeats, std::string name = "MIDI");
 
     std::string getName() const override         { return "create_midi_clip"; }
     std::string getDescription() const override  { return "Create MIDI Clip"; }
@@ -35,6 +35,7 @@ private:
     EditSession& session;
     TrackId trackId;
     double startBeat, lengthBeats;
+    std::string name;
     ClipId clipId = 0;
     EditItemSnapshot created;   ///< for redo
 };

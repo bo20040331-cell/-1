@@ -32,9 +32,12 @@ include(cmake/AuroraWarnings.cmake)
 add_subdirectory(core/foundation)
 add_subdirectory(core/commands)
 add_subdirectory(core/project)
+add_subdirectory(core/agent)
+add_subdirectory(core/analysis)
 
 if(AURORA_BUILD_APP)
     add_subdirectory(core/engine)
+    add_subdirectory(core/agent/daw)
     add_subdirectory(apps/desktop)
 endif()
 

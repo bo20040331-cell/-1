@@ -4,6 +4,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "AutomationLane.h"
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -106,6 +108,8 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    /** The "A" button of a track header: open the automation editor for that track (M4c). */
+    std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
     /** A clip was dragged to another time and/or track. */
@@ -138,6 +142,10 @@ public:
 
     void setContent (const TimelineContent&);
     const TimelineContent& getContent() const noexcept   { return content; }
+
+    /** The automation editor below the lanes (M4c); shown while its content has a track. */
+    void setAutomationContent (const AutomationContent&);
+    AutomationLane& getAutomationLane() noexcept         { return *automationLane; }
 
     /** Moves the playback line. While playing, the view scrolls to keep it visible. */
     void setPlayheadSeconds (double seconds, bool playing);
@@ -203,6 +211,7 @@ private:
     juce::Component headerArea;   // clips the headers
     std::vector<std::unique_ptr<TrackHeader>> headers;
     juce::ScrollBar hScroll { false }, vScroll { true };
+    std::unique_ptr<AutomationLane> automationLane;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ArrangeView)
 };
