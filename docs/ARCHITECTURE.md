@@ -47,7 +47,8 @@ aurora_agent (core/agent)               純 C++20＋nlohmann/json，AI 助手核
 └── McpServer                           MCP（JSON-RPC）處理：工具清單、唯讀工具、修改提議交給使用者同意（M6c）
 
 aurora_agent_llm (core/agent/llm)       本機小模型（M6d）：唯一連結 llama.cpp 的模組，把一句話變成 Plan（背景執行緒）；
-                                        可用 -DAURORA_WITH_LOCAL_LLM=OFF 關閉。模型下載與檢查在 core/agent/daw 的 LocalModelStore
+                                        可用 -DAURORA_WITH_LOCAL_LLM=OFF 關閉。模型下載與檢查在 core/agent/daw 的 LocalModelStore；
+                                        雲端模型（M6e）：core/agent 的 CloudModel（請求／回答／每月上限）＋ core/agent/daw 的 CloudModelClient（HTTPS）
 
 aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 

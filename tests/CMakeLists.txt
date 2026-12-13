@@ -10,6 +10,7 @@ add_executable(aurora_tests
     agent/IntentParserTests.cpp
     agent/McpServerTests.cpp
     agent/LlmPromptTests.cpp
+    agent/CloudModelTests.cpp
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
@@ -50,6 +51,8 @@ if(AURORA_BUILD_APP)
         engine/MidiTests.cpp
         engine/AgentDawToolsTests.cpp
         engine/McpEndToEndTests.cpp
+        engine/CloudModelClientTests.cpp
+        engine/CloudUsageLedgerTests.cpp
         engine/LocalModelDownloadTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp

@@ -7,8 +7,10 @@
 #include "MainComponent.h"
 
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/CloudModel.h"
 #include "aurora/agent/McpServer.h"
 #include "aurora/agent/LocalModelStore.h"
+#include "aurora/agent/CloudUsageLedger.h"
 #include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
@@ -220,6 +222,16 @@ public:
     bool isLocalModelAvailable() const;
     void downloadOrCancelLocalModel();
 
+    /** M6e: the cloud tier, after the rules and the local model. `newApiKey`
+        empty keeps the stored key. Saved to Assistant.settings only after
+        restoreAssistantSettings (the smoke test never writes the user's settings). */
+    /** `model` empty = keep the current one; an unknown name is ignored. */
+    void setCloudSettings (bool enabled, const juce::String& newApiKey, int monthlyRequestLimit, const juce::String& model = {});
+    const agent::cloud::CloudSettings& getCloudSettings() const noexcept   { return cloudSettings; }
+    agent::cloud::CloudUsage getCloudUsage() const    { return cloudUsage->read (agent::cloud::currentMonth()); }
+    /** Where cloud requests go (the smoke test points it at a local fake). */
+    std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
+
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
@@ -379,6 +391,12 @@ private:
     void refreshAssistant();
     void refreshLocalModelState();
     void askLocalModel (const juce::String& request);
+    core::Result askCloudModel (const juce::String& request, const juce::String& why);
+    void refreshCloudState();
+    void saveCloudSettings();
+    agent::cloud::CloudSettings cloudSettings;
+    std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
+    bool cloudSettingsPersist = false;
     void stopThinking();
     std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
     int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
