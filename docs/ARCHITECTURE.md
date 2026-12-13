@@ -15,6 +15,7 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 ├── ArrangeView                         多軌時間軸：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動（M2a）；
 │                                       選取、拖曳移動、拖邊修剪、吸附拍子、拖入檔案（M2b，拖動中只顯示預覽，放開才送出一個命令）；
 │                                       只負責顯示，使用者操作經回呼交給 AppController 轉成命令；波形用 JUCE AudioThumbnail（背景執行緒讀檔）
+├── AssistantPanel                      AI Studio 的 AI 助手（M6b）：輸入一句話、看步驟、Apply／Cancel、Undo AI change；只負責顯示，AppController 呼叫 Agent
 ├── PianoRollView                       Compose 的鋼琴卷簾（M3a）：一個 MIDI 片段的音符，加／選／移／改長度／刪除；只負責顯示，放開滑鼠才回報一個改動
 ├── AIStudioView                        AI Studio 工作區（M5b）：AnalysisPanel（每個音訊片段的速度／調性、Analyse、Analyse All、Use Tempo）；下方預留給 M6 的 AI 助手面板
 ├── ClipAnalyser                        M5b 背景分析執行緒：讀片段聲音（decodeMonoAudio）→ estimateTempo／estimateKey → 交回 UI 執行緒存進 ClipAnalysisStore

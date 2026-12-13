@@ -43,7 +43,11 @@ WorkspaceTabs::WorkspaceTabs()
         }
         else
         {
+            // AI Studio: M5's analysis on top, the assistant (M6b) below.
             aiStudio = new AIStudioView();
+            auto panel = std::make_unique<AssistantPanel>();
+            assistantPanel = panel.get();
+            aiStudio->setAssistantPanel (std::move (panel));
             addTab (getWorkspaceName (w), theme::panel, aiStudio, true);
         }
     }

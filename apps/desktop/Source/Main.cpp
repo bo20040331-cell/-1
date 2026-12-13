@@ -911,6 +911,61 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the analysis");
             }
 
+            // M6b: AI assistant. Preview changes nothing, Apply is one undo step,
+            // "Undo AI change" takes it back, a change by hand drops a stale preview.
+            {
+                auto& panel = view.getWorkspaces().getAssistantPanel();
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+
+                check (commands.invokeDirectly (AppController::showAIStudio, false)
+                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "AI Studio shown");
+
+                panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
+                check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
+                         && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun
+                         && editSession->getNumAudioTracks() == 0, "AI preview changes nothing");
+
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    const auto image = panel.createComponentSnapshot (panel.getLocalBounds());
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-ai.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                check (controller->applyAiChange().wasOk() && editSession->getNumAudioTracks() == 2
+                         && editSession->getAudioTracks()[1].muted && editSession->getAudioTracks()[1].instrument
+                         && ! panel.hasPreview(), "AI apply");
+                check (document->getCommandBus().getNumUndoSteps() == steps + 1, "AI change is one undo step");
+                check (controller->undoAiChange().wasOk() && editSession->getNumAudioTracks() == 0, "Undo AI change");
+
+                check (controller->previewAiRequest ("write me a song").failed() && ! panel.hasPreview()
+                         && panel.getMessage().isNotEmpty(), "AI refuses what it does not understand");
+
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview again");
+                check (controller->addTrack().wasOk() && ! panel.hasPreview(), "a change by hand drops the stale preview");
+                check (controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 1, "stale preview cannot be applied");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo the hand-made track");
+
+                // A preview goes stale after Redo/Undo and after New: Apply is refused.
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before redo");
+                check (commands.invokeDirectly (AppController::redo, false) && ! panel.hasPreview()
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 1, "redo makes the preview stale");
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before undo");
+                check (commands.invokeDirectly (AppController::undo, false) && ! panel.hasPreview()
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0, "undo makes the preview stale");
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before New");
+                controller->startNewProject();
+                check (! panel.hasPreview() && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0,
+                       "New makes the preview stale");
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
@@ -1053,6 +1108,24 @@ private:
                 check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
                          && editSession->getNumAudioTracks() == 2 && document->getCommandBus().canRedo(), "undo while recording removes the new take");
                 check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 3, "redo the take");
+
+                // An AI change, then a recording: "Undo AI change" and Apply wait until it stops.
+                {
+                    auto& panel = view.getWorkspaces().getAssistantPanel();
+                    check (controller->previewAiRequest ("set the tempo to 100").wasOk() && controller->applyAiChange().wasOk()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0) && panel.isUndoEnabled(), "AI change before recording");
+                    check (controller->toggleRecording().wasOk() && ! panel.isUndoEnabled(), "Undo AI change is off while recording");
+                    feed (0.3);
+                    check (controller->undoAiChange().failed() && controller->isRecording()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "Undo AI change refused while recording");
+                    check (controller->previewAiRequest ("set the tempo to 90").wasOk() && controller->applyAiChange().failed()
+                             && controller->isRecording() && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "AI Apply refused while recording");
+                    check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
+                             && editSession->getNumAudioTracks() == 3, "undo stops the recording and removes its take");
+                    check (panel.isUndoEnabled() && controller->undoAiChange().wasOk()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "Undo AI change after the recording");
+                }
+
 
                 // Quit/New/Open while recording: the take is kept, so the unsaved-changes question is asked.
                 check (document->save().wasOk() && ! document->hasUnsavedChanges(), "saved before quit test");

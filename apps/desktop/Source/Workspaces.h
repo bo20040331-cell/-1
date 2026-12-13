@@ -3,6 +3,7 @@
 
 #include "AIStudioView.h"
 #include "ArrangeView.h"
+#include "AssistantPanel.h"
 #include "PianoRollView.h"
 #include "MixView.h"
 
@@ -24,7 +25,7 @@ juce::String getWorkspaceName (Workspace);
 
 /** Tabs for the four workspaces. Arrange holds the multitrack timeline (M2),
     Compose the piano roll (M3), Mix the mixer (M4), AI Studio the music
-    analysis (M5b) and, later, the AI assistant (M6). */
+    analysis (M5b) and the AI assistant (M6b). */
 class WorkspaceTabs final : public juce::TabbedComponent
 {
 public:
@@ -39,6 +40,7 @@ public:
     PianoRollView& getPianoRoll() noexcept   { return *pianoRoll; }
     MixView& getMixView() noexcept           { return *mixView; }
     AIStudioView& getAIStudio() noexcept     { return *aiStudio; }
+    AssistantPanel& getAssistantPanel() noexcept { return *assistantPanel; }
 
 private:
     void currentTabChanged (int newIndex, const juce::String&) override;
@@ -47,6 +49,7 @@ private:
     PianoRollView* pianoRoll = nullptr;   // owned by the tab
     MixView* mixView = nullptr;           // owned by the tab
     AIStudioView* aiStudio = nullptr;     // owned by the tab
+    AssistantPanel* assistantPanel = nullptr;   // owned by aiStudio
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceTabs)
 };

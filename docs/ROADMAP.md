@@ -21,7 +21,7 @@
 | **M4d** | VST3 掃描與載入（效果器） | 完成，已合併（PR #23）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4e** | Bus 路由：總線、音軌輸出選擇 | 完成，已合併（PR #24）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M5** | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | 完成，已合併（M5a PR #11、M5b PR #25，皆經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
-| M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 進行中（PR #12，已經 Codex 審查並修正）；M6b～M6e 已寫好並經 Codex 審查修正，依序開 PR；尚未在開發者的 Windows 電腦上實機試用 |
+| M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 已合併（PR #12）；M6b 進行中（PR 審查中）；M6c～M6e 已寫好並經 Codex 審查修正，依序開 PR；尚未在開發者的 Windows 電腦上實機試用 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。

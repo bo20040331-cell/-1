@@ -100,6 +100,9 @@ public:
     /** Builds the command of one step (the tool must modify the project). */
     core::Result buildStep (const PlanStep&, std::unique_ptr<commands::Command>& out) const;
 
+    /** False once the project changed after prepare(): approve() would refuse it. */
+    bool isCurrent (const PendingChange& change) const    { return ! change.isEmpty() && bus.getHistoryPosition() == change.basedOn; }
+
     /** Runs a prepared change. The change is consumed either way. */
     ExecutionReport approve (PendingChange&&);
 

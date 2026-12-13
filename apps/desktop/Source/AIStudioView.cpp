@@ -255,7 +255,9 @@ void AIStudioView::resized()
     auto area = getLocalBounds();
     if (assistantPanel != nullptr)
     {
-        analysisPanel.setBounds (area.removeFromTop (area.getHeight() / 2));
+        // The assistant needs room for its input, preview and settings rows.
+        const auto analysisHeight = juce::jmax (120, juce::jmin (area.getHeight() * 2 / 5, area.getHeight() - 420));
+        analysisPanel.setBounds (area.removeFromTop (analysisHeight));
         area.removeFromTop (2);
         assistantPanel->setBounds (area);
     }
