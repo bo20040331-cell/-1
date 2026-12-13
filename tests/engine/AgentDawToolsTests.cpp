@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// M6a engine tests: the agent's tools on a real project (EditSession +
+// ProjectDocument), from a typed sentence to one undoable change.
+
+#include "aurora/agent/Agent.h"
+#include "aurora/agent/DawTools.h"
+#include "aurora/agent/RuleBasedIntentParser.h"
+#include "aurora/engine/EditSession.h"
+#include "aurora/engine/TrackCommands.h"
+#include "EngineTestHost.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+using namespace aurora;
+using agent::Json;
+using Catch::Approx;
+
+namespace
+{
+    struct Project
+    {
+        engine::EditSession session { tests::getEngineHost() };
+        project::ProjectDocument document;
+        agent::ToolRegistry tools;
+        agent::Agent agent { tools, document.getCommandBus() };
+
+        Project()
+        {
+            REQUIRE (agent::registerDawTools (tools, session, document).wasOk());
+        }
+
+        /** Parses, prepares and approves; returns the report. */
+        agent::ExecutionReport run (const std::string& text)
+        {
+            agent::Plan plan;
+            const auto parsed = agent::RuleBasedIntentParser().parse (text, tools, plan);
+            INFO (text << ": " << parsed.getError());
+            REQUIRE (parsed.wasOk());
+
+            agent::PendingChange change;
+            const auto prepared = agent.prepare (plan, change);
+            INFO (prepared.getError());
+            REQUIRE (prepared.wasOk());
+            return agent.approve (std::move (change));
+        }
+
+        agent::Plan plan (const std::string& tool, const Json& args)
+        {
+            agent::Plan p;
+            p.steps.push_back ({ tool, args, "" });
+            return p;
+        }
+
+        Json readProject()
+        {
+            Json answer;
+            REQUIRE (agent.read ("get_project", Json::object(), answer).wasOk());
+            return answer;
+        }
+    };
+}
+
+TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agent]")
+{
+    Project p;
+    const auto specs = p.tools.list();
+    CHECK (specs.size() == 9);
+
+    for (const auto* spec : specs)
+    {
+        CHECK_FALSE (spec->description.empty());
+        CHECK (spec->inputSchema()["type"] == "object");
+    }
+
+    CHECK_FALSE (p.tools.find ("get_project")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_track_mute")->spec.modifiesProject);
+}
+
+TEST_CASE ("DAW tools: one sentence becomes one undoable change", "[engine][agent]")
+{
+    Project p;
+
+    agent::Plan plan;
+    REQUIRE (agent::RuleBasedIntentParser().parse ("加两条乐器轨，然后把第二轨静音，速度设为 90", p.tools, plan).wasOk());
+    agent::PendingChange change;
+    REQUIRE (p.agent.prepare (plan, change).wasOk());
+    CHECK (change.isCheckedWhenRun (2));   // track 2 does not exist yet
+    CHECK_FALSE (change.isCheckedWhenRun (3));
+    CHECK (p.session.getAudioTracks().empty());   // preparing changes nothing
+
+    const auto report = p.agent.approve (std::move (change));
+    REQUIRE (report.succeeded);
+    CHECK (report.stepsApplied == 4);
+
+    const auto tracks = p.session.getAudioTracks();
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].instrument);
+    CHECK (tracks[1].instrument);
+    CHECK_FALSE (tracks[0].muted);
+    CHECK (tracks[1].muted);
+    CHECK (p.document.getSettings().tempoBpm == Approx (90.0));
+
+    auto& bus = p.document.getCommandBus();
+    CHECK (bus.getNumUndoSteps() == 1);
+    CHECK (bus.getUndoDescription().rfind ("AI: ", 0) == 0);
+
+    REQUIRE (p.agent.undoLastChange().wasOk());
+    CHECK (p.session.getAudioTracks().empty());
+    CHECK (p.document.getSettings().tempoBpm == Approx (120.0));
+
+    REQUIRE (bus.redo().wasOk());
+    CHECK (p.session.getAudioTracks().size() == 2);
+    CHECK (p.session.getAudioTracks()[1].muted);
+}
+
+TEST_CASE ("DAW tools: get_project describes the project", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("add an audio track and add an instrument track").succeeded);
+    REQUIRE (p.run ("solo track 2").succeeded);
+
+    const auto j = p.readProject();
+    CHECK (j["name"] == "Untitled");
+    CHECK (j["tempo_bpm"] == 120.0);
+    CHECK (j["time_signature"] == "4/4");
+    CHECK (j["master_volume_db"] == 0.0);
+    REQUIRE (j["tracks"].size() == 2);
+    CHECK (j["tracks"][0]["track"] == 1);
+    CHECK (j["tracks"][0]["name"] == "Track 1");
+    CHECK (j["tracks"][0]["kind"] == "audio");
+    CHECK (j["tracks"][1]["kind"] == "instrument");
+    CHECK (j["tracks"][1]["solo"] == true);
+    CHECK (j["tracks"][1]["midi_clips"] == 0);
+}
+
+TEST_CASE ("DAW tools: relative changes start from the current value and stay in range", "[engine][agent]")
+{
+    Project p;
+
+    REQUIRE (p.run ("总音量调小 4 dB").succeeded);
+    CHECK (p.session.getMasterVolumeDb() == Approx (-4.0f));
+    REQUIRE (p.run ("总音量调小 4 dB").succeeded);
+    CHECK (p.session.getMasterVolumeDb() == Approx (-8.0f));
+    REQUIRE (p.run ("总音量调大 30 dB").succeeded);
+    CHECK (p.session.getMasterVolumeDb() == Approx (engine::EditSession::maxMasterVolumeDb));   // clamped
+
+    REQUIRE (p.run ("速度放慢 20").succeeded);
+    CHECK (p.document.getSettings().tempoBpm == Approx (100.0));
+
+    REQUIRE (p.run ("拍号改成 6/8").succeeded);
+    CHECK (p.document.getSettings().timeSignature == project::TimeSignature { 6, 8 });
+
+    REQUIRE (p.run ("把项目改名为“夏天”").succeeded);
+    CHECK (p.document.getSettings().name == "夏天");
+}
+
+TEST_CASE ("DAW tools: tracks by name, and clear errors for missing tracks", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("加两条轨").succeeded);
+
+    agent::PendingChange change;
+    REQUIRE (p.agent.prepare (p.plan ("set_track_mute", { { "track_name", "track 2" }, { "muted", true } }), change).wasOk());
+    REQUIRE (p.agent.approve (std::move (change)).succeeded);
+    CHECK (p.session.getAudioTracks()[1].muted);
+
+    const auto noTrack = p.agent.prepare (p.plan ("delete_track", { { "track", 5 } }), change);
+    REQUIRE (noTrack.failed());
+    CHECK (noTrack.getError().find ("no track 5") != std::string::npos);
+
+    CHECK (p.agent.prepare (p.plan ("delete_track", { { "track_name", "Vocal" } }), change).failed());
+    CHECK (p.agent.prepare (p.plan ("set_tempo", { { "bpm", 5 } }), change).failed());              // below 20 BPM
+    CHECK (p.agent.prepare (p.plan ("set_time_signature", { { "numerator", 3 }, { "denominator", 5 } }), change).failed());
+    CHECK (p.session.getAudioTracks().size() == 2);
+
+    REQUIRE (p.run ("删除第一轨").succeeded);
+    REQUIRE (p.session.getAudioTracks().size() == 1);
+    CHECK (p.session.getAudioTracks()[0].muted);   // the old track 2 is left
+}
+
+TEST_CASE ("DAW tools: a failing step rolls back the earlier ones", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("add a track").succeeded);
+
+    // Step 2 deletes the only track; step 3 is built when it runs, finds no
+    // track 1 any more and fails, and everything is put back.
+    agent::Plan plan;
+    plan.steps = { { "set_tempo", { { "bpm", 140 } }, "" },
+                   { "delete_track", { { "track", 1 } }, "" },
+                   { "set_track_mute", { { "track", 1 }, { "muted", true } }, "" } };
+
+    agent::PendingChange change;
+    REQUIRE (p.agent.prepare (plan, change).wasOk());
+
+    const auto report = p.agent.approve (std::move (change));
+    CHECK_FALSE (report.succeeded);
+    CHECK (report.failedStep == 2);
+    CHECK (report.error.find ("Step 3") != std::string::npos);
+    CHECK (p.document.getSettings().tempoBpm == Approx (120.0));
+    CHECK (p.session.getAudioTracks().size() == 1);
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == 1);   // only "add a track"
+}
