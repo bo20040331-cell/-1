@@ -50,12 +50,16 @@ AssistantPanel::AssistantPanel()
     mcpToggle.onClick = [this] { if (onMcpToggled) onMcpToggled (mcpToggle.getToggleState()); };
     copySetupButton.setTooltip ("Copies the settings to paste into the AI app's MCP configuration");
     copySetupButton.onClick = [this] { if (onCopyMcpSetup) onCopyMcpSetup(); };
+    localModelStatus.setFont (juce::FontOptions (13.0f));
+    localModelStatus.setColour (juce::Label::textColourId, theme::dimText);
+    localModelButton.onClick = [this] { if (onLocalModelButton) onLocalModelButton(); };
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
     for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input,
                                                              &previewButton, &applyButton, &cancelButton, &undoButton,
-                                                             &mcpToggle, &copySetupButton, &mcpStatus })
+                                                             &mcpToggle, &copySetupButton, &mcpStatus,
+                                                             &localModelStatus, &localModelButton })
         addAndMakeVisible (c);
 
     clearPreview();
@@ -71,6 +75,8 @@ void AssistantPanel::requestPreview()
 void AssistantPanel::showPreview (const AssistantPreview& p)
 {
     preview = p;
+    thinking = false;
+    previewButton.setEnabled (true);
     applyButton.setEnabled (hasPreview());
     cancelButton.setEnabled (hasPreview());
     repaint();
@@ -80,7 +86,7 @@ void AssistantPanel::clearPreview()
 {
     preview = {};
     applyButton.setEnabled (false);
-    cancelButton.setEnabled (false);
+    cancelButton.setEnabled (thinking);
     repaint();
 }
 
@@ -95,6 +101,23 @@ void AssistantPanel::setMcpState (bool enabled, const juce::String& status)
     mcpToggle.setToggleState (enabled, juce::dontSendNotification);
     copySetupButton.setEnabled (enabled);
     mcpStatus.setText (status, juce::dontSendNotification);
+}
+
+void AssistantPanel::setLocalModelState (const juce::String& status, const juce::String& buttonText)
+{
+    localModelStatus.setText (status, juce::dontSendNotification);
+    localModelStatus.setVisible (status.isNotEmpty());
+    localModelButton.setButtonText (buttonText);
+    localModelButton.setVisible (status.isNotEmpty() && buttonText.isNotEmpty());
+    resized();
+}
+
+void AssistantPanel::setThinking (bool isThinking)
+{
+    thinking = isThinking;
+    previewButton.setEnabled (! thinking);
+    applyButton.setEnabled (! thinking && hasPreview());
+    cancelButton.setEnabled (thinking || hasPreview());
 }
 
 void AssistantPanel::setUndoEnabled (bool enabled)
@@ -185,6 +208,18 @@ void AssistantPanel::resized()
 
     examples.setBounds (area.removeFromTop (40));
     area.removeFromTop (8);
+
+    if (localModelStatus.isVisible())
+    {
+        auto modelRow = area.removeFromBottom (rowHeight);
+        if (localModelButton.isVisible())
+        {
+            localModelButton.setBounds (modelRow.removeFromLeft (190).reduced (0, 3));
+            modelRow.removeFromLeft (12);
+        }
+        localModelStatus.setBounds (modelRow);
+        area.removeFromBottom (4);
+    }
 
     auto mcpRow = area.removeFromBottom (rowHeight);
     mcpToggle.setBounds (mcpRow.removeFromLeft (190));

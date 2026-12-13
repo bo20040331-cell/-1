@@ -44,6 +44,15 @@ public:
     /** "Copy setup" was pressed. */
     std::function<void()> onCopyMcpSetup;
 
+    /** M6d: the local model row. An empty button text hides the button;
+        an empty status hides the whole row (built without local model support). */
+    void setLocalModelState (const juce::String& status, const juce::String& buttonText);
+    std::function<void()> onLocalModelButton;
+
+    /** While a language model works on a request: Cancel stays enabled, Preview is disabled. */
+    void setThinking (bool);
+    bool isThinking() const noexcept                       { return thinking; }
+
     /** Shows whether MCP clients may connect, and a short status line. */
     void setMcpState (bool enabled, const juce::String& status);
     bool isMcpEnabled() const                              { return mcpToggle.getToggleState(); }
@@ -77,6 +86,9 @@ private:
     juce::Label title, hint, examples, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
     juce::TextButton copySetupButton { "Copy setup" };
+    juce::Label localModelStatus;
+    juce::TextButton localModelButton;
+    bool thinking = false;
     juce::TextEditor input;
     juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
                      undoButton { "Undo AI change" };

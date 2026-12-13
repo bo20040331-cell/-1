@@ -8,6 +8,7 @@
 
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/McpServer.h"
+#include "aurora/agent/LocalModelStore.h"
 #include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
@@ -18,6 +19,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -212,6 +214,12 @@ public:
     juce::File mcpConnectionFile;
     /** The JSON to paste into an MCP client's configuration (the aurora-mcp path). */
     juce::String getMcpClientSetup() const;
+    /** M6d: when the built-in rules do not understand a request and the local
+        model is installed, previewAiRequest asks the model on a background thread
+        and the preview appears when it answers (Cancel stops it). */
+    bool isLocalModelAvailable() const;
+    void downloadOrCancelLocalModel();
+
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
@@ -369,6 +377,17 @@ private:
     std::unique_ptr<agent::McpServer> mcpServer;
     std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
+    void refreshLocalModelState();
+    void askLocalModel (const juce::String& request);
+    void stopThinking();
+    std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
+    int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
+    std::shared_ptr<std::atomic<bool>> aiThinkingCancel;
+    std::shared_ptr<void> localPlanner;           ///< agent::LocalLlmPlanner, loaded on first use (worker thread only)
+    std::atomic<bool> localPlannerLoaded { false };   ///< what the message thread may read about localPlanner
+    std::unique_ptr<agent::LocalModelDownload> modelDownload;
+    juce::String modelDownloadStatus;
+    juce::ThreadPool aiWorker { juce::ThreadPoolOptions{}.withThreadName ("AURORA AI").withNumberOfThreads (1) };
     void showAiPreview (const juce::String& from);
     /** Tells a waiting MCP client that its change was not applied, and why. */
     void declineMcpRequest (const std::string& reason);
