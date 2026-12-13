@@ -27,7 +27,8 @@ enum class TrackKind
 class AddTrackCommand final : public commands::Command
 {
 public:
-    explicit AddTrackCommand (EditSession&, int index = -1, TrackKind = TrackKind::audio);
+    explicit AddTrackCommand (EditSession&, int index = -1, TrackKind = TrackKind::audio,
+                              std::string instrumentName = {}, bool drums = false);
 
     std::string getName() const override
     {
@@ -48,6 +49,8 @@ private:
     EditSession& session;
     int index;
     TrackKind kind;
+    std::string instrumentName;
+    bool drums = false;
     TrackId trackId = 0;
     EditItemSnapshot added;   ///< for redo
 };

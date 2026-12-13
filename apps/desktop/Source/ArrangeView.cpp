@@ -302,7 +302,7 @@ public:
         {
             g.setColour (theme::dimText);
             g.setFont (juce::FontOptions (15.0f));
-            g.drawText ("No tracks yet. Click \"+ Audio\" or File > Import Audio (Ctrl+I) for audio, or \"+ Synth\" for an instrument track (MIDI).",
+            g.drawText ("No tracks yet. Click \"+ Audio\" or File > Import Audio (Ctrl+I) for audio (WAV, MP3, AIFF, FLAC, Ogg), or \"+ Synth\" for an instrument track (MIDI).",
                         getLocalBounds().reduced (20), juce::Justification::centred, true);
             paintPlayhead (g);
             return;
@@ -795,7 +795,7 @@ namespace
 {
     bool isAudioFileName (const juce::String& path)
     {
-        return juce::File (path).hasFileExtension ("wav;aif;aiff;flac;ogg;mid;midi");
+        return juce::File (path).hasFileExtension ("wav;mp3;aif;aiff;flac;ogg;mid;midi");
     }
 }
 

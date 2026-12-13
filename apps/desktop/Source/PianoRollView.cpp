@@ -110,6 +110,28 @@ class PianoRollView::Keyboard final : public juce::Component
 public:
     explicit Keyboard (PianoRollView& o) : owner (o) {}
 
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isLeftButtonDown())
+            previewPitchAt (e.position.y);
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isLeftButtonDown())
+            previewPitchAt (e.position.y);
+    }
+
+    void mouseUp (const juce::MouseEvent&) override   { stopPreview(); }
+
+    void stopPreview()
+    {
+        if (previewingPitch >= 0 && owner.onStopPreview)
+            owner.onStopPreview();
+        previewingPitch = -1;
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::panel);
@@ -120,7 +142,8 @@ public:
                 continue;
 
             const juce::Rectangle<float> key (0.0f, y, (float) getWidth(), (float) rowHeight);
-            g.setColour (isBlackKey (pitch) ? juce::Colour (0xff2a2d35) : juce::Colour (0xffcfd5e0));
+            g.setColour (pitch == previewingPitch ? theme::accent
+                                                  : isBlackKey (pitch) ? juce::Colour (0xff2a2d35) : juce::Colour (0xffcfd5e0));
             g.fillRect (key.reduced (0.0f, 0.5f));
 
             if (pitch % 12 == 0)
@@ -133,7 +156,22 @@ public:
     }
 
 private:
+    void previewPitchAt (float y)
+    {
+        const auto pitch = juce::jlimit (0, 127, owner.yToPitch (y));
+        if (pitch == previewingPitch)
+            return;
+
+        if (previewingPitch >= 0 && owner.onStopPreview)
+            owner.onStopPreview();
+        previewingPitch = pitch;
+        if (owner.onPreviewNote)
+            owner.onPreviewNote (pitch, 100);
+        repaint();
+    }
+
     PianoRollView& owner;
+    int previewingPitch = -1;
 };
 
 //==============================================================================
@@ -147,6 +185,15 @@ public:
     {
         const auto& c = owner.content;
         g.fillAll (theme::background);
+
+        if (c.clipId == 0)
+        {
+            g.setColour (theme::dimText);
+            g.setFont (juce::FontOptions (14.0f));
+            g.drawText ("Double-click a MIDI clip in Arrange (or click + Synth) to edit notes here. Click the piano keys to hear a note; click in the grid to add a note.",
+                        getLocalBounds().reduced (24), juce::Justification::centred, true);
+            return;
+        }
 
         for (int pitch = 0; pitch < numRows; ++pitch)
         {
@@ -692,6 +739,8 @@ PianoRollView::~PianoRollView()
 void PianoRollView::setContent (const PianoRollContent& newContent)
 {
     const bool otherClip = newContent.clipId != content.clipId;
+    if (otherClip)
+        keyboard->stopPreview();
     content = newContent;
 
     if (otherClip)
@@ -752,6 +801,7 @@ int PianoRollView::yToPitch (float y) const       { return 127 - (int) std::floo
 float PianoRollView::pitchToY (int pitch) const    { return (float) ((127 - pitch) * rowHeight - scrollY); }
 
 juce::Component& PianoRollView::getGridComponent() noexcept      { return *grid; }
+juce::Component& PianoRollView::getKeyboardComponent() noexcept   { return *keyboard; }
 juce::Component& PianoRollView::getVelocityComponent() noexcept  { return *velocityLane; }
 
 void PianoRollView::centreOnPitch (int pitch)

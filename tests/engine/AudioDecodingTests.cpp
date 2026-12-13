@@ -9,6 +9,8 @@
 
 #include <catch2/catch_approx.hpp>
 
+#include <algorithm>
+
 using namespace aurora;
 
 namespace
@@ -89,6 +91,39 @@ TEST_CASE ("decodeMonoAudio fails cleanly", "[engine][analysis]")
     const auto cancelled = engine::decodeMonoAudio (utf8 (wav), 0.0, 1.0, 600.0, &cancel);
     CHECK (cancelled.result.getError() == "Cancelled");
     CHECK (cancelled.samples.empty());
+}
+
+TEST_CASE ("MP3 import conversion writes an audible WAV and never overwrites it", "[engine][audio][mp3]")
+{
+    tests::TempFolder temp;
+    const auto source = juce::File (AURORA_TEST_SOURCE_DIR).getChildFile ("engine/fixtures/test-tone.mp3");
+    REQUIRE (source.existsAsFile());
+    CHECK (source.getFileExtension() == ".mp3");
+
+    juce::File wav;
+    REQUIRE (engine::convertMp3ToWav (source, temp.folder, wav).wasOk());
+    CHECK (wav.getFileName() == "test-tone.wav");
+    CHECK (wav.existsAsFile());
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (wav));
+    REQUIRE (reader != nullptr);
+    CHECK (reader->sampleRate == Catch::Approx (44100.0));
+    CHECK (reader->lengthInSamples > 20000);
+
+    const auto count = (int) std::min<juce::int64> (reader->lengthInSamples, 4410);
+    juce::AudioBuffer<float> samples ((int) reader->numChannels, count);
+    REQUIRE (reader->read (&samples, 0, count, 0, true, true));
+    float peak = 0.0f;
+    for (int channel = 0; channel < samples.getNumChannels(); ++channel)
+        peak = std::max (peak, samples.getMagnitude (channel, 0, count));
+    CHECK (peak > 0.1f);
+
+    juce::File secondWav;
+    REQUIRE (engine::convertMp3ToWav (source, temp.folder, secondWav).wasOk());
+    CHECK (secondWav.getFileName() == "test-tone 2.wav");
+    CHECK (source.existsAsFile());
 }
 
 TEST_CASE ("Tempo and key of a decoded file", "[engine][analysis]")
