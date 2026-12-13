@@ -77,7 +77,10 @@ public:
         if (smoke)
             startSmokeTest (status, mainComponent);
         else
+        {
             controller->offerRecovery();
+            controller->restoreAssistantSettings();   // MCP on, if the user left it on
+        }
     }
 
     void shutdown() override
@@ -1138,6 +1141,44 @@ private:
                 controller->startNewProject();
                 check (! panel.hasPreview() && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0,
                        "New makes the preview stale");
+                // M6c: MCP. A client's change shows up in the panel and waits for Apply;
+                // Cancel answers the client with "not applied".
+                controller->mcpConnectionFile = getSmokeTestFolder().getChildFile ("mcp.json");
+                check (controller->setMcpEnabled (true, false).wasOk() && controller->isMcpEnabled()
+                         && controller->mcpConnectionFile.existsAsFile() && panel.isMcpEnabled(), "MCP on writes the connection file");
+                check (controller->getMcpClientSetup().contains ("aurora-mcp"), "MCP client setup names aurora-mcp");
+
+                std::vector<agent::Json> mcpReplies;
+                auto& mcp = controller->getMcpServer();
+                const auto collect = [&mcpReplies] (const agent::Json& r) { mcpReplies.push_back (r); };
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "initialize" },
+                              { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", "Smoke Client" } } } } } }, collect);
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 2 }, { "method", "tools/call" },
+                              { "params", { { "name", "set_tempo" }, { "arguments", { { "bpm", 133 } } } } } }, collect);
+                check (mcpReplies.size() == 1 && panel.hasPreview() && panel.getPreview().summary.contains ("Smoke Client")
+                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio
+                         && ! juce::exactlyEqual (document->getSettings().tempoBpm, 133.0), "MCP change waits in the panel");
+                check (controller->applyAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 133.0)
+                         && mcpReplies.size() == 2 && mcpReplies[1]["result"]["isError"] == false, "MCP change applied after Apply");
+                check (controller->undoAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "undo MCP change");
+
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 3 }, { "method", "tools/call" },
+                              { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);
+                controller->cancelAiChange();
+                check (mcpReplies.size() == 3 && mcpReplies[2]["result"]["isError"] == true
+                         && editSession->getNumAudioTracks() == 0, "MCP change cancelled");
+
+                // The client cancels its own request: the preview goes away and no answer is sent.
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 4 }, { "method", "tools/call" },
+                              { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);
+                const bool shown = panel.hasPreview();
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "method", "notifications/cancelled" }, { "params", { { "requestId", 4 } } } }, collect);
+                check (shown && ! panel.hasPreview() && mcpReplies.size() == 3 && mcp.getNumWaiting() == 0
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0, "MCP client cancels its change");
+
+                check (controller->setMcpEnabled (false, false).wasOk() && ! controller->isMcpEnabled()
+                         && ! controller->mcpConnectionFile.existsAsFile(), "MCP off removes the connection file");
+
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
             }
 

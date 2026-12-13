@@ -61,3 +61,10 @@ target_link_libraries(AuroraDesktop
         juce::juce_recommended_warning_flags)
 
 set_target_properties(AuroraDesktop PROPERTIES FOLDER "apps")
+
+# M6c: aurora-mcp (the program AI apps start to reach AURORA over MCP) goes
+# next to AURORA, where "Copy setup" in AI Studio expects it.
+add_dependencies(AuroraDesktop aurora_mcp)
+add_custom_command(TARGET AuroraDesktop POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:aurora_mcp> $<TARGET_FILE_DIR:AuroraDesktop>
+    VERBATIM)

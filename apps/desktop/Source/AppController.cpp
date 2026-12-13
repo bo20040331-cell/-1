@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace aurora::desktop
 {
@@ -163,6 +164,12 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     if (auto r = agent::registerDawTools (aiTools, session, document); r.failed())
         jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
+    mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
+    mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
+    {
+        juce::MessageManager::callAsync (std::move (f));
+    });
+    mcpConnectionFile = agent::McpSocketServer::connectionFile();
     {
         auto& panel = view.getWorkspaces().getAssistantPanel();
         juce::StringArray lines;
@@ -179,6 +186,13 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onApply = [this] { (void) applyAiChange(); };
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
+        panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
+        panel.onCopyMcpSetup = [this]
+        {
+            juce::SystemClipboard::copyTextToClipboard (getMcpClientSetup());
+            view.getWorkspaces().getAssistantPanel().showMessage ("Copied. Paste it into the AI app's MCP settings, then restart that app.", false);
+        };
+        refreshMcpState();
     }
 
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
@@ -317,6 +331,9 @@ AppController::~AppController()
     mp3DecodeThread.reset();
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
+    if (mcpSocket != nullptr)
+        mcpSocket->stop();   // no MCP message arrives after this
+    mcpAnswer = nullptr;
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
     view.removeKeyListener (commandManager.getKeyMappings());
@@ -490,6 +507,7 @@ void AppController::refreshAssistant()
     if (! aiPending.isEmpty() && ! aiAgent->isCurrent (aiPending))
     {
         aiPending = {};
+        declineMcpRequest ("The project changed before the user approved it; read the project again and propose the change again");
         panel.clearPreview();
         panel.showMessage ("The project changed after the preview. Press Preview again.", true);
     }
@@ -498,9 +516,35 @@ void AppController::refreshAssistant()
     panel.setUndoEnabled (aiAgent->canUndoLastChange() && ! session.isRecording());
 }
 
+void AppController::declineMcpRequest (const std::string& reason)
+{
+    if (auto answer = std::exchange (mcpAnswer, nullptr))
+    {
+        agent::ExecutionReport report;
+        report.error = reason;
+        answer (report);
+    }
+}
+
+void AppController::showAiPreview (const juce::String& from)
+{
+    AssistantPreview preview;
+    preview.summary = (from.isNotEmpty() ? "[" + from + "]  " : juce::String())
+                    + juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
+    const auto lines = aiPending.describeSteps();
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        preview.steps.push_back ({ juce::String::fromUTF8 (lines[i].c_str()), aiPending.isCheckedWhenRun (i),
+                                   juce::String::fromUTF8 (aiPending.getExplanation (i).c_str()) });
+
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    panel.showPreview (preview);
+    panel.showMessage ("Check the steps, then press Apply (or Cancel).", false);
+}
+
 core::Result AppController::previewAiRequest (const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
+    declineMcpRequest ("The user typed another request in AURORA instead");
     aiPending = {};
     panel.clearPreview();
 
@@ -516,16 +560,38 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         return result;
     }
 
-    AssistantPreview preview;
-    preview.summary = juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
-    const auto lines = aiPending.describeSteps();
-    for (std::size_t i = 0; i < lines.size(); ++i)
-        preview.steps.push_back ({ juce::String::fromUTF8 (lines[i].c_str()), aiPending.isCheckedWhenRun (i),
-                                   juce::String::fromUTF8 (aiPending.getExplanation (i).c_str()) });
-
-    panel.showPreview (preview);
-    panel.showMessage ("Check the steps, then press Apply (or Cancel).", false);
+    showAiPreview ({});
     return result;
+}
+
+void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange change, const std::string& clientName,
+                                     std::function<void (const agent::ExecutionReport&)> done)
+{
+    // One request at a time: a newer one replaces the one still waiting.
+    declineMcpRequest ("Another request replaced it before the user decided");
+
+    aiPending = std::move (change);
+    mcpAnswer = std::move (done);
+    mcpTicket = ticket;
+
+    const auto client = juce::String::fromUTF8 (clientName.c_str());
+    showAiPreview (client);
+    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+    view.showStatusMessage (client + " proposes a change: check it in AI Studio and press Apply or Cancel");
+}
+
+void AppController::withdrawApproval (std::uint64_t ticket, const std::string& reason)
+{
+    if (! mcpAnswer || ticket != mcpTicket)
+        return;   // already decided, or replaced by a newer request
+
+    aiPending = {};
+    declineMcpRequest (reason);
+
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    panel.clearPreview();
+    panel.showMessage ("The AI app withdrew its proposal; nothing was changed.", false);
+    view.showStatusMessage ("The AI app withdrew its proposal");
 }
 
 core::Result AppController::applyAiChange()
@@ -548,10 +614,17 @@ core::Result AppController::applyAiChange()
 
     endMasterVolumeDrag();   // a drag is its own undo step; it makes the preview stale if it changed anything
 
+    if (aiPending.isEmpty())   // the drag's refresh dropped a stale preview
+        return core::Result::fail ("The project changed after the preview");
+
     const auto report = aiAgent->approve (std::move (aiPending));
     aiPending = {};
+    auto answer = std::exchange (mcpAnswer, nullptr);
     panel.clearPreview();
     refreshViews();
+
+    if (answer)
+        answer (report);
 
     if (! report.succeeded)
     {
@@ -571,6 +644,7 @@ core::Result AppController::applyAiChange()
 void AppController::cancelAiChange()
 {
     aiPending = {};
+    declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
     panel.showMessage ("Cancelled. Nothing was changed.", false);
@@ -593,6 +667,86 @@ core::Result AppController::undoAiChange()
     panel.showMessage (result.wasOk() ? juce::String ("The AI change was undone.")
                                       : juce::String::fromUTF8 (result.getError().c_str()), result.failed());
     return result;
+}
+
+//==============================================================================
+// MCP (M6c)
+
+namespace
+{
+    juce::PropertiesFile::Options assistantSettingsOptions()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Assistant";
+       #if JUCE_LINUX
+        o.folderName = ".config/AURORA";   // next to mcp.json (Linux is only a dev check)
+       #else
+        o.folderName = "AURORA";
+       #endif
+        o.filenameSuffix = "settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return o;
+    }
+
+    constexpr const char* mcpEnabledKey = "mcpEnabled";
+}
+
+bool AppController::isMcpEnabled() const
+{
+    return mcpSocket != nullptr && mcpSocket->isRunning();
+}
+
+core::Result AppController::setMcpEnabled (bool enabled, bool remember)
+{
+    auto result = core::Result::ok();
+
+    if (enabled && ! isMcpEnabled())
+        result = mcpSocket->start (mcpConnectionFile);
+    else if (! enabled && isMcpEnabled())
+    {
+        declineMcpRequest ("The user turned MCP off");
+        mcpSocket->stop();
+    }
+
+    if (remember && result.wasOk())
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (mcpEnabledKey, enabled);
+        settings.saveIfNeeded();
+    }
+
+    refreshMcpState();
+
+    if (result.failed())
+        view.getWorkspaces().getAssistantPanel().showMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+
+    return result;
+}
+
+void AppController::restoreAssistantSettings()
+{
+    juce::PropertiesFile settings (assistantSettingsOptions());
+    if (settings.getBoolValue (mcpEnabledKey, false))
+        (void) setMcpEnabled (true, false);
+}
+
+void AppController::refreshMcpState()
+{
+    const bool on = isMcpEnabled();
+    view.getWorkspaces().getAssistantPanel().setMcpState (on,
+        on ? "On: AI apps connect through aurora-mcp (local only). Every change still needs your Apply."
+           : "Off: no AI app can reach AURORA.");
+}
+
+juce::String AppController::getMcpClientSetup() const
+{
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
+                         .getSiblingFile ("aurora-mcp")
+                         .withFileExtension (juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFileExtension());
+
+    // The usual MCP client format ("mcpServers"), e.g. Claude Desktop's claude_desktop_config.json.
+    const agent::Json setup = { { "mcpServers", { { "aurora", { { "command", exe.getFullPathName().toStdString() } } } } } };
+    return juce::String::fromUTF8 (setup.dump (2).c_str());
 }
 
 //==============================================================================

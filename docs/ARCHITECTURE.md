@@ -43,7 +43,10 @@ aurora_agent (core/agent)               純 C++20＋nlohmann/json，AI 助手核
 ├── ToolRegistry                        工具清單：名稱、說明、參數規格（可輸出 JSON Schema）、參數檢查
 ├── Plan                                一次請求的步驟清單（可轉成／讀自 JSON）
 ├── Agent                               檢查 → 使用者同意 → 在一個 CommandBus 交易中執行（一次 Undo）→ 可撤銷
-└── RuleBasedIntentParser               不需要 AI 模型的離線規則解析：中文／英文一句話 → Plan
+├── RuleBasedIntentParser               不需要 AI 模型的離線規則解析：中文／英文一句話 → Plan
+└── McpServer                           MCP（JSON-RPC）處理：工具清單、唯讀工具、修改提議交給使用者同意（M6c）
+
+aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則

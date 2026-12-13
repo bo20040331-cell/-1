@@ -44,8 +44,18 @@ AssistantPanel::AssistantPanel()
 
     applyButton.setColour (juce::TextButton::buttonColourId, theme::accent.withAlpha (0.35f));
 
+    mcpToggle.setColour (juce::ToggleButton::textColourId, theme::text);
+    mcpToggle.setTooltip ("Lets AI apps that support MCP (Claude Desktop, OpenCode, ...) read this project and propose changes. "
+                          "Every change still waits for your Apply here.");
+    mcpToggle.onClick = [this] { if (onMcpToggled) onMcpToggled (mcpToggle.getToggleState()); };
+    copySetupButton.setTooltip ("Copies the settings to paste into the AI app's MCP configuration");
+    copySetupButton.onClick = [this] { if (onCopyMcpSetup) onCopyMcpSetup(); };
+    mcpStatus.setFont (juce::FontOptions (13.0f));
+    mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
+
     for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input,
-                                                             &previewButton, &applyButton, &cancelButton, &undoButton })
+                                                             &previewButton, &applyButton, &cancelButton, &undoButton,
+                                                             &mcpToggle, &copySetupButton, &mcpStatus })
         addAndMakeVisible (c);
 
     clearPreview();
@@ -78,6 +88,13 @@ void AssistantPanel::showMessage (const juce::String& text, bool isError)
 {
     message.setColour (juce::Label::textColourId, isError ? theme::error : theme::accent);
     message.setText (text, juce::dontSendNotification);
+}
+
+void AssistantPanel::setMcpState (bool enabled, const juce::String& status)
+{
+    mcpToggle.setToggleState (enabled, juce::dontSendNotification);
+    copySetupButton.setEnabled (enabled);
+    mcpStatus.setText (status, juce::dontSendNotification);
 }
 
 void AssistantPanel::setUndoEnabled (bool enabled)
@@ -168,6 +185,13 @@ void AssistantPanel::resized()
 
     examples.setBounds (area.removeFromTop (40));
     area.removeFromTop (8);
+
+    auto mcpRow = area.removeFromBottom (rowHeight);
+    mcpToggle.setBounds (mcpRow.removeFromLeft (190));
+    copySetupButton.setBounds (mcpRow.removeFromLeft (110).reduced (0, 3));
+    mcpRow.removeFromLeft (12);
+    mcpStatus.setBounds (mcpRow);
+    area.removeFromBottom (10);
 
     auto buttons = area.removeFromBottom (rowHeight);
     message.setBounds (area.removeFromBottom (30));
