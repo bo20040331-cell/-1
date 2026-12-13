@@ -56,6 +56,12 @@ message(STATUS "AURORA: installer compiler ${AURORA_ISCC}")
 
 set(_aurora_iss "${CMAKE_CURRENT_SOURCE_DIR}/windows/AURORA.iss")
 
+# aurora-mcp.exe (M6c) goes into the installer next to AURORA.exe.
+set(_aurora_mcp_define)
+if(TARGET aurora_mcp)
+    set(_aurora_mcp_define "/DMcpExe=$<SHELL_PATH:$<TARGET_FILE:aurora_mcp>>")
+endif()
+
 add_custom_target(aurora_installer
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${_aurora_installer_dir}"
     COMMAND "${CMAKE_COMMAND}"
@@ -69,10 +75,14 @@ add_custom_target(aurora_installer
         "/DRepoRoot=$<SHELL_PATH:${PROJECT_SOURCE_DIR}>"
         "/DSourceInfo=$<SHELL_PATH:${_aurora_source_info}>"
         "/DOutputDir=$<SHELL_PATH:${_aurora_installer_dir}>"
+        ${_aurora_mcp_define}
         "$<SHELL_PATH:${_aurora_iss}>"
     SOURCES "${_aurora_iss}" WriteSourceInfo.cmake windows/test-installer.ps1
     COMMENT "Building the AURORA Windows installer"
     VERBATIM)
 
 add_dependencies(aurora_installer AuroraDesktop)
+if(TARGET aurora_mcp)
+    add_dependencies(aurora_installer aurora_mcp)
+endif()
 set_target_properties(aurora_installer PROPERTIES FOLDER "packaging")

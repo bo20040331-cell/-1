@@ -6,6 +6,13 @@
 #include "ClipAnalyser.h"
 #include "MainComponent.h"
 
+#include "aurora/agent/Agent.h"
+#include "aurora/agent/CloudModel.h"
+#include "aurora/agent/McpServer.h"
+#include "aurora/agent/LocalModelStore.h"
+#include "aurora/agent/CloudUsageLedger.h"
+#include "aurora/agent/McpSocketServer.h"
+#include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 
 #include "aurora/engine/EditSession.h"
@@ -14,6 +21,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -32,7 +40,8 @@ namespace aurora::desktop
 class AppController final : public juce::ApplicationCommandTarget,
                             public juce::MenuBarModel,
                             private juce::Timer,
-                            private juce::ChangeListener
+                            private juce::ChangeListener,
+                            private agent::ApprovalHandler
 {
 public:
     enum CommandIDs : juce::CommandID
@@ -187,6 +196,45 @@ public:
         (trackId 0) each on a new track at startSeconds. One undo step. */
     core::Result importFiles (const juce::StringArray& paths, engine::TrackId, double startSeconds);
 
+    /** AI assistant (M6b, AI Studio). previewAiRequest parses the sentence with the
+        offline rule-based parser and checks it (nothing changes); applyAiChange runs
+        the shown preview as one undo step "AI: ..."; undoAiChange undoes it while it
+        is still the last step. Results and errors also go to the assistant panel. */
+    core::Result previewAiRequest (const juce::String& request);
+    core::Result applyAiChange();
+    void cancelAiChange();
+    core::Result undoAiChange();
+
+    /** M6c: lets MCP clients (through aurora-mcp) reach this AURORA. Their changes
+        appear in the assistant panel and wait for Apply. `remember` stores the
+        choice for the next start. The connection file is
+        McpSocketServer::connectionFile() unless mcpConnectionFile is set first. */
+    core::Result setMcpEnabled (bool enabled, bool remember);
+    bool isMcpEnabled() const;
+    /** Turns MCP on at start-up if the user left it on (not called by the smoke test). */
+    void restoreAssistantSettings();
+    juce::File mcpConnectionFile;
+    /** The JSON to paste into an MCP client's configuration (the aurora-mcp path). */
+    juce::String getMcpClientSetup() const;
+    /** M6d: when the built-in rules do not understand a request and the local
+        model is installed, previewAiRequest asks the model on a background thread
+        and the preview appears when it answers (Cancel stops it). */
+    bool isLocalModelAvailable() const;
+    void downloadOrCancelLocalModel();
+
+    /** M6e: the cloud tier, after the rules and the local model. `newApiKey`
+        empty keeps the stored key. Saved to Assistant.settings only after
+        restoreAssistantSettings (the smoke test never writes the user's settings). */
+    /** `model` empty = keep the current one; an unknown name is ignored. */
+    void setCloudSettings (bool enabled, const juce::String& newApiKey, int monthlyRequestLimit, const juce::String& model = {});
+    const agent::cloud::CloudSettings& getCloudSettings() const noexcept   { return cloudSettings; }
+    agent::cloud::CloudUsage getCloudUsage() const    { return cloudUsage->read (agent::cloud::currentMonth()); }
+    /** Where cloud requests go (the smoke test points it at a local fake). */
+    std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
+
+    /** The MCP server, for the smoke test. */
+    agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
+
     /** Starts recording from the chosen input, or stops it and adds what was
         recorded as clips on new tracks (one undo step, "Record"). */
     core::Result toggleRecording();
@@ -331,6 +379,40 @@ private:
     analysis::ClipAnalysisStore analysisStore;
     std::unique_ptr<ClipAnalyser> analyser;
     std::optional<analysis::AudioSourceRange> getClipSourceRange (engine::ClipId) const;
+
+    agent::ToolRegistry aiTools;
+    std::unique_ptr<agent::Agent> aiAgent;
+    agent::PendingChange aiPending;   ///< the preview the assistant panel shows
+    /** Set while aiPending came from an MCP client: answers it once. */
+    std::function<void (const agent::ExecutionReport&)> mcpAnswer;
+    std::uint64_t mcpTicket = 0;   ///< the MCP request mcpAnswer answers
+    std::unique_ptr<agent::McpServer> mcpServer;
+    std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
+    void refreshAssistant();
+    void refreshLocalModelState();
+    void askLocalModel (const juce::String& request);
+    core::Result askCloudModel (const juce::String& request, const juce::String& why);
+    void refreshCloudState();
+    void saveCloudSettings();
+    agent::cloud::CloudSettings cloudSettings;
+    std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
+    bool cloudSettingsPersist = false;
+    void stopThinking();
+    std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
+    int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
+    std::shared_ptr<std::atomic<bool>> aiThinkingCancel;
+    std::shared_ptr<void> localPlanner;           ///< agent::LocalLlmPlanner, loaded on first use (worker thread only)
+    std::atomic<bool> localPlannerLoaded { false };   ///< what the message thread may read about localPlanner
+    std::unique_ptr<agent::LocalModelDownload> modelDownload;
+    juce::String modelDownloadStatus;
+    juce::ThreadPool aiWorker { juce::ThreadPoolOptions{}.withThreadName ("AURORA AI").withNumberOfThreads (1) };
+    void showAiPreview (const juce::String& from);
+    /** Tells a waiting MCP client that its change was not applied, and why. */
+    void declineMcpRequest (const std::string& reason);
+    void refreshMcpState();
+    void requestApproval (std::uint64_t ticket, agent::PendingChange, const std::string& clientName,
+                          std::function<void (const agent::ExecutionReport&)> done) override;
+    void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot

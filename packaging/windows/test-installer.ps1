@@ -7,7 +7,9 @@
 
 param(
     [Parameter(Mandatory = $true)] [string] $Setup,
-    [string] $InstallDir = (Join-Path ([System.IO.Path]::GetTempPath()) "AURORA-installer-test")
+    [string] $InstallDir = (Join-Path ([System.IO.Path]::GetTempPath()) "AURORA-installer-test"),
+    # More files the installer must put next to AURORA.exe (CI: aurora-mcp.exe).
+    [string[]] $ExtraFiles = @()
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,7 +38,7 @@ $null = $p.Handle
 $code = Wait-Exit $p 300 "Install"
 if ($code -ne 0) { throw "Installer exited with code $code (log: $logDir\aurora-install.log)" }
 
-foreach ($file in @("AURORA.exe", "LICENSE.txt", "THIRD_PARTY_LICENSES.md", "SOURCE.txt", "unins000.exe")) {
+foreach ($file in @("AURORA.exe", "LICENSE.txt", "THIRD_PARTY_LICENSES.md", "SOURCE.txt", "unins000.exe") + $ExtraFiles) {
     if (-not (Test-Path (Join-Path $InstallDir $file))) { throw "Installed file missing: $file" }
 }
 if (-not (Test-Path $shortcut)) { throw "Start menu shortcut missing: $shortcut" }
@@ -58,8 +60,9 @@ $code = Wait-Exit $p 120 "Uninstall"
 if ($code -ne 0) { throw "Uninstaller exited with code $code" }
 
 $deadline = (Get-Date).AddSeconds(120)
-while ((Test-Path $exe) -or (Test-Path $shortcut)) {
-    if ((Get-Date) -gt $deadline) { throw "Uninstall left files behind (AURORA.exe or Start menu shortcut)" }
+$mcp = Join-Path $InstallDir "aurora-mcp.exe"
+while ((Test-Path $exe) -or (Test-Path $mcp) -or (Test-Path $shortcut)) {
+    if ((Get-Date) -gt $deadline) { throw "Uninstall left files behind (AURORA.exe, aurora-mcp.exe or Start menu shortcut)" }
     Start-Sleep -Milliseconds 500
 }
 Write-Host "Uninstall removed AURORA.exe and the Start menu shortcut"

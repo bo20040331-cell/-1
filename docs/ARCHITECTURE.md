@@ -15,6 +15,7 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 ├── ArrangeView                         多軌時間軸：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動（M2a）；
 │                                       選取、拖曳移動、拖邊修剪、吸附拍子、拖入檔案（M2b，拖動中只顯示預覽，放開才送出一個命令）；
 │                                       只負責顯示，使用者操作經回呼交給 AppController 轉成命令；波形用 JUCE AudioThumbnail（背景執行緒讀檔）
+├── AssistantPanel                      AI Studio 的 AI 助手（M6b）：輸入一句話、看步驟、Apply／Cancel、Undo AI change；只負責顯示，AppController 呼叫 Agent
 ├── PianoRollView                       Compose 的鋼琴卷簾（M3a）：一個 MIDI 片段的音符，加／選／移／改長度／刪除；只負責顯示，放開滑鼠才回報一個改動
 ├── AIStudioView                        AI Studio 工作區（M5b）：AnalysisPanel（每個音訊片段的速度／調性、Analyse、Analyse All、Use Tempo）；下方預留給 M6 的 AI 助手面板
 ├── ClipAnalyser                        M5b 背景分析執行緒：讀片段聲音（decodeMonoAudio）→ estimateTempo／estimateKey → 交回 UI 執行緒存進 ClipAnalysisStore
@@ -42,7 +43,14 @@ aurora_agent (core/agent)               純 C++20＋nlohmann/json，AI 助手核
 ├── ToolRegistry                        工具清單：名稱、說明、參數規格（可輸出 JSON Schema）、參數檢查
 ├── Plan                                一次請求的步驟清單（可轉成／讀自 JSON）
 ├── Agent                               檢查 → 使用者同意 → 在一個 CommandBus 交易中執行（一次 Undo）→ 可撤銷
-└── RuleBasedIntentParser               不需要 AI 模型的離線規則解析：中文／英文一句話 → Plan
+├── RuleBasedIntentParser               不需要 AI 模型的離線規則解析：中文／英文一句話 → Plan
+└── McpServer                           MCP（JSON-RPC）處理：工具清單、唯讀工具、修改提議交給使用者同意（M6c）
+
+aurora_agent_llm (core/agent/llm)       本機小模型（M6d）：唯一連結 llama.cpp 的模組，把一句話變成 Plan（背景執行緒）；
+                                        可用 -DAURORA_WITH_LOCAL_LLM=OFF 關閉。模型下載與檢查在 core/agent/daw 的 LocalModelStore；
+                                        雲端模型（M6e）：core/agent 的 CloudModel（請求／回答／每月上限）＋ core/agent/daw 的 CloudModelClient（HTTPS）
+
+aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則

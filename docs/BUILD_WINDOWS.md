@@ -111,7 +111,7 @@ echo $LASTEXITCODE   # 0 表示成功
 
 1. 下載並執行 `AURORA-Setup-<版本>-x64.exe`。Windows 可能顯示「Windows 已保護您的電腦／未知的發行者」，這是因為安裝程式沒有程式碼簽章：按「其他資訊」→「仍要執行」。
 2. 安裝精靈：第一頁可選只為自己安裝（預設，不需要管理員）或所有使用者；接著是 AGPL 授權頁、安裝位置、可勾選「建立桌面捷徑」。完成後勾著「Launch AURORA」按 Finish，AURORA 會開啟。
-3. 開始選單搜尋「AURORA」可以找到並開啟；安裝資料夾裡有 `LICENSE.txt`、`THIRD_PARTY_LICENSES.md`、`SOURCE.txt`（原始碼網址）。
+3. 開始選單搜尋「AURORA」可以找到並開啟；安裝資料夾裡有 `aurora-mcp.exe`（讓 AI 應用程式透過 MCP 操作 AURORA，見 docs/AI_AGENT.md）、`LICENSE.txt`、`THIRD_PARTY_LICENSES.md`、`SOURCE.txt`（原始碼網址）。
 4. AURORA 開著時再執行一次同一個（或更新的）安裝程式：會提示先關閉 AURORA，然後覆蓋安裝，開始選單只有一個 AURORA。
 5. 「設定 > 應用程式」找到 AURORA，解除安裝：程式資料夾與捷徑消失；之前存的專案、`%APPDATA%\AURORA` 的設定與外掛清單仍在。
 

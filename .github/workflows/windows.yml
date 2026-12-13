@@ -69,7 +69,7 @@ jobs:
         run: |
           $setup = Get-ChildItem build/windows-msvc/installer/AURORA-Setup-*-x64.exe
           if ($setup.Count -ne 1) { throw "Expected exactly one installer, found $($setup.Count)" }
-          ./packaging/windows/test-installer.ps1 -Setup $setup[0].FullName -InstallDir "$env:RUNNER_TEMP\AURORA-installer-test"
+          ./packaging/windows/test-installer.ps1 -Setup $setup[0].FullName -InstallDir "$env:RUNNER_TEMP\AURORA-installer-test" -ExtraFiles aurora-mcp.exe
 
       - name: Upload installer
         uses: actions/upload-artifact@v7
@@ -79,10 +79,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload AURORA.exe
+      - name: Upload AURORA.exe and aurora-mcp.exe
         if: ${{ !cancelled() }}   # also when only the smoke test failed, to look at it on a real PC
         uses: actions/upload-artifact@v7
         with:
           name: AURORA-windows-x64-${{ github.sha }}
-          path: build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
+          path: |
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/aurora-mcp.exe
           retention-days: 14

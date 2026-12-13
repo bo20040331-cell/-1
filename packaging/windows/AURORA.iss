@@ -4,7 +4,8 @@
 ; Built by the CMake target `aurora_installer` (packaging/CMakeLists.txt), which
 ; passes the defines below. Building by hand:
 ;   ISCC /DAppVersion=0.0.1 /DAppExe=<path>\AURORA.exe /DRepoRoot=<repo>
-;        /DSourceInfo=<path>\SOURCE.txt /DOutputDir=<dir> packaging\windows\AURORA.iss
+;        /DSourceInfo=<path>\SOURCE.txt /DOutputDir=<dir> [/DMcpExe=<path>\aurora-mcp.exe]
+;        packaging\windows\AURORA.iss
 
 #ifndef AppVersion
   #error AppVersion is not defined (pass /DAppVersion=x.y.z)
@@ -66,6 +67,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef McpExe
+; M6c: the small program AI apps (Claude Desktop, OpenCode...) start to talk
+; to AURORA over MCP. Lives next to AURORA.exe (docs/AI_AGENT.md).
+Source: "{#McpExe}"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "{#RepoRoot}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#RepoRoot}\docs\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 ; Where to get the exact source code of this build (AGPL-3.0 section 6).

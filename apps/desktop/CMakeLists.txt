@@ -41,6 +41,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/MixView.cpp
     Source/AutomationLane.h
     Source/AutomationLane.cpp
+    Source/AssistantPanel.h
+    Source/AssistantPanel.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h
@@ -66,7 +68,20 @@ target_link_libraries(AuroraDesktop
         aurora::project
         aurora::analysis
         aurora::engine
+        aurora::agent_daw
     PUBLIC
         juce::juce_recommended_warning_flags)
 
 set_target_properties(AuroraDesktop PROPERTIES FOLDER "apps")
+
+# M6d: the AI assistant's local language model (llama.cpp), unless built without it.
+if(TARGET aurora_agent_llm)
+    target_link_libraries(AuroraDesktop PRIVATE aurora::agent_llm)
+endif()
+
+# M6c: aurora-mcp (the program AI apps start to reach AURORA over MCP) goes
+# next to AURORA, where "Copy setup" in AI Studio expects it.
+add_dependencies(AuroraDesktop aurora_mcp)
+add_custom_command(TARGET AuroraDesktop POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:aurora_mcp> $<TARGET_FILE_DIR:AuroraDesktop>
+    VERBATIM)

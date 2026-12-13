@@ -8,12 +8,17 @@ AURORA 的 AI 助手讓使用者用一句話操作 DAW，例如「把第二軌�
 
 | 塊 | 內容 | 狀態 |
 |---|---|---|
-| M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 進行中 |
-| M6b | AI Studio 的助手面板：輸入一句話 → 看步驟 → 同意／取消 → 可撤銷（獨立 Component，放進 M5 的 AIStudioView） | 未開始 |
-| M6c | MCP 伺服器：讓 Claude Desktop 等 MCP 用戶端用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按同意 | 未開始 |
+| M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 完成，已合併（PR #12） |
+| M6b | AI Studio 的助手面板（`AssistantPanel`，放在 M5 的 AIStudioView 分析面板下方）：輸入一句話 → 看步驟 → Apply／Cancel → Undo AI change | 完成，已合併（PR #26） |
+| M6c | MCP 伺服器（標準 MCP，stdio）：任何支援 MCP 的用戶端（Claude Desktop、OpenCode 等，可接免費模型）都能用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按 Apply | 完成，已合併（PR #27） |
+| M6d | 本機小模型：規則聽不懂時，交給本機的小型語言模型產生 Plan（離線、免費；模型授權須與 AGPLv3 相容） | 完成，已合併（PR #28） |
+| M6e | 雲端模型：仍然太複雜時，用使用者自己的 API key 送到雲端（只送指令與必要的軌道資訊，不送音訊），可設每月上限 | 進行中（PR 審查中） |
 | 之後 | M4（混音器、效果器）合併後註冊 `set_track_volume`、`add_effect` 等工具；M5 合併後註冊唯讀的 BPM／Key 分析工具 | 未開始 |
 
-AI 模型（本機或雲端 LLM）不在 M6a：規則解析器先讓助手離線可用；之後的模型或 MCP 用戶端只要產生同樣的 `Plan`（JSON）即可。
+**三層理解（省錢）**：一句話先給免費的內建規則（M6a）；聽不懂才交給本機小模型（M6d）；還是不行才用雲端（M6e）。
+三層產生的都是同一種 `Plan`，之後的檢查、預覽、同意、Undo 完全相同。
+
+AI 模型不在 M6a：規則解析器先讓助手離線可用；之後的模型或 MCP 用戶端只要產生同樣的 `Plan`（JSON）即可。
 Model Manager、ONNX、背景工作佇列屬於 M5（`core/analysis`），M6 不重複實作。
 
 ## 模組
@@ -25,8 +30,23 @@ aurora_agent (core/agent)          純 C++20＋nlohmann/json，不依賴 JUCE／
 ├── Agent.h                        PendingChange、ExecutionReport、Agent
 └── RuleBasedIntentParser.h        一句話 → Plan（中文／英文）
 
+│                                  McpServer.h（M6c）：MCP 的 JSON-RPC 處理（與傳輸方式無關）
+
 aurora_agent_daw (core/agent/daw)  連結 aurora::engine；只用 EditSession／ProjectDocument 的公開介面，不 include Tracktion
-└── DawTools.h                     registerDawTools()、resolveTrack()
+├── DawTools.h                     registerDawTools()、resolveTrack()
+├── McpSocketServer.h（M6c）       本機 TCP（127.0.0.1）＋權杖，把每行訊息交給訊息執行緒上的 McpServer
+└── LocalModelStore.h（M6d）       本機模型的位置、是否已安裝、背景下載＋SHA-256 檢查
+
+aurora_agent (core/agent) 另有（M6d）：LlmPlanPrompt.h（系統提示、限制輸出的 GBNF 文法、解析模型輸出）、Sha256.h；
+                                   （M6e）CloudModel.h：雲端請求內容、讀取回答與錯誤、每月上限（不含網路程式碼）
+aurora_agent_daw 另有（M6e）：CloudModelClient.h：用 juce::WebInputStream 送出 HTTPS POST（背景執行緒、可立即取消）
+
+aurora_agent_llm (core/agent/llm)  M6d：唯一連結 llama.cpp 的模組；LocalLlmPlanner（載入 GGUF、套聊天模板、
+                                   以文法限制產生 Plan JSON、可取消）。`-DAURORA_WITH_LOCAL_LLM=OFF` 時不編譯，
+                                   程式其餘部分照常（面板不顯示模型列）
+
+aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟動的小程式，stdin/stdout ⇄ 本機 socket；
+                                   純 C++＋nlohmann/json＋作業系統 socket，不需 JUCE
 ```
 
 ## 流程
@@ -110,18 +130,121 @@ aurora_agent_daw (core/agent/daw)  連結 aurora::engine；只用 EditSession／
 - 數字大到超出範圍時不會溢位：工具參數的整數必須在 int 範圍內，解析器把過大的數字限制成一定會被檢查拒絕的值。
 - 聽不懂、沒說是哪一軌、或需要的工具還沒註冊時，回傳清楚的訊息（中文請求用中文，否則英文），不產生任何步驟。
 
+## 助手面板（M6b）
+
+AI Studio 分頁是 `AssistantPanel`（獨立的 Component；M5 的 AIStudioView 完成後會放在其中一區）。
+
+- 輸入一句話，按 Enter 或 **Preview**：`AppController::previewAiRequest` 用規則解析並 `Agent::prepare`，面板列出步驟（要靠前面步驟的會註明「執行時再檢查」）。**專案不會改變。**
+- **Apply**：`applyAiChange` 先結束推桿拖動，錄音中則拒絕；再 `Agent::approve`。成功後顯示「Done」，整組是一個 Undo 步驟；失敗則顯示原因，專案不變。
+- **Cancel**：丟掉預覽。
+- **Undo AI change**：只有最後一步仍是 AI 的修改時可按（一般的 Ctrl+Z 也可以）。
+- 預覽之後只要專案有任何改變（手動修改、Undo、開新專案），預覽自動清除並提示重新 Preview。
+- 冒煙測試會實際走一遍：預覽不改專案、Apply 是一個 Undo 步驟、Undo AI change、聽不懂的句子、過期的預覽不能套用；設定 `AURORA_SMOKE_SCREENSHOT` 時另存 `-ai.png` 截圖。
+
+## MCP 伺服器（M6c）
+
+讓支援 MCP 的 AI 應用程式（Claude Desktop、OpenCode 等，可接免費模型）讀取專案並**提議**修改。
+
+```
+AI 應用程式 ──stdin/stdout（MCP, JSON-RPC 一行一則）──▶ aurora-mcp
+   aurora-mcp ──127.0.0.1 TCP，第一行 {"auth": 權杖}──▶ AURORA（McpSocketServer）
+   每行 → 訊息執行緒 → McpServer → Agent ──提議──▶ 助手面板，等使用者按 Apply／Cancel
+```
+
+- **開關**：AI Studio 的「Allow AI apps (MCP)」，預設關閉，記在 `<使用者應用程式資料>/AURORA/Assistant.settings`。打開時只在 127.0.0.1 的空閒埠聆聽，並把埠號與隨機權杖寫入 `<使用者應用程式資料>/AURORA/mcp.json`（Windows：`%APPDATA%\AURORA\mcp.json`；非 Windows 一建立就是只有本人可讀寫（0600），做不到就不啟動）；關閉或正常結束時刪除。沒有正確權杖的連線會收到「Not authorised」並被斷開。
+- **工具**：`tools/list` 提供所有唯讀工具（立即回答）、每個修改工具（一次呼叫＝提議一步）以及 `propose_change`（多步、一次 Undo）。說明文字會告訴 AI：修改必須等使用者在 AURORA 按 Apply，回答在那之後才會來。
+- **同意流程**：提議先經 `Agent::prepare` 檢查（不合格立即回錯誤，使用者不會看到），再顯示在助手面板（摘要前標示用戶端名稱），並切到 AI Studio。Apply → 執行並回報結果；Cancel、使用者改打別的指令、另一個提議取代、預覽後專案有變、關掉 MCP → 回報「未套用」與原因。一次只有一個等待中的提議。用戶端送 `notifications/cancelled` 或斷線時，它等待中的提議會從面板撤下（依 MCP 規定，被取消的請求不再回答）。
+- **aurora-mcp**：放在 AURORA 旁邊（建置後自動複製；Windows CI 一起上傳；Windows 安裝程式也會一起安裝，只裝給自己時預設在 `%LOCALAPPDATA%\Programs\AURORA\aurora-mcp.exe`）。AURORA 沒開或 MCP 關閉時，每個請求都回「AURORA is not running, or MCP is off…」；下一個請求會再試一次連線。stdin 結束時，最多等 10 分鐘把還欠的回答收完再結束。可用環境變數 `AURORA_MCP_CONNECTION_FILE` 指定連線檔。
+- **版本**：支援 MCP 協定 2025-06-18、2025-03-26、2024-11-05（用戶端要求的版本不支援時回最新版）。`initialize` 必須帶字串 `protocolVersion`。
+- **防護**：欄位型別不對的訊息一律回錯誤，不會讓 AURORA 出例外。單行超過 1 MB（aurora-mcp 與 AURORA 都檢查）、一個用戶端有超過 64 則訊息排隊等訊息執行緒、未讀回覆超過 8 MB，或有回覆要寫但用戶端 3 秒都不讀：該用戶端被斷開。
+
+### 設定 AI 應用程式
+
+按 AI Studio 的「Copy setup」會複製 Claude Desktop 等用的格式（`claude_desktop_config.json`）：
+
+```json
+{ "mcpServers": { "aurora": { "command": "C:\\...\\aurora-mcp.exe" } } }
+```
+
+OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-servers ）：
+
+```json
+{ "mcp": { "aurora": { "type": "local", "command": ["C:\\...\\aurora-mcp.exe"], "enabled": true } } }
+```
+
+## 本機小模型（M6d）
+
+**何時用**：按 Preview 時先給規則解析器；它回報「聽不懂」（`parse(text, notUnderstood)`）且模型已下載時，才交給本機模型。
+模型沒下載時照舊顯示規則的說明，不會自己下載。
+
+**下載**：AI Studio 的模型列顯示「Download (1.1 GB)」。按下後在背景執行緒用 `juce::WebInputStream` 下載到 `<AppData>/AURORA/Models/*.part`，
+完成後計算 SHA-256，與內建的值相同才（先關閉檔案再）改名成正式檔案，並寫入 `<檔名>.verified`（校驗值＋大小）；不同就刪掉並顯示錯誤。任何失敗或取消都會刪掉 `.part`。
+下載中按鈕變成「Cancel download」；取消會用 `WebInputStream::cancel()` 立即中斷卡住的連線或讀取，所以關閉 AURORA 也不會等網路。
+**已安裝**＝模型檔存在且 `.verified` 與它相符（不必重讀 1 GB 檔）。手動放進去、被截斷或被換掉的檔案不算；模型載入失敗時會刪掉 `.verified`，下載按鈕重新出現。
+模型不隨程式散布，授權見 THIRD_PARTY_LICENSES.md。
+
+**產生計畫**：`LocalLlmPlanner` 在單一背景執行緒（「AURORA AI」）第一次使用時載入模型（4096 tokens 上下文，最多輸出 512 tokens），
+系統提示列出目前註冊的工具（`ToolRegistry` 的 JSON Schema）與專案摘要（`get_project`），
+輸出由 GBNF 文法限制成 `{"summary":…,"steps":[{"tool":…,"arguments":{…},"description":…}]}`（最多 16 步，工具名只能是已註冊的），
+並用貪婪取樣（相同輸入 → 相同輸出）。結果回到訊息執行緒後，和規則產生的 Plan 一樣走 `Agent::prepare` → 預覽 → Apply → 一次 Undo。
+模型想出的參數不合法時，prepare 會拒絕，不會改任何東西。
+
+**思考中**：面板顯示「asking the local model...」（第一次會先載入模型），Preview／Apply 暫停；按 Cancel 會設定取消旗標，模型在下一個 token 停下；結果若已過時（之後又送了新請求、或 AURORA 正在關閉）直接丟棄。
+
+**誠實說明**：雲端開發環境連不到 huggingface.co（網路政策阻擋），所以**真正的 Qwen 模型還沒有實際跑過**。
+已測：llama.cpp 編譯與連結、文法能被 llama.cpp 接受、聊天模板（用 llama.cpp 附的只有詞表的 Qwen2 檔）、缺檔／壞檔的錯誤、提示與解析。
+真模型的測試（`[.model]`，需設環境變數 `AURORA_TEST_LLM_MODEL=<gguf 路徑>`）預設隱藏。小模型對複雜句子可能產生不理想的計畫，這正是要使用者先看步驟再按 Apply 的原因。
+
+## 雲端模型（M6e）
+
+**何時用**：規則聽不懂、而且本機模型沒裝或也做不出可用的計畫時，**只有在使用者自己打開「Cloud model」並貼上 Anthropic API key** 才會問雲端。
+預設關閉；沒有 key 什麼都不送。
+
+**送出什麼**：Anthropic Messages API（`POST https://api.anthropic.com/v1/messages`，`anthropic-version: 2026-10-21`），
+內容只有：系統提示（與本機模型相同：工具清單＋`get_project` 的摘要：速度、拍號、主音量、軌道名稱／種類／靜音／獨奏、片段數量）和使用者那句話。
+不送音訊、檔案路徑或專案檔。key 只放在 `x-api-key` 標頭。模型可在 AI Studio 選 `claude-opus-5-5`（預設）、`claude-sonnet-5-5` 或 `claude-haiku-5-5`（`cloud::selectableModels()`；設定檔裡的其他名稱會改回預設），`output_config.effort` 設為 `low`（計畫很短，思考少、費用低）；
+支援的模型並開啟伺服器端的拒答備援（`fallbacks: "default"`，beta 標頭 `server-side-fallback-2026-07-01`）。回答的文字一樣交給 `llm::parsePlanOutput`，
+之後和規則、本機模型完全相同：`Agent::prepare` → 預覽 → Apply → 一次 Undo。
+
+**每月上限**：以「請求次數」計（使用者設定，預設 100，0 = 不送）。每次送出前先計入（中途失敗也算，因為供應商可能已收費），
+回答後再加上供應商回報的 token 數；面板顯示「本月已用 N / 上限 次（多少 tokens）」。換月自動歸零。
+用量存在獨立的 `<AppData>/AURORA/CloudUsage.json`（`CloudUsageLedger`）：每次在跨程序鎖（`juce::InterProcessLock`，加上程序內互斥鎖）之下重新讀檔、計數、經暫存檔寫回，
+所以同時開好幾個 AURORA 也共用同一個上限；寫不進去就不送出。檔案損壞（格式、型別、負數或超大數字）視為「本月已用完」，絕不當成「沒用過」。
+
+**設定存放**：`Assistant.settings`（與 MCP 開關同檔，在使用者自己的 AppData 資料夾）以**明文**保存 key、模型與上限（儲存失敗會在面板顯示）。
+key 不會顯示在畫面上（輸入後即清空，只提示「Key saved」）。冒煙測試不讀也不寫這兩個檔（用量只記在記憶體）。
+**已知限制**：取消用 `WebInputStream::cancel()` 立即中斷連線與讀取；但 JUCE 在 macOS 上若取消剛好發生在建立連線的瞬間可能沒效，最壞要等連線逾時（120 秒）才結束，期間面板已回到可用狀態，結果會被丟棄。
+
+**錯誤**：沒網路、key 錯（401）、額度不足（400，顯示供應商的簡短原因）、限流（429）、過載（529）、拒答、回答被截斷，都只顯示一行說明，不改專案。
+回答內容本身不會原樣顯示（可能夾帶請求內容）。
+
+**取消**：Cancel 或關閉 AURORA 會立刻中斷連線（監看執行緒呼叫 `WebInputStream::cancel()`）。
+
+**誠實說明**：雲端開發環境沒有 API key，也不應花使用者的錢，所以**尚未真的呼叫過 Anthropic**。已測：請求內容（key 只在標頭）、各種回答與錯誤的讀取、
+每月上限與換月、以及透過本機 127.0.0.1 的假伺服器走完真正的 HTTP 來回（`tests/engine/CloudModelClientTests.cpp`）。Linux 版 JUCE 未開 curl，所以 HTTPS 只在 Windows／macOS 有效（Linux 只是開發檢查）。
+
 ## 執行緒
 
-全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
+除了本機模型的推論與雲端請求（背景執行緒「AURORA AI」，只產生 Plan，不碰專案），全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
+MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `MessageManager::callAsync` 交給訊息執行緒；回覆只放進該連線的佇列，由連線自己的寫入執行緒寫回 socket，所以訊息執行緒永遠不會等用戶端。關掉 MCP 或 AURORA 結束時，先停 socket 執行緒，尚未處理的訊息直接丟棄。
 
 ## 測試
 
 - `tests/agent/AgentTests.cpp`（`aurora_tests`）：參數檢查、JSON Schema、計畫 JSON 往返、prepare／approve／回復／撤銷、預覽過期、交易中拒絕、唯讀工具。
 - `tests/agent/IntentParserTests.cpp`（`aurora_tests`）：中英文說法、中文數字、多段與沿用軌道、拒絕情況。
+- `tests/agent/McpServerTests.cpp`（`aurora_tests`）：initialize／版本協商、tools/list、唯讀工具、等待同意後 Apply／Cancel、propose_change、各種錯誤碼、型別錯誤的欄位、取消與斷線撤回提議；aurora-mcp 在 AURORA 沒開時的回答與超長訊息。
+- `tests/engine/McpEndToEndTests.cpp`（`aurora_engine_tests`）：aurora-mcp 的橋接 → 真的 socket → McpSocketServer → 真的專案，含使用者同意；沒有權杖會被拒絕；停止後刪除連線檔；超長行、洗版、不讀回覆的用戶端被斷開且不卡訊息執行緒；斷線撤回提議；連線檔權限 0600。
+- 冒煙測試：MCP 開關與連線檔、用戶端的修改在面板等待、Apply 後回答、Cancel 回「未套用」、用戶端取消後面板撤下預覽。
+- `tests/agent/LlmPromptTests.cpp`（`aurora_tests`）：SHA-256 標準向量、系統提示、文法內容、模型輸出解析（含錯誤輸出）、規則「聽不懂」旗標。
+- `tests/engine/LocalLlmTests.cpp`（`aurora_engine_tests`）：llama.cpp 接受文法、Qwen 聊天模板、缺檔／壞檔；真模型測試隱藏（見上）。
+- `tests/engine/LocalModelDownloadTests.cpp`（`aurora_engine_tests`）：對 127.0.0.1 的假伺服器下載：成功並標記已安裝、檔案被改或手動放入不算已安裝、校驗不符／404／中途斷線都不留檔、伺服器卡住時取消與銷毀都在幾百毫秒內結束且不再回報。
+- `tests/agent/CloudModelTests.cpp`（`aurora_tests`）：雲端請求內容、回答與各種錯誤、每月上限與換月、損壞的用量紀錄被拒且不會拋例外。
+- `tests/engine/CloudUsageLedgerTests.cpp`（`aurora_engine_tests`）：兩個「視窗」與 8 個執行緒同時用，送出次數剛好等於上限；損壞的檔案擋下請求；存不了檔就不送。
+- `tests/engine/CloudModelClientTests.cpp`（`aurora_engine_tests`）：對本機假伺服器的真正 HTTP 來回、錯誤原因、連不上、伺服器一直不回答時按取消在幾秒內結束。
 - `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、執行中失敗整組回復。
 
 ## 目前的限制
 
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
-- 尚無介面（M6b）與 MCP（M6c）。
+- 本機模型尚未用真模型實際跑過（見 M6d）；雲端模型（M6e）尚未用真的 key 呼叫過；目前只支援 Anthropic（Claude）。用 MCP 時，理解句子的是使用者自己的 AI 應用程式。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。

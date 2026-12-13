@@ -78,7 +78,10 @@ public:
         if (smoke)
             startSmokeTest (status, mainComponent);
         else
+        {
             controller->offerRecovery();
+            controller->restoreAssistantSettings();   // MCP on, if the user left it on
+        }
     }
 
     void shutdown() override
@@ -913,6 +916,119 @@ private:
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange after the analysis");
             }
 
+            // M6b: AI assistant. Preview changes nothing, Apply is one undo step,
+            // "Undo AI change" takes it back, a change by hand drops a stale preview.
+            {
+                auto& panel = view.getWorkspaces().getAssistantPanel();
+                const auto steps = document->getCommandBus().getNumUndoSteps();
+
+                check (commands.invokeDirectly (AppController::showAIStudio, false)
+                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "AI Studio shown");
+
+                panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
+                check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
+                         && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun
+                         && editSession->getNumAudioTracks() == 0, "AI preview changes nothing");
+
+                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                {
+                    const juce::File target (shot);
+                    const auto image = panel.createComponentSnapshot (panel.getLocalBounds());
+                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-ai.png"));
+                    if (out.openedOk())
+                    {
+                        out.setPosition (0);
+                        out.truncate();
+                        juce::PNGImageFormat().writeImageToStream (image, out);
+                    }
+                }
+
+                check (controller->applyAiChange().wasOk() && editSession->getNumAudioTracks() == 2
+                         && editSession->getAudioTracks()[1].muted && editSession->getAudioTracks()[1].instrument
+                         && ! panel.hasPreview(), "AI apply");
+                check (document->getCommandBus().getNumUndoSteps() == steps + 1, "AI change is one undo step");
+                check (controller->undoAiChange().wasOk() && editSession->getNumAudioTracks() == 0, "Undo AI change");
+
+                check (controller->previewAiRequest ("write me a song").failed() && ! panel.hasPreview()
+                         && panel.getMessage().isNotEmpty(), "AI refuses what it does not understand");
+
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview again");
+                check (controller->addTrack().wasOk() && ! panel.hasPreview(), "a change by hand drops the stale preview");
+                check (controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 1, "stale preview cannot be applied");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo the hand-made track");
+
+                // A preview goes stale after Redo/Undo and after New: Apply is refused.
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before redo");
+                check (commands.invokeDirectly (AppController::redo, false) && ! panel.hasPreview()
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 1, "redo makes the preview stale");
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before undo");
+                check (commands.invokeDirectly (AppController::undo, false) && ! panel.hasPreview()
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0, "undo makes the preview stale");
+                check (controller->previewAiRequest ("add a track").wasOk() && panel.hasPreview(), "AI preview before New");
+                controller->startNewProject();
+                check (! panel.hasPreview() && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0,
+                       "New makes the preview stale");
+
+                // M6e: cloud model. What the rules don't know goes to the cloud (here an
+                // address where nothing listens: nothing leaves this machine); Cancel stops
+                // it; the monthly limit is kept. The user's settings file is not touched.
+                if (! controller->isLocalModelAvailable())
+                {
+                    controller->cloudUrl = "http://127.0.0.1:9/v1/messages";
+                    controller->setCloudSettings (true, "smoke-test-key", 1);
+                    check (panel.isCloudEnabled() && panel.getCloudStatus().contains ("0 of 1"), "cloud model switched on");
+                    check (controller->previewAiRequest ("write me a song").wasOk() && panel.isThinking()
+                             && controller->getCloudUsage().requests == 1, "rules hand an unknown request to the cloud model");
+                    controller->cancelAiChange();
+                    check (! panel.isThinking() && ! panel.hasPreview(), "Cancel stops the cloud request");
+                    check (controller->previewAiRequest ("write me a song").failed() && ! panel.isThinking()
+                             && panel.getMessage().contains ("limit") && controller->getCloudUsage().requests == 1,
+                           "the monthly cloud limit is kept");
+                    controller->setCloudSettings (false, {}, 1);
+                    check (! panel.isCloudEnabled() && controller->previewAiRequest ("write me a song").failed(), "cloud model off");
+                }
+
+                // M6c: MCP. A client's change shows up in the panel and waits for Apply;
+                // Cancel answers the client with "not applied".
+                controller->mcpConnectionFile = getSmokeTestFolder().getChildFile ("mcp.json");
+                check (controller->setMcpEnabled (true, false).wasOk() && controller->isMcpEnabled()
+                         && controller->mcpConnectionFile.existsAsFile() && panel.isMcpEnabled(), "MCP on writes the connection file");
+                check (controller->getMcpClientSetup().contains ("aurora-mcp"), "MCP client setup names aurora-mcp");
+
+                std::vector<agent::Json> mcpReplies;
+                auto& mcp = controller->getMcpServer();
+                const auto collect = [&mcpReplies] (const agent::Json& r) { mcpReplies.push_back (r); };
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "initialize" },
+                              { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", "Smoke Client" } } } } } }, collect);
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 2 }, { "method", "tools/call" },
+                              { "params", { { "name", "set_tempo" }, { "arguments", { { "bpm", 133 } } } } } }, collect);
+                check (mcpReplies.size() == 1 && panel.hasPreview() && panel.getPreview().summary.contains ("Smoke Client")
+                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio
+                         && ! juce::exactlyEqual (document->getSettings().tempoBpm, 133.0), "MCP change waits in the panel");
+                check (controller->applyAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 133.0)
+                         && mcpReplies.size() == 2 && mcpReplies[1]["result"]["isError"] == false, "MCP change applied after Apply");
+                check (controller->undoAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "undo MCP change");
+
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 3 }, { "method", "tools/call" },
+                              { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);
+                controller->cancelAiChange();
+                check (mcpReplies.size() == 3 && mcpReplies[2]["result"]["isError"] == true
+                         && editSession->getNumAudioTracks() == 0, "MCP change cancelled");
+
+                // The client cancels its own request: the preview goes away and no answer is sent.
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 4 }, { "method", "tools/call" },
+                              { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);
+                const bool shown = panel.hasPreview();
+                mcp.handle ({ { "jsonrpc", "2.0" }, { "method", "notifications/cancelled" }, { "params", { { "requestId", 4 } } } }, collect);
+                check (shown && ! panel.hasPreview() && mcpReplies.size() == 3 && mcp.getNumWaiting() == 0
+                         && controller->applyAiChange().failed() && editSession->getNumAudioTracks() == 0, "MCP client cancels its change");
+
+                check (controller->setMcpEnabled (false, false).wasOk() && ! controller->isMcpEnabled()
+                         && ! controller->mcpConnectionFile.existsAsFile(), "MCP off removes the connection file");
+
+                check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");
+            }
+
             // New project empties the Edit.
             check (controller->importAudioFile (wav).wasOk() && editSession->getNumAudioTracks() == 1, "import before New");
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before New");
@@ -1055,6 +1171,24 @@ private:
                 check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
                          && editSession->getNumAudioTracks() == 2 && document->getCommandBus().canRedo(), "undo while recording removes the new take");
                 check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 3, "redo the take");
+
+                // An AI change, then a recording: "Undo AI change" and Apply wait until it stops.
+                {
+                    auto& panel = view.getWorkspaces().getAssistantPanel();
+                    check (controller->previewAiRequest ("set the tempo to 100").wasOk() && controller->applyAiChange().wasOk()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0) && panel.isUndoEnabled(), "AI change before recording");
+                    check (controller->toggleRecording().wasOk() && ! panel.isUndoEnabled(), "Undo AI change is off while recording");
+                    feed (0.3);
+                    check (controller->undoAiChange().failed() && controller->isRecording()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "Undo AI change refused while recording");
+                    check (controller->previewAiRequest ("set the tempo to 90").wasOk() && controller->applyAiChange().failed()
+                             && controller->isRecording() && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "AI Apply refused while recording");
+                    check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
+                             && editSession->getNumAudioTracks() == 3, "undo stops the recording and removes its take");
+                    check (panel.isUndoEnabled() && controller->undoAiChange().wasOk()
+                             && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "Undo AI change after the recording");
+                }
+
 
                 // Quit/New/Open while recording: the take is kept, so the unsaved-changes question is asked.
                 check (document->save().wasOk() && ! document->hasUnsavedChanges(), "saved before quit test");
