@@ -22,7 +22,7 @@
 | **M4e** | Bus 路由：總線、音軌輸出選擇 | 完成，已合併（PR #24）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M5** | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | 完成，已合併（M5a PR #11、M5b PR #25，皆經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 已合併（PR #12）；M6b 已合併（PR #26）；M6c 已合併（PR #27）；M6d 已合併（PR #28）；M6e 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
-| M7 | 跨平台與產品化（不在 MVP） | 未開始 |
+| M7 | 跨平台與產品化（不在 MVP）。M7a：Windows 安裝程式（CI 自動打包並測試安裝、啟動、移除）；M7b：macOS 冒煙測試與 .dmg（只在 CI）；M7c：iPad 版可編譯並打包未簽章 .ipa（只在 CI）；M7d：修復 iPad 編譯並提供免費側載步驟 | M7a–M7d 進行中；尚未在開發者的 Windows 電腦上實機試用 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
 
@@ -133,3 +133,28 @@
 - 已完成：AI Studio 工作區的「Music Analysis」面板（每個音訊片段的速度與調性、Analyse／Again、Analyse All、Use Tempo 提供偵測值、兩倍、一半）；Edit > Analyse Tempo & Key（Ctrl+Shift+A）；背景分析執行緒 `ClipAnalyser`；`engine::decodeMonoAudio`；`analysis::ClipAnalysisStore`。改專案速度走 `SetTempoCommand`，一個 Undo 步驟。詳見 docs/AUDIO_ANALYSIS.md。
 - 驗證方式：雲端 Linux 編譯、133 個測試（M4e 的 115 個＋14 個分析＋1 個結果存放＋3 個讀檔與讀檔後分析）、冒煙測試（見 AUDIO_ANALYSIS.md）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用；真實歌曲的準確度尚未評估。
 - 刻意未做：把結果存進專案、分析 MIDI 片段、調性中途改變、依分析結果自動對齊片段（拉伸）、進度百分比。
+
+## M7a 交付紀錄
+
+- 已完成：Windows 安裝程式（Inno Setup 6.7.1，腳本 `packaging/windows/AURORA.iss`），以 CMake 目標 `aurora_installer` 產生 `build/windows-msvc/installer/AURORA-Setup-<版本>-x64.exe`。預設只裝給目前使用者、不需要管理員權限（安裝第一頁可改成所有使用者）；開始選單捷徑、可選的桌面捷徑、完成後可直接啟動；安裝 `LICENSE.txt`、`THIRD_PARTY_LICENSES.md` 與 `SOURCE.txt`（這個版本對應的原始碼網址與 commit，AGPL-3.0 第 6 條）；可從「設定 > 應用程式」移除，移除時不動使用者資料（`%APPDATA%\AURORA`、文件裡的專案與錄音）。新版本以相同 AppId 直接覆蓋舊版。Windows CI 每次都會產生安裝程式，並以 `packaging/windows/test-installer.ps1` 靜默安裝到暫存資料夾、執行安裝後的 `AURORA.exe --smoke-test`、靜默移除並確認檔案與捷徑都被刪掉；安裝程式作為 CI 成品上傳。
+- 驗證方式：雲端 Linux 確認設定不受影響（安裝程式只在 Windows 建立）；安裝、啟動、移除的實際結果以 PR 頁面的 Windows CI 為準。尚未在開發者的 Windows 電腦上實機試用。
+- 刻意未做：程式碼簽章（沒有憑證，Windows SmartScreen 會顯示「未知的發行者」）、程式圖示、自動更新、.aurora 檔案關聯（.aurora 是資料夾，不是單一檔案）、安裝程式中文介面。
+
+## M7b 交付紀錄
+
+- 已完成：macOS CI 加上冒煙測試（啟動 `AURORA.app`、跑完與 Windows 相同的自動操作後自己結束）與磁碟映像：CMake 目標 `aurora_macos_dmg`（`packaging/macos/make-dmg.sh`）產生 `AURORA-<版本>-macOS-arm64.dmg`，內含臨時簽章（ad-hoc）的 `AURORA.app`、Applications 捷徑、授權文件與 `SOURCE.txt`；CI 掛載後檢查內容與簽章並上傳。
+- 驗證方式：只在 GitHub Actions 的 macOS runner 上，結果以 PR 頁面的 macOS CI 為準。專案沒有 Mac，**沒有人在 Mac 上看過或操作過 AURORA**；冒煙測試只證明能啟動與結束，不能證明畫面或聲音正確。
+- 刻意未做：Apple 開發者簽章與公證（需要付費帳號）、Intel Mac 版本、Audio Unit 插件宿主。
+
+## M7c 交付紀錄
+
+- 已完成：CMake 預設 `ios`（Xcode、iPadOS 16.0 以上、arm64 實機、未簽章、不建測試）；同一個 App 在 iOS 上只支援 iPad、橫向全螢幕、麥克風權限說明、「檔案」App 可存取文件資料夾；`packaging/ios/make-ipa.sh` 打包未簽章的 `AURORA-<版本>-iPadOS-unsigned.ipa`；新的 CI `.github/workflows/ios.yml` 編譯、檢查 Info.plist（實機版本、只限 iPad）後上傳 .ipa。沒有改任何 C++ 程式碼。
+- 驗證方式：只在 GitHub Actions 的 macOS runner 上編譯，結果以 PR 頁面的 iPadOS CI 為準。**沒有人在 iPad 上安裝或執行過**；未簽章的 .ipa 需要開發者用自己的 Apple ID 簽章才能安裝（見 docs/BUILD_IPADOS.md）。
+- 刻意未做：觸控介面、AVAudioSession 中斷與背景處理、AUv3 插件宿主、簽章與上架。
+
+## M7d 交付紀錄
+
+- 已完成：iOS 建置關閉 JUCE VST3 插件宿主；iOS 不編譯或啟動插件掃描子進程，Mix 工作區的插件選項會顯示為不可用；新增免費側載中文步驟（docs/INSTALL_IPAD.md），並從 README 與 iPadOS 建置文件連結到該指南。
+- 驗證方式：iPadOS 只能由 GitHub Actions 的 iPadOS build check 編譯；這次變更的 CI 建置結果以該分支的 workflow 執行紀錄為準。**只做 CI 編譯，沒有在 iPad 上安裝或測試。**
+- 刻意未做：觸控介面、AUv3 插件宿主，以及 iPad 實機測試。
+- 合併 M6 後補上：Windows 安裝程式一起安裝 `aurora-mcp.exe`（M6c），CI 的安裝測試也檢查它被安裝與移除。

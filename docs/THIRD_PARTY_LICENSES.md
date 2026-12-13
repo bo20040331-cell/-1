@@ -16,6 +16,12 @@
 
 nlohmann/json 單一標頭內含 Hedley 巨集（CC0-1.0）與 Grisu2 浮點數輸出演算法（MIT，Florian Loitsch），授權皆與 AGPL-3.0 相容。
 
+## 建置與打包工具（不屬於 AURORA 程式本身）
+
+| 工具 | 版本（鎖定） | 授權 | 用途 | 隨程式散布 | 與 AGPL-3.0 相容 |
+|---|---|---|---|---|---|
+| [Inno Setup](https://jrsoftware.org/isinfo.php) | 6.7.1（CI 以 `choco install innosetup --version=6.7.1` 安裝） | Inno Setup License（允許免費用於商業與非商業用途） | 產生 Windows 安裝程式（M7a） | 安裝程式外殼（解壓與安裝程式碼）包在 `AURORA-Setup-*.exe` 裡，但不與 AURORA.exe 連結；AURORA.exe 與它是並列散布的獨立程式 | 是（不是 AURORA 的衍生作品，不受 AGPL 影響，也不限制 AURORA 的授權） |
+
 ## Tracktion Engine v3.2.0 內附程式碼
 
 版本即 Tracktion Engine v3.2.0 所附的版本。Tracktion 在三個位置放了第三方程式碼，以下分開列出。
@@ -66,7 +72,7 @@ ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）�
 | HarfBuzz（juce_graphics） | Old MIT | 是 | 是 |
 | SheenBidi（juce_graphics） | Apache-2.0 | 是 | 是（Apache-2.0 與 GPLv3/AGPLv3 相容） |
 | LV2 SDK 與相關函式庫（juce_audio_processors） | ISC | 原始檔會編譯，但 `JUCE_PLUGINHOST_LV2` 未開啟，無實際功能 | 是 |
-| VST3 SDK（juce_audio_processors） | Steinberg VST3 License 或 GPLv3 | 是（M4d 起 `JUCE_PLUGINHOST_VST3=1`，用來載入 VST3 插件） | 是（採 GPLv3 選項；GPLv3 與 AGPLv3 可合併，見 AGPLv3 第 13 條） |
+| VST3 SDK（juce_audio_processors） | Steinberg VST3 License 或 GPLv3 | 是（Windows／macOS 的 M4d 起 `JUCE_PLUGINHOST_VST3=1`，用來載入 VST3 插件；iOS 設為 `0`） | 是（採 GPLv3 選項；GPLv3 與 AGPLv3 可合併，見 AGPLv3 第 13 條） |
 | Oboe、AudioUnitSDK、AAX、GLEW/Mesa、CHOC＋QuickJS（juce_javascript）、Box2D、pslextensions | 各自授權 | 否（所屬模組或平台未使用） | 不適用（未散布） |
 
 ## 版本選擇說明
