@@ -22,6 +22,7 @@
 #include <thread>
 
 #if ! JUCE_WINDOWS
+ #include <sys/socket.h>
  #include <sys/stat.h>
 #endif
 
@@ -102,6 +103,12 @@ namespace
         {
             if (! socket.connect ("127.0.0.1", server.getPort(), 2000))
                 return false;
+           #if JUCE_MAC
+            // This test client keeps writing after the server dropped it; on macOS that
+            // write would raise SIGPIPE and kill the test process (Linux ignores it in the server).
+            int one = 1;
+            ::setsockopt (socket.getRawSocketHandle(), SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof (one));
+           #endif
             return send (Json ({ { "auth", server.getToken() } }).dump() + "\n");
         }
 
