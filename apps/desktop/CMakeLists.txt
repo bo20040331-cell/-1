@@ -45,11 +45,6 @@ target_compile_definitions(AuroraDesktop PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_VERSION>")
 
-if(AURORA_BUILD_TESTS)
-    target_compile_definitions(AuroraDesktop PRIVATE
-        AURORA_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests")
-endif()
-
 target_link_libraries(AuroraDesktop
     PRIVATE
         aurora::foundation

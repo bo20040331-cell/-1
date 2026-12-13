@@ -72,7 +72,11 @@ namespace
         }
 
         TempoMap result;
-        result.firstTempoBpm = 60000000.0 / activeTempo;
+        // Tempo is stored in whole microseconds per quarter note, so 90 BPM
+        // reads back as 89.99996. Round to 0.01 BPM (and keep it in the
+        // project's allowed range); notes are converted with this same value,
+        // so they still land at their original times.
+        result.firstTempoBpm = juce::jlimit (20.0, 999.0, std::round (60000000.0 / activeTempo * 100.0) / 100.0);
         result.points.push_back ({ 0.0, activeTempo, 0.0 });
 
         // Coalesce events at the same tick before counting actual tempo

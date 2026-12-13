@@ -76,7 +76,7 @@ DecodedMonoAudio decodeMonoAudio (const std::string& fileUtf8, double offsetSeco
 core::Result convertMp3ToWav (const juce::File& source, const juce::File& outputFolder, juce::File& decodedWav,
                               const std::atomic<bool>* cancel)
 {
-    decodedWav = {};
+    decodedWav = juce::File();
     if (! source.existsAsFile() || ! source.hasFileExtension ("mp3"))
         return core::Result::fail ("Choose an existing MP3 file");
 
@@ -102,10 +102,13 @@ core::Result convertMp3ToWav (const juce::File& source, const juce::File& output
         return core::Result::fail ("Cannot create a temporary WAV file for " + source.getFileName().toStdString());
 
     auto writer = std::unique_ptr<juce::AudioFormatWriter> (
-        wav.createWriterFor (std::move (output), reader->sampleRate, reader->numChannels, 24,
+        wav.createWriterFor (output.get(), reader->sampleRate, reader->numChannels, 24,
                              juce::StringPairArray(), 0));
+    if (writer != nullptr)
+        output.release();   // owned by the writer now
     if (writer == nullptr)
     {
+        output.reset();
         temporary.deleteFile();
         return core::Result::fail ("Could not create a WAV decoder output for " + source.getFileName().toStdString());
     }

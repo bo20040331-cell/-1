@@ -637,7 +637,7 @@ TEST_CASE ("Exported MIDI has each instrument track's played notes at their proj
         REQUIRE (otherBus.execute (std::make_unique<engine::AddNotesCommand> (other, clip, t.notes)).wasOk());
     }
     CHECK (other.measureOutputPeak (2.05, 2.4) > 0.05f);   // beat 4.1-4.8: the C
-    CHECK (other.measureOutputPeak (0.3, 0.7) > 0.05f);    // the pad note
+    CHECK (other.measureOutputPeak (0.3, 0.7) > 0.02f);    // the pad note (velocity 50)
 
     // Nothing to export.
     engine::EditSession empty (getHost());

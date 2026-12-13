@@ -1012,18 +1012,21 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const
     {
         // Fresh instruments start quickly so short MIDI notes retain their
         // attacks. Existing projects keep the parameter values in their saved
-        // 4OSC state. Tracktion's Oscillator::Waves values are none=0 and
-        // noise=5; only the first oscillator is enabled for a drum track.
-        synth->state.setProperty ("ampAttack", 0.002f, nullptr);
-        synth->state.setProperty ("ampRelease", drums ? 0.02f : 0.06f, nullptr);
-        if (drums)
+        // 4OSC state. A drum track plays only noise on the first oscillator.
+        if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get()))
         {
-            synth->state.setProperty ("ampDecay", 0.08f, nullptr);
-            synth->state.setProperty ("ampSustain", 0.0f, nullptr);
-            synth->state.setProperty ("waveShape1", 5, nullptr);
-            synth->state.setProperty ("waveShape2", 0, nullptr);
-            synth->state.setProperty ("waveShape3", 0, nullptr);
-            synth->state.setProperty ("waveShape4", 0, nullptr);
+            // Set through the parameters so the values also reach the synth
+            // at once (the cached values alone sync later, on the message thread).
+            fourOsc->ampAttack->setParameter (0.002f, juce::sendNotificationSync);
+            fourOsc->ampRelease->setParameter (drums ? 0.02f : 0.06f, juce::sendNotificationSync);
+            if (drums)
+            {
+                fourOsc->ampDecay->setParameter (0.08f, juce::sendNotificationSync);
+                fourOsc->ampSustain->setParameter (0.0f, juce::sendNotificationSync);
+                fourOsc->oscParams[0]->waveShapeValue = (int) te::Oscillator::noise;
+                for (int i = 1; i < fourOsc->oscParams.size(); ++i)
+                    fourOsc->oscParams[i]->waveShapeValue = (int) te::Oscillator::none;
+            }
         }
         track->pluginList.insertPlugin (synth, 0, nullptr);
     }
