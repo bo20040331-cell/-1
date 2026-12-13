@@ -24,6 +24,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/MixView.cpp
     Source/AutomationLane.h
     Source/AutomationLane.cpp
+    Source/AssistantPanel.h
+    Source/AssistantPanel.cpp
     Source/MainWindow.h
     Source/MainWindow.cpp
     Source/MainComponent.h
@@ -49,6 +51,7 @@ target_link_libraries(AuroraDesktop
         aurora::project
         aurora::analysis
         aurora::engine
+        aurora::agent_daw
     PUBLIC
         juce::juce_recommended_warning_flags)
 

@@ -3,6 +3,8 @@
 
 #include "AudioSettingsDialog.h"
 
+#include "aurora/agent/DawTools.h"
+#include "aurora/agent/RuleBasedIntentParser.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/AutomationCommands.h"
@@ -156,6 +158,28 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         refreshPosition();
     };
 
+    // M6b: the AI assistant in AI Studio. Its tools build the same commands as the UI.
+    if (auto r = agent::registerDawTools (aiTools, session, document); r.failed())
+        jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
+    aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
+    {
+        auto& panel = view.getWorkspaces().getAssistantPanel();
+        juce::StringArray lines;
+        for (bool chinese : { true, false })
+        {
+            juce::StringArray some;
+            for (const auto& e : agent::RuleBasedIntentParser::examples (chinese))
+                if (some.size() < 4)
+                    some.add (juce::String::fromUTF8 (e.c_str()));
+            lines.add ((chinese ? "Try:  " : "Or:  ") + some.joinIntoString ("   |   "));
+        }
+        panel.setExamples (lines);
+        panel.onPreview = [this] (const juce::String& text) { (void) previewAiRequest (text); };
+        panel.onApply = [this] { (void) applyAiChange(); };
+        panel.onCancel = [this] { cancelAiChange(); };
+        panel.onUndo = [this] { (void) undoAiChange(); };
+    }
+
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
     {
         view.showStatusMessage (getWorkspaceName (w) + " workspace");
@@ -260,6 +284,7 @@ void AppController::refreshViews()
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
     refreshAnalysisPanel();
+    refreshAssistant();
     refreshPosition();
 
     commandManager.commandStatusChanged();   // refresh Undo/Redo text and enablement
@@ -382,6 +407,126 @@ core::Result AppController::executeTrackCommand (std::unique_ptr<commands::Comma
     return result;
 }
 
+//==============================================================================
+// AI assistant (M6b)
+
+void AppController::refreshAssistant()
+{
+    if (aiAgent == nullptr)
+        return;
+
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+    // Any change made after the preview (by hand, undo, New/Open) makes it stale.
+    if (! aiPending.isEmpty() && ! aiAgent->isCurrent (aiPending))
+    {
+        aiPending = {};
+        panel.clearPreview();
+        panel.showMessage ("The project changed after the preview. Press Preview again.", true);
+    }
+
+    // Like Apply, undoing an AI change waits until a recording is stopped.
+    panel.setUndoEnabled (aiAgent->canUndoLastChange() && ! session.isRecording());
+}
+
+core::Result AppController::previewAiRequest (const juce::String& request)
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    aiPending = {};
+    panel.clearPreview();
+
+    agent::Plan plan;
+    auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan);
+
+    if (result.wasOk())
+        result = aiAgent->prepare (plan, aiPending);
+
+    if (result.failed())
+    {
+        panel.showMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    AssistantPreview preview;
+    preview.summary = juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
+    const auto lines = aiPending.describeSteps();
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        preview.steps.push_back ({ juce::String::fromUTF8 (lines[i].c_str()), aiPending.isCheckedWhenRun (i),
+                                   juce::String::fromUTF8 (aiPending.getExplanation (i).c_str()) });
+
+    panel.showPreview (preview);
+    panel.showMessage ("Check the steps, then press Apply (or Cancel).", false);
+    return result;
+}
+
+core::Result AppController::applyAiChange()
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+
+    if (aiPending.isEmpty())
+    {
+        const auto r = core::Result::fail ("Nothing to apply: type a request and press Preview first");
+        panel.showMessage (r.getError(), true);
+        return r;
+    }
+
+    if (session.isRecording())
+    {
+        const auto r = core::Result::fail ("Stop recording first (R or Space)");
+        panel.showMessage (r.getError(), true);
+        return r;
+    }
+
+    endMasterVolumeDrag();   // a drag is its own undo step; it makes the preview stale if it changed anything
+
+    const auto report = aiAgent->approve (std::move (aiPending));
+    aiPending = {};
+    panel.clearPreview();
+    refreshViews();
+
+    if (! report.succeeded)
+    {
+        const auto text = "Nothing was changed. " + juce::String::fromUTF8 (report.error.c_str());
+        panel.showMessage (text, true);
+        view.showStatusMessage (text, true);
+        return core::Result::fail (report.error);
+    }
+
+    const auto text = "Done: " + juce::String (report.stepsApplied) + (report.stepsApplied == 1 ? " step" : " steps")
+                    + ". Ctrl+Z or \"Undo AI change\" takes it all back.";
+    panel.showMessage (text, false);
+    view.showStatusMessage (juce::String::fromUTF8 (report.undoDescription.c_str()));
+    return core::Result::ok();
+}
+
+void AppController::cancelAiChange()
+{
+    aiPending = {};
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    panel.clearPreview();
+    panel.showMessage ("Cancelled. Nothing was changed.", false);
+}
+
+core::Result AppController::undoAiChange()
+{
+    if (session.isRecording())
+    {
+        const auto r = core::Result::fail ("Stop recording first (R or Space)");
+        view.getWorkspaces().getAssistantPanel().showMessage (r.getError(), true);
+        return r;
+    }
+
+    endMasterVolumeDrag();
+    const auto result = aiAgent->undoLastChange();
+    refreshViews();
+
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    panel.showMessage (result.wasOk() ? juce::String ("The AI change was undone.")
+                                      : juce::String::fromUTF8 (result.getError().c_str()), result.failed());
+    return result;
+}
+
+//==============================================================================
 core::Result AppController::addTrack()
 {
     return executeTrackCommand (std::make_unique<engine::AddTrackCommand> (session), "Track added");

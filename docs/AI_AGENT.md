@@ -8,10 +8,15 @@ AURORA 的 AI 助手讓使用者用一句話操作 DAW，例如「把第二軌�
 
 | 塊 | 內容 | 狀態 |
 |---|---|---|
-| M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 進行中 |
-| M6b | AI Studio 的助手面板：輸入一句話 → 看步驟 → 同意／取消 → 可撤銷（獨立 Component，放進 M5 的 AIStudioView） | 未開始 |
-| M6c | MCP 伺服器：讓 Claude Desktop 等 MCP 用戶端用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按同意 | 未開始 |
+| M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 完成，已合併（PR #12） |
+| M6b | AI Studio 的助手面板（`AssistantPanel`，放在 M5 的 AIStudioView 分析面板下方）：輸入一句話 → 看步驟 → Apply／Cancel → Undo AI change | 進行中（PR 審查中） |
+| M6c | MCP 伺服器（標準 MCP，stdio）：任何支援 MCP 的用戶端（Claude Desktop、OpenCode 等，可接免費模型）都能用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按 Apply | 未開始 |
+| M6d | 本機小模型：規則聽不懂時，交給本機的小型語言模型產生 Plan（離線、免費；模型授權須與 AGPLv3 相容） | 未開始 |
+| M6e | 雲端模型：仍然太複雜時，用使用者自己的 API key 送到雲端（只送指令與必要的軌道資訊，不送音訊），可設每月上限 | 未開始 |
 | 之後 | M4（混音器、效果器）合併後註冊 `set_track_volume`、`add_effect` 等工具；M5 合併後註冊唯讀的 BPM／Key 分析工具 | 未開始 |
+
+**三層理解（省錢）**：一句話先給免費的內建規則（M6a）；聽不懂才交給本機小模型（M6d）；還是不行才用雲端（M6e）。
+三層產生的都是同一種 `Plan`，之後的檢查、預覽、同意、Undo 完全相同。
 
 AI 模型（本機或雲端 LLM）不在 M6a：規則解析器先讓助手離線可用；之後的模型或 MCP 用戶端只要產生同樣的 `Plan`（JSON）即可。
 Model Manager、ONNX、背景工作佇列屬於 M5（`core/analysis`），M6 不重複實作。
@@ -110,6 +115,17 @@ aurora_agent_daw (core/agent/daw)  連結 aurora::engine；只用 EditSession／
 - 數字大到超出範圍時不會溢位：工具參數的整數必須在 int 範圍內，解析器把過大的數字限制成一定會被檢查拒絕的值。
 - 聽不懂、沒說是哪一軌、或需要的工具還沒註冊時，回傳清楚的訊息（中文請求用中文，否則英文），不產生任何步驟。
 
+## 助手面板（M6b）
+
+AI Studio 分頁是 `AssistantPanel`（獨立的 Component；M5 的 AIStudioView 完成後會放在其中一區）。
+
+- 輸入一句話，按 Enter 或 **Preview**：`AppController::previewAiRequest` 用規則解析並 `Agent::prepare`，面板列出步驟（要靠前面步驟的會註明「執行時再檢查」）。**專案不會改變。**
+- **Apply**：`applyAiChange` 先結束推桿拖動，錄音中則拒絕；再 `Agent::approve`。成功後顯示「Done」，整組是一個 Undo 步驟；失敗則顯示原因，專案不變。
+- **Cancel**：丟掉預覽。
+- **Undo AI change**：只有最後一步仍是 AI 的修改時可按（一般的 Ctrl+Z 也可以）。
+- 預覽之後只要專案有任何改變（手動修改、Undo、開新專案），預覽自動清除並提示重新 Preview。
+- 冒煙測試會實際走一遍：預覽不改專案、Apply 是一個 Undo 步驟、Undo AI change、聽不懂的句子、過期的預覽不能套用；設定 `AURORA_SMOKE_SCREENSHOT` 時另存 `-ai.png` 截圖。
+
 ## 執行緒
 
 全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
@@ -123,5 +139,5 @@ aurora_agent_daw (core/agent/daw)  連結 aurora::engine；只用 EditSession／
 ## 目前的限制
 
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
-- 尚無介面（M6b）與 MCP（M6c）。
+- 尚無 MCP（M6c）與語言模型（M6d／M6e）。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。

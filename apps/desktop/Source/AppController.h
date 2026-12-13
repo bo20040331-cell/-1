@@ -6,6 +6,8 @@
 #include "ClipAnalyser.h"
 #include "MainComponent.h"
 
+#include "aurora/agent/Agent.h"
+#include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 
 #include "aurora/engine/EditSession.h"
@@ -187,6 +189,15 @@ public:
         (trackId 0) each on a new track at startSeconds. One undo step. */
     core::Result importFiles (const juce::StringArray& paths, engine::TrackId, double startSeconds);
 
+    /** AI assistant (M6b, AI Studio). previewAiRequest parses the sentence with the
+        offline rule-based parser and checks it (nothing changes); applyAiChange runs
+        the shown preview as one undo step "AI: ..."; undoAiChange undoes it while it
+        is still the last step. Results and errors also go to the assistant panel. */
+    core::Result previewAiRequest (const juce::String& request);
+    core::Result applyAiChange();
+    void cancelAiChange();
+    core::Result undoAiChange();
+
     /** Starts recording from the chosen input, or stops it and adds what was
         recorded as clips on new tracks (one undo step, "Record"). */
     core::Result toggleRecording();
@@ -331,6 +342,11 @@ private:
     analysis::ClipAnalysisStore analysisStore;
     std::unique_ptr<ClipAnalyser> analyser;
     std::optional<analysis::AudioSourceRange> getClipSourceRange (engine::ClipId) const;
+
+    agent::ToolRegistry aiTools;
+    std::unique_ptr<agent::Agent> aiAgent;
+    agent::PendingChange aiPending;   ///< the preview the assistant panel shows
+    void refreshAssistant();
 
     project::Autosave* autosave = nullptr;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
