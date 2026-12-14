@@ -187,6 +187,9 @@ Result writeMidiFile (const EditSession& session, const juce::File& target, doub
         if (! any)
             continue;
 
+        const auto instrument = parseInstrumentPreset (track.instrumentPreset);
+        const auto channel = instrument == InstrumentPreset::drumKit ? 10 : 1;
+
         // At one tick, note-offs before note-ons: a note that ends where the
         // next one of the same pitch starts must not cut the new one.
         std::stable_sort (events.begin(), events.end(), [] (const Event& a, const Event& b)
@@ -194,8 +197,8 @@ Result writeMidiFile (const EditSession& session, const juce::File& target, doub
             return std::tie (a.tick, a.on) < std::tie (b.tick, b.on);
         });
         for (const auto& e : events)
-            sequence.addEvent (e.on ? juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.velocity)
-                                    : juce::MidiMessage::noteOff (1, e.pitch), (double) e.tick);
+            sequence.addEvent (e.on ? juce::MidiMessage::noteOn (channel, e.pitch, (juce::uint8) e.velocity)
+                                    : juce::MidiMessage::noteOff (channel, e.pitch), (double) e.tick);
         midi.addTrack (sequence);
         ++written;
     }

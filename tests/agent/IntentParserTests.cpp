@@ -117,6 +117,10 @@ TEST_CASE ("Parser: changing a track instrument", "[agent][parser]")
     requireStep (parse ("set track 2 to lead"), 0, "set_instrument", { { "track", 2 }, { "instrument", "lead" } });
     requireStep (parse ("switch track 1 to pluck"), 0, "set_instrument", { { "track", 1 }, { "instrument", "pluck" } });
     requireStep (parse ("set track 1 to drum kit"), 0, "set_instrument", { { "track", 1 }, { "instrument", "drum_kit" } });
+    requireStep (parse ("change \"Piano\" to bass"), 0, "set_instrument",
+                 { { "track_name", "Piano" }, { "instrument", "bass" } });
+    requireStep (parse ("把\"钢琴\"轨换成贝斯"), 0, "set_instrument",
+                 { { "track_name", "钢琴" }, { "instrument", "bass" } });
     CHECK (failure ("set track 2 to bass", registryWith ({ "set_track_mute" })).find ("instrument") != std::string::npos);
 }
 
@@ -130,6 +134,10 @@ TEST_CASE ("Parser: master and track volume", "[agent][parser]")
 
     requireStep (parse ("把第二轨调小声"), 0, "set_track_volume", { { "track", 2 }, { "change_db", -3.0 } });
     requireStep (parse ("把第二轨音量调到 -12"), 0, "set_track_volume", { { "track", 2 }, { "db", -12.0 } });
+    requireStep (parse ("set track \"Bass\" volume to -6 dB"), 0, "set_track_volume",
+                 { { "track_name", "Bass" }, { "db", -6.0 } });
+    requireStep (parse ("把\"钢琴\"轨设为静音"), 0, "set_track_mute",
+                 { { "track_name", "钢琴" }, { "muted", true } });
 }
 
 TEST_CASE ("Parser: several parts, and later parts reuse the track", "[agent][parser]")

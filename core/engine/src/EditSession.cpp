@@ -66,7 +66,12 @@ std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view name)
     {
         if (lowered == instrumentPresetId (preset))
             return preset;
-        if (lowered == instrumentPresetName (preset))
+        auto displayName = std::string (instrumentPresetName (preset));
+        std::transform (displayName.begin(), displayName.end(), displayName.begin(), [] (unsigned char c)
+        {
+            return static_cast<char> (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        });
+        if (lowered == displayName)
             return preset;
     }
 
@@ -198,7 +203,9 @@ namespace
     void forEachSamplerSource (juce::ValueTree tree, bool insideSampler,
                                const std::function<void (juce::ValueTree&, const juce::Identifier&)>& fn)
     {
-        insideSampler = insideSampler || tree.getType().toString() == te::SamplerPlugin::xmlTypeName;
+        const juce::Identifier pluginTypeProperty ("type");
+        insideSampler = insideSampler || (tree.hasType (te::IDs::PLUGIN)
+            && tree.getProperty (pluginTypeProperty).toString() == te::SamplerPlugin::xmlTypeName);
         if (insideSampler && tree.hasProperty (samplerSourceProperty))
             fn (tree, samplerSourceProperty);
 
@@ -613,10 +620,16 @@ std::vector<std::string> EditSession::getMissingAudioFiles() const
 {
     std::vector<std::string> missing;
     for (auto* track : te::getAudioTracks (*impl->edit))
+    {
         for (auto* clip : track->getClips())
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
                 if (const auto f = wave->getSourceFileReference().getFile(); ! f.existsAsFile())
                     missing.push_back (f == juce::File() ? wave->getSourceFileReference().source.get().toStdString() : toUtf8 (f));
+        for (auto* sampler : track->pluginList.getPluginsOfType<te::SamplerPlugin>())
+            for (int i = 0; i < sampler->getNumSounds(); ++i)
+                if (const auto f = sampler->getSoundFile (i).getFile(); ! f.existsAsFile())
+                    missing.push_back (f == juce::File() ? sampler->getSoundMedia (i).toStdString() : toUtf8 (f));
+    }
     return missing;
 }
 
@@ -868,6 +881,33 @@ namespace
             trackState.addChild (liveState, i, nullptr);
         }
     }
+
+    /** Reuses detached plugin states held by Tracktion's PluginCache. A live
+        plugin can outlast its track through the playback graph, so restoring a
+        copied PLUGIN tree would leave that object bound to a different tree. */
+    void useLivePluginStates (te::Edit& edit, juce::ValueTree& state)
+    {
+        for (int i = 0; i < state.getNumChildren(); ++i)
+        {
+            auto child = state.getChild (i);
+            if (child.hasType (te::IDs::PLUGIN))
+            {
+                const auto id = te::EditItemID::fromID (child);
+                if (auto live = edit.getPluginCache().getPluginFor (id);
+                    live != nullptr && ! live->state.getParent().isValid())
+                {
+                    auto liveState = live->state;
+                    liveState.copyPropertiesAndChildrenFrom (child, nullptr);
+                    live->restorePluginStateFromValueTree (liveState);
+                    state.removeChild (i, nullptr);
+                    state.addChild (liveState, i, nullptr);
+                    child = liveState;
+                }
+            }
+
+            useLivePluginStates (edit, child);
+        }
+    }
 }
 
 namespace
@@ -983,6 +1023,7 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     }
 
     useLiveClipStates (edit, state);
+    useLivePluginStates (edit, state);
     useSavedCopiesIn (*this, state);
 
     auto track = edit.insertTrack (insertPointForAudioTrack (edit, snapshot.data->trackIndex), state, nullptr);
@@ -1136,16 +1177,82 @@ namespace
         struct Values { float attack, decay, sustain, release, cutoff, resonance, reverb, chorus, delay; };
         Values values {};
         bool useReverb = false, useChorus = false, useDelay = false;
+        std::array<te::Oscillator::Waves, 4> waves { te::Oscillator::sine, te::Oscillator::none,
+                                                   te::Oscillator::none, te::Oscillator::none };
+        std::array<float, 4> oscillatorLevels { 0.0f, -100.0f, -100.0f, -100.0f };
+        std::array<float, 4> oscillatorTunes {};
+        std::array<float, 4> oscillatorFineTunes {};
+        std::array<float, 4> oscillatorDetunes {};
+        std::array<float, 4> oscillatorSpreads {};
+        std::array<int, 4> oscillatorVoices { 1, 1, 1, 1 };
+
+        const auto filterNoteForHz = [] (float hz)
+        {
+            return 69.0f + 12.0f * std::log2 (hz / 440.0f);
+        };
 
         switch (preset)
         {
-            case InstrumentPreset::piano:        values = { 0.008f, 0.38f, 0.06f, 0.18f, 11500.0f, 0.08f, 0.12f, 0.00f, 0.00f }; useReverb = true; break;
-            case InstrumentPreset::electricPiano: values = { 0.004f, 0.55f, 0.30f, 0.34f, 7600.0f, 0.12f, 0.12f, 0.24f, 0.00f }; useReverb = true; useChorus = true; break;
-            case InstrumentPreset::bass:          values = { 0.003f, 0.24f, 0.72f, 0.08f, 920.0f, 0.20f, 0.00f, 0.00f, 0.00f }; break;
-            case InstrumentPreset::pad:           values = { 0.62f, 0.70f, 0.82f, 1.60f, 4200.0f, 0.12f, 0.34f, 0.36f, 0.00f }; useReverb = true; useChorus = true; break;
-            case InstrumentPreset::lead:          values = { 0.003f, 0.16f, 0.78f, 0.12f, 12500.0f, 0.16f, 0.08f, 0.00f, 0.16f }; useReverb = true; useDelay = true; break;
-            case InstrumentPreset::pluck:         values = { 0.001f, 0.18f, 0.025f, 0.10f, 6100.0f, 0.08f, 0.06f, 0.00f, 0.00f }; useReverb = true; break;
+            case InstrumentPreset::piano:
+                values = { 0.008f, 0.38f, 0.06f, 0.18f, filterNoteForHz (11500.0f), 8.0f, 0.12f, 0.00f, 0.00f };
+                waves = { te::Oscillator::sine, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -18.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
+                useReverb = true;
+                break;
+            case InstrumentPreset::electricPiano:
+                values = { 0.004f, 0.55f, 0.30f, 0.34f, filterNoteForHz (7600.0f), 12.0f, 0.12f, 0.24f, 0.00f };
+                waves = { te::Oscillator::triangle, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -12.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 12.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useChorus = true;
+                break;
+            case InstrumentPreset::bass:
+                values = { 0.003f, 0.24f, 0.72f, 0.08f, filterNoteForHz (920.0f), 20.0f, 0.00f, 0.00f, 0.00f };
+                waves = { te::Oscillator::square, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { -2.0f, -10.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, -12.0f, 0.0f, 0.0f };
+                break;
+            case InstrumentPreset::pad:
+                values = { 0.62f, 0.70f, 0.82f, 1.60f, filterNoteForHz (4200.0f), 12.0f, 0.34f, 0.36f, 0.00f };
+                waves = { te::Oscillator::saw, te::Oscillator::saw, te::Oscillator::triangle, te::Oscillator::none };
+                oscillatorLevels = { -2.0f, -4.0f, -16.0f, -100.0f };
+                oscillatorFineTunes = { 0.0f, 7.0f, 0.0f, 0.0f };
+                oscillatorVoices = { 3, 3, 1, 1 };
+                oscillatorDetunes = { 0.08f, 0.08f, 0.0f, 0.0f };
+                oscillatorSpreads = { 45.0f, -45.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useChorus = true;
+                break;
+            case InstrumentPreset::lead:
+                values = { 0.003f, 0.16f, 0.78f, 0.12f, filterNoteForHz (12500.0f), 16.0f, 0.08f, 0.00f, 0.16f };
+                waves = { te::Oscillator::saw, te::Oscillator::square, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { -1.0f, -10.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 12.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useDelay = true;
+                break;
+            case InstrumentPreset::pluck:
+                values = { 0.001f, 0.18f, 0.025f, 0.10f, filterNoteForHz (6100.0f), 8.0f, 0.06f, 0.00f, 0.00f };
+                waves = { te::Oscillator::triangle, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -16.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
+                useReverb = true;
+                break;
             case InstrumentPreset::drumKit:       return;
+        }
+
+        for (int i = 0; i < synth.oscParams.size(); ++i)
+        {
+            auto& oscillator = *synth.oscParams.getUnchecked (i);
+            oscillator.waveShapeValue = static_cast<int> (waves[(std::size_t) i]);
+            oscillator.voicesValue = oscillatorVoices[(std::size_t) i];
+            setAutomatableParameter (oscillator.tune, oscillatorTunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.fineTune, oscillatorFineTunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.level, oscillatorLevels[(std::size_t) i]);
+            setAutomatableParameter (oscillator.detune, oscillatorDetunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.spread, oscillatorSpreads[(std::size_t) i]);
         }
 
         setAutomatableParameter (synth.ampAttack, values.attack);
@@ -1154,6 +1261,8 @@ namespace
         setAutomatableParameter (synth.ampRelease, values.release);
         setAutomatableParameter (synth.filterFreq, values.cutoff);
         setAutomatableParameter (synth.filterResonance, values.resonance);
+        synth.filterTypeValue = 1;   // Tracktion 4OSC: 0 = Off, 1 = low-pass.
+        synth.filterSlopeValue = 12;
         setAutomatableParameter (synth.reverbMix, values.reverb);
         setAutomatableParameter (synth.chorusMix, values.chorus);
         setAutomatableParameter (synth.delayMix, values.delay);
@@ -1176,8 +1285,7 @@ namespace
 
         for (const auto& sample : samples)
         {
-            const auto numSamples = sample.seconds * builtinDrumSampleRate;
-            const auto error = sampler->addSound (sample.file.getFullPathName(), sample.name, 0.0, numSamples, 0.0f);
+            const auto error = sampler->addSound (sample.file.getFullPathName(), sample.name, 0.0, sample.seconds, 0.0f);
             if (error.isNotEmpty())
                 return Result::fail ("Could not add a built-in drum sound: " + error.toStdString());
 
@@ -1382,6 +1490,8 @@ Result EditSession::setInstrumentPreset (TrackId id, InstrumentPreset preset)
     auto* track = findAudioTrack (edit, id);
     if (track == nullptr || ! hasSynth (*track))
         return Result::fail ("Choose an instrument track first");
+
+    stopNotePreview();
 
     auto* current = findInstrumentPlugin (*track);
     if (current == nullptr)

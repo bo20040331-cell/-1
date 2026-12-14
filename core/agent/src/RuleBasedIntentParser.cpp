@@ -410,7 +410,6 @@ namespace
         Result parse (std::vector<PlanStep>& steps)
         {
             if (isRename())         return rename (steps);
-            if (isSetInstrument()) return setInstrument (steps);
             if (isTimeSignature())  return timeSignature (steps);
             if (isTempo())          return tempo (steps);
             if (isMasterVolume())   return masterVolume (steps);
@@ -420,6 +419,7 @@ namespace
             if (isTrackVolume())    return trackVolume (steps);
             if (isMute())           return trackFlag (steps, true);
             if (isSolo())           return trackFlag (steps, false);
+            if (isSetInstrument()) return setInstrument (steps);
             if (isDelete())         return deleteTrack (steps);
             if (isAddTrack())       return addTrack (steps);
 
@@ -482,6 +482,32 @@ namespace
             bool english = false;
         };
 
+        std::optional<std::size_t> instrumentTargetStart() const
+        {
+            static constexpr std::string_view chineseChanges[] = {
+                "换成", "换为", "改成", "改为", "设置为", "设为", "变成"
+            };
+
+            std::optional<std::size_t> latestChineseChange;
+            std::size_t chineseChangeLength = 0;
+            for (const auto change : chineseChanges)
+                if (const auto pos = s.rfind (change); pos != std::string::npos
+                    && (! latestChineseChange || pos > *latestChineseChange))
+                {
+                    latestChineseChange = pos;
+                    chineseChangeLength = change.size();
+                }
+
+            if (latestChineseChange)
+                return *latestChineseChange + chineseChangeLength;
+
+            if (containsAnyWord (s, { "set", "change", "switch" }))
+                if (const auto to = s.rfind (" to "); to != std::string::npos)
+                    return to + 4;
+
+            return std::nullopt;
+        }
+
         std::optional<InstrumentWord> findInstrumentWord() const
         {
             // Longer aliases come first so "electric piano" is not read as "piano".
@@ -513,8 +539,13 @@ namespace
                 { "鼓", "drum_kit", "Drum Kit" }
             };
 
+            const auto targetStart = instrumentTargetStart();
+            if (! targetStart)
+                return std::nullopt;
+
+            const auto target = s.substr (*targetStart);
             for (const auto& word : words)
-                if (word.english ? containsWord (s, word.word) : s.find (word.word) != std::string::npos)
+                if (word.english ? containsWord (target, word.word) : target.find (word.word) != std::string::npos)
                     return word;
             return std::nullopt;
         }
@@ -523,7 +554,7 @@ namespace
         {
             return findInstrumentWord().has_value()
                 && (containsAny (s, { "换成", "换为", "改成", "改为", "设置为", "设为", "变成" })
-                    || containsAnyWord (s, { "set", "change", "switch" }));
+                    || (containsAnyWord (s, { "set", "change", "switch" }) && s.rfind (" to ") != std::string::npos));
         }
 
         Result setInstrument (std::vector<PlanStep>& steps) const
