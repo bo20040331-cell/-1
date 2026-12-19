@@ -38,7 +38,16 @@ jobs:
         run: cmake --preset windows-msvc
 
       - name: Build
-        run: cmake --build --preset windows-release --parallel
+        shell: pwsh
+        run: |
+          cmake --build --preset windows-release --parallel 2>&1 | Tee-Object -FilePath build-log.txt
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # Public annotation with the first compiler errors (job logs need a GitHub login).
+            $errs = Select-String -Path build-log.txt -Pattern 'error C\d+|error LNK|fatal error|: error ' | Select-Object -First 30 | ForEach-Object { $_.Line.Trim() -replace '%','%25' }
+            Write-Host ("::error title=Build errors::" + ($errs -join '%0A'))
+            exit $code
+          }
 
       - name: Unit tests
         run: ctest --preset windows-release

@@ -41,7 +41,16 @@ jobs:
         # hundreds of clang processes exhaust the runner's memory and the
         # build swaps for an hour or more (Build cancelled at the time limit
         # on main 3154445). Limit jobs to the number of CPU cores.
-        run: cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)"
+        run: |
+          set +e
+          cmake --build --preset macos --parallel "$(sysctl -n hw.ncpu)" 2>&1 | tee build-log.txt
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # Public annotation with the first compiler errors (job logs need a GitHub login).
+            msg=$(grep -E 'error:|fatal error|\*\*\* \[' build-log.txt | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Build errors::$msg"
+            exit "$code"
+          fi
 
       - name: Unit tests
         run: ctest --preset macos
