@@ -6,9 +6,11 @@
 
 #include "aurora/project/ProjectFile.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -19,6 +21,66 @@ namespace aurora::engine
 
 namespace te = tracktion;
 using core::Result;
+
+const char* instrumentPresetName (InstrumentPreset preset) noexcept
+{
+    switch (preset)
+    {
+        case InstrumentPreset::piano:        return "Piano";
+        case InstrumentPreset::electricPiano: return "Electric Piano";
+        case InstrumentPreset::bass:          return "Bass";
+        case InstrumentPreset::pad:           return "Pad";
+        case InstrumentPreset::lead:          return "Lead";
+        case InstrumentPreset::pluck:         return "Pluck";
+        case InstrumentPreset::drumKit:       return "Drum Kit";
+    }
+    return "Piano";
+}
+
+std::string_view instrumentPresetId (InstrumentPreset preset) noexcept
+{
+    switch (preset)
+    {
+        case InstrumentPreset::piano:        return "piano";
+        case InstrumentPreset::electricPiano: return "electric_piano";
+        case InstrumentPreset::bass:          return "bass";
+        case InstrumentPreset::pad:           return "pad";
+        case InstrumentPreset::lead:          return "lead";
+        case InstrumentPreset::pluck:         return "pluck";
+        case InstrumentPreset::drumKit:       return "drum_kit";
+    }
+    return {};
+}
+
+std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view name)
+{
+    std::string lowered (name);
+    std::transform (lowered.begin(), lowered.end(), lowered.begin(), [] (unsigned char c)
+    {
+        return static_cast<char> (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    });
+
+    for (const auto preset : { InstrumentPreset::piano, InstrumentPreset::electricPiano, InstrumentPreset::bass,
+                               InstrumentPreset::pad, InstrumentPreset::lead, InstrumentPreset::pluck,
+                               InstrumentPreset::drumKit })
+    {
+        if (lowered == instrumentPresetId (preset))
+            return preset;
+        auto displayName = std::string (instrumentPresetName (preset));
+        std::transform (displayName.begin(), displayName.end(), displayName.begin(), [] (unsigned char c)
+        {
+            return static_cast<char> (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        });
+        if (lowered == displayName)
+            return preset;
+    }
+
+    if (lowered == "electric piano" || lowered == "epiano" || lowered == "e-piano")
+        return InstrumentPreset::electricPiano;
+    if (lowered == "drum kit" || lowered == "drums" || lowered == "drum")
+        return InstrumentPreset::drumKit;
+    return std::nullopt;
+}
 
 bool MidiNoteInfo::operator== (const MidiNoteInfo& o) const
 {
@@ -92,6 +154,8 @@ struct EditSession::Impl
 
 namespace
 {
+    const juce::Identifier instrumentPresetProperty ("auroraInstrumentPreset");
+
     juce::File toFile (const std::filesystem::path& p)
     {
         return fileFromUtf8 (project::ProjectFile::pathToUtf8 (p));
@@ -131,6 +195,135 @@ namespace
 
         for (auto child : tree)
             forEachAudioClipState (child, fn);
+    }
+
+    const juce::Identifier samplerSourceProperty ("source");
+
+    /** Visits media source properties under a Tracktion Sampler plug-in state. */
+    void forEachSamplerSource (juce::ValueTree tree, bool insideSampler,
+                               const std::function<void (juce::ValueTree&, const juce::Identifier&)>& fn)
+    {
+        const juce::Identifier pluginTypeProperty ("type");
+        insideSampler = insideSampler || (tree.hasType (te::IDs::PLUGIN)
+            && tree.getProperty (pluginTypeProperty).toString() == te::SamplerPlugin::xmlTypeName);
+        if (insideSampler && tree.hasProperty (samplerSourceProperty))
+            fn (tree, samplerSourceProperty);
+
+        for (auto child : tree)
+            forEachSamplerSource (child, insideSampler, fn);
+    }
+
+    void forEachSamplerSource (juce::ValueTree tree,
+                               const std::function<void (juce::ValueTree&, const juce::Identifier&)>& fn)
+    {
+        forEachSamplerSource (tree, false, fn);
+    }
+
+    struct BuiltInDrumSample
+    {
+        int midiNote = 0;
+        const char* name = "";
+        double seconds = 0.0;
+        juce::File file;
+    };
+
+    constexpr double builtinDrumSampleRate = 44100.0;
+    const std::array<std::tuple<int, const char*, double>, 5> builtinDrumNotes {
+        std::tuple { 36, "Kick 36", 0.62 },
+        std::tuple { 38, "Snare 38", 0.30 },
+        std::tuple { 42, "Closed Hat 42", 0.10 },
+        std::tuple { 46, "Open Hat 46", 0.48 },
+        std::tuple { 49, "Crash 49", 0.82 }
+    };
+
+    float nextNoise (std::uint32_t& state)
+    {
+        state = state * 1664525u + 1013904223u;
+        return (static_cast<float> ((state >> 8) & 0x00ffffffu) / 8388607.5f) - 1.0f;
+    }
+
+    void renderDrumSample (int midiNote, juce::AudioBuffer<float>& audio)
+    {
+        double phase = 0.0;
+        float previousNoise = 0.0f;
+        std::uint32_t randomState = 0x6175726fu ^ static_cast<std::uint32_t> (midiNote * 7919);
+        const auto count = audio.getNumSamples();
+
+        for (int i = 0; i < count; ++i)
+        {
+            const auto time = static_cast<double> (i) / builtinDrumSampleRate;
+            const auto noise = nextNoise (randomState);
+            float value = 0.0f;
+
+            if (midiNote == 36) // Kick: fast downward pitch sweep with a short click.
+            {
+                phase += juce::MathConstants<double>::twoPi * (42.0 + 132.0 * std::exp (-time * 23.0)) / builtinDrumSampleRate;
+                value = static_cast<float> (std::sin (phase) * std::exp (-time * 8.0))
+                      + (time < 0.012 ? noise * static_cast<float> (0.10 * std::exp (-time * 240.0)) : 0.0f);
+            }
+            else if (midiNote == 38) // Snare: broadband rattle plus a low body tone.
+            {
+                phase += juce::MathConstants<double>::twoPi * 184.0 / builtinDrumSampleRate;
+                value = noise * static_cast<float> (0.70 * std::exp (-time * 16.0))
+                      + static_cast<float> (0.28 * std::sin (phase) * std::exp (-time * 13.0));
+            }
+            else // Hats and crash: bright, differentiated high-passed noise decays.
+            {
+                const auto brightness = midiNote == 49 ? 0.86f : 0.68f;
+                const auto decay = midiNote == 42 ? 46.0 : midiNote == 46 ? 8.5 : 4.4;
+                const auto metallic = noise - previousNoise;
+                value = (noise * (1.0f - brightness) + metallic * brightness)
+                      * static_cast<float> (std::exp (-time * decay));
+            }
+
+            previousNoise = noise;
+            audio.setSample (0, i, value);
+        }
+
+        const auto peak = audio.getMagnitude (0, 0, count);
+        if (peak > 0.0f)
+            audio.applyGain (0, 0, count, 0.86f / peak);
+    }
+
+    Result makeBuiltinDrumSamples (std::vector<BuiltInDrumSample>& samples)
+    {
+        samples.clear();
+        auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("AURORA").getChildFile ("BuiltInDrums-v1");
+        if (! folder.createDirectory())
+            return Result::fail ("Could not create the built-in drum sample folder");
+
+        for (const auto& [note, name, seconds] : builtinDrumNotes)
+        {
+            const auto file = folder.getChildFile (juce::String (note) + ".wav");
+            const auto numSamples = juce::roundToInt (seconds * builtinDrumSampleRate);
+
+            if (! file.existsAsFile() || file.getSize() <= 44)
+            {
+                juce::AudioBuffer<float> audio (1, numSamples);
+                renderDrumSample (note, audio);
+
+                juce::WavAudioFormat wav;
+                auto stream = file.createOutputStream();
+                if (stream == nullptr)
+                    return Result::fail ("Could not write a built-in drum sample");
+
+                std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), builtinDrumSampleRate,
+                                                                                       1, 16, {}, 0));
+                if (writer == nullptr)
+                    return Result::fail ("Could not create a built-in drum sample writer");
+                stream.release();
+                if (! writer->writeFromAudioSampleBuffer (audio, 0, numSamples))
+                {
+                    writer.reset();
+                    file.deleteFile();
+                    return Result::fail ("Could not finish a built-in drum sample");
+                }
+            }
+
+            samples.push_back ({ note, name, seconds, file });
+        }
+        return Result::ok();
     }
 
     /** Where the audio of a clip state lives, for a state whose paths are absolute
@@ -173,6 +366,16 @@ namespace
             const auto source = sourceOf (clip);
             if (const auto resolved = session.resolveImportFile (source); resolved != source)
                 clip.setProperty (te::IDs::source, resolved.getFullPathName(), nullptr);
+        });
+
+        forEachSamplerSource (state, [&session] (juce::ValueTree& sound, const juce::Identifier& property)
+        {
+            const auto path = sound.getProperty (property).toString();
+            if (! juce::File::isAbsolutePath (path))
+                return;
+            const auto source = juce::File (path);
+            if (const auto resolved = session.resolveImportFile (source); resolved != source)
+                sound.setProperty (property, resolved.getFullPathName(), nullptr);
         });
     }
 
@@ -269,6 +472,47 @@ Result EditSession::saveContent (const std::filesystem::path& folderPath)
         clip.setProperty (te::IDs::source, relativePath (inProject, folder), nullptr);
     });
 
+    forEachSamplerSource (state, [&] (juce::ValueTree& sound, const juce::Identifier& property)
+    {
+        if (failure.isNotEmpty())
+            return;
+
+        const auto path = sound.getProperty (property).toString();
+        if (path.isEmpty() || ! juce::File::isAbsolutePath (path))
+            return;
+
+        const auto source = resolveImportFile (juce::File (path));
+        if (! source.existsAsFile())
+        {
+            failure = "Could not find the built-in drum sample " + source.getFullPathName();
+            return;
+        }
+
+        juce::File inProject;
+        if (source.isAChildOf (audioFolder))
+            inProject = source;
+        else if (auto it = copies.find (source.getFullPathName()); it != copies.end())
+            inProject = it->second;
+        else
+        {
+            if (! audioFolder.createDirectory())
+            {
+                failure = "Could not create " + audioFolder.getFullPathName();
+                return;
+            }
+
+            inProject = copyIntoFolder (source, audioFolder);
+            if (inProject == juce::File())
+            {
+                failure = "Could not copy " + source.getFullPathName() + " into the project";
+                return;
+            }
+            copies[source.getFullPathName()] = inProject;
+        }
+
+        sound.setProperty (property, relativePath (inProject, folder), nullptr);
+    });
+
     if (failure.isNotEmpty())
         return Result::fail (failure.toStdString());
 
@@ -340,6 +584,13 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
             if (source.isNotEmpty() && ! juce::File::isAbsolutePath (source))
                 clip.setProperty (te::IDs::source, folder.getChildFile (source).getFullPathName(), nullptr);
         });
+
+        forEachSamplerSource (state, [&folder] (juce::ValueTree& sound, const juce::Identifier& property)
+        {
+            const auto source = sound.getProperty (property).toString();
+            if (source.isNotEmpty() && ! juce::File::isAbsolutePath (source))
+                sound.setProperty (property, folder.getChildFile (source).getFullPathName(), nullptr);
+        });
     }
     else if (formatVersion <= 1)
     {
@@ -369,10 +620,16 @@ std::vector<std::string> EditSession::getMissingAudioFiles() const
 {
     std::vector<std::string> missing;
     for (auto* track : te::getAudioTracks (*impl->edit))
+    {
         for (auto* clip : track->getClips())
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
                 if (const auto f = wave->getSourceFileReference().getFile(); ! f.existsAsFile())
                     missing.push_back (f == juce::File() ? wave->getSourceFileReference().source.get().toStdString() : toUtf8 (f));
+        for (auto* sampler : track->pluginList.getPluginsOfType<te::SamplerPlugin>())
+            for (int i = 0; i < sampler->getNumSounds(); ++i)
+                if (const auto f = sampler->getSoundFile (i).getFile(); ! f.existsAsFile())
+                    missing.push_back (f == juce::File() ? sampler->getSoundMedia (i).toStdString() : toUtf8 (f));
+    }
     return missing;
 }
 
@@ -624,6 +881,33 @@ namespace
             trackState.addChild (liveState, i, nullptr);
         }
     }
+
+    /** Reuses detached plugin states held by Tracktion's PluginCache. A live
+        plugin can outlast its track through the playback graph, so restoring a
+        copied PLUGIN tree would leave that object bound to a different tree. */
+    void useLivePluginStates (te::Edit& edit, juce::ValueTree& state)
+    {
+        for (int i = 0; i < state.getNumChildren(); ++i)
+        {
+            auto child = state.getChild (i);
+            if (child.hasType (te::IDs::PLUGIN))
+            {
+                const auto id = te::EditItemID::fromID (child);
+                if (auto live = edit.getPluginCache().getPluginFor (id);
+                    live != nullptr && ! live->state.getParent().isValid())
+                {
+                    auto liveState = live->state;
+                    liveState.copyPropertiesAndChildrenFrom (child, nullptr);
+                    live->restorePluginStateFromValueTree (liveState);
+                    state.removeChild (i, nullptr);
+                    state.addChild (liveState, i, nullptr);
+                    child = liveState;
+                }
+            }
+
+            useLivePluginStates (edit, child);
+        }
+    }
 }
 
 namespace
@@ -632,6 +916,18 @@ namespace
 
     /** A bus (M4e) is an audio track marked with this property, saved in the Edit. */
     bool isBus (const te::AudioTrack& track)   { return track.state.getProperty (busProperty, false); }
+
+    std::string instrumentNameForTrack (const te::AudioTrack& track)
+    {
+        if (! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty())
+        {
+            const auto id = track.state.getProperty (instrumentPresetProperty, "piano").toString().toStdString();
+            return instrumentPresetName (parseInstrumentPreset (id).value_or (InstrumentPreset::piano));
+        }
+        if (! track.pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty())
+            return instrumentPresetName (InstrumentPreset::drumKit);
+        return {};
+    }
 }
 
 std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
@@ -641,12 +937,15 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
     {
         auto* vol = t->getVolumePlugin();
         auto* dest = t->getOutput().getDestinationTrack();
+        const bool instrument = ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
+                             || ! t->pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
-                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty(),
+                            instrument,
                             vol != nullptr ? vol->getVolumeDb() : 0.0f,
                             vol != nullptr ? vol->getPan() : 0.0f,
                             isBus (*t),
-                            dest != nullptr ? dest->itemID.getRawID() : 0 });
+                            dest != nullptr ? dest->itemID.getRawID() : 0,
+                            instrument ? instrumentNameForTrack (*t) : std::string() });
     }
     return result;
 }
@@ -715,8 +1014,8 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     juce::ValueTree state;
     if (auto cached = edit.trackCache.findItem (id); cached != nullptr && ! cached->state.getParent().isValid())
     {
-        state = cached->state;   // its clips are the snapshot's: the history is linear
-        state.copyPropertiesFrom (snapshot.data->state, nullptr);
+        state = cached->state;   // Keep Tracktion's live track object and restore the full saved tree.
+        state.copyPropertiesAndChildrenFrom (snapshot.data->state, nullptr);
     }
     else
     {
@@ -724,6 +1023,7 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     }
 
     useLiveClipStates (edit, state);
+    useLivePluginStates (edit, state);
     useSavedCopiesIn (*this, state);
 
     auto track = edit.insertTrack (insertPointForAudioTrack (edit, snapshot.data->trackIndex), state, nullptr);
@@ -849,7 +1149,152 @@ namespace
 
     bool hasSynth (const te::AudioTrack& track)
     {
-        return ! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty();
+        return ! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
+            || ! track.pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty();
+    }
+
+    te::Plugin* findInstrumentPlugin (te::AudioTrack& track)
+    {
+        for (auto* plugin : track.pluginList)
+            if (dynamic_cast<te::FourOscPlugin*> (plugin) != nullptr
+                || dynamic_cast<te::SamplerPlugin*> (plugin) != nullptr)
+                return plugin;
+        return nullptr;
+    }
+
+    void setAutomatableParameter (te::AutomatableParameter::Ptr parameter, float value)
+    {
+        if (parameter == nullptr)
+            return;
+        const auto range = parameter->getValueRange();
+        parameter->setParameter (juce::jlimit (range.getStart(), range.getEnd(), value), juce::sendNotificationSync);
+    }
+
+    /** 4OSC's continuous values must pass through AutomatableParameter: setting
+        its CachedValue alone leaves the audio processor's render state stale. */
+    void applyFourOscPreset (te::FourOscPlugin& synth, InstrumentPreset preset)
+    {
+        struct Values { float attack, decay, sustain, release, cutoff, resonance, reverb, chorus, delay; };
+        Values values {};
+        bool useReverb = false, useChorus = false, useDelay = false;
+        std::array<te::Oscillator::Waves, 4> waves { te::Oscillator::sine, te::Oscillator::none,
+                                                   te::Oscillator::none, te::Oscillator::none };
+        std::array<float, 4> oscillatorLevels { 0.0f, -100.0f, -100.0f, -100.0f };
+        std::array<float, 4> oscillatorTunes {};
+        std::array<float, 4> oscillatorFineTunes {};
+        std::array<float, 4> oscillatorDetunes {};
+        std::array<float, 4> oscillatorSpreads {};
+        std::array<int, 4> oscillatorVoices { 1, 1, 1, 1 };
+
+        const auto filterNoteForHz = [] (float hz)
+        {
+            return 69.0f + 12.0f * std::log2 (hz / 440.0f);
+        };
+
+        switch (preset)
+        {
+            case InstrumentPreset::piano:
+                values = { 0.008f, 0.38f, 0.06f, 0.18f, filterNoteForHz (11500.0f), 8.0f, 0.12f, 0.00f, 0.00f };
+                waves = { te::Oscillator::sine, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -18.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
+                useReverb = true;
+                break;
+            case InstrumentPreset::electricPiano:
+                values = { 0.004f, 0.55f, 0.30f, 0.34f, filterNoteForHz (7600.0f), 12.0f, 0.12f, 0.24f, 0.00f };
+                waves = { te::Oscillator::triangle, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -12.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 12.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useChorus = true;
+                break;
+            case InstrumentPreset::bass:
+                values = { 0.003f, 0.24f, 0.72f, 0.08f, filterNoteForHz (920.0f), 20.0f, 0.00f, 0.00f, 0.00f };
+                waves = { te::Oscillator::square, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { -2.0f, -10.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, -12.0f, 0.0f, 0.0f };
+                break;
+            case InstrumentPreset::pad:
+                values = { 0.62f, 0.70f, 0.82f, 1.60f, filterNoteForHz (4200.0f), 12.0f, 0.34f, 0.36f, 0.00f };
+                waves = { te::Oscillator::saw, te::Oscillator::saw, te::Oscillator::triangle, te::Oscillator::none };
+                oscillatorLevels = { -2.0f, -4.0f, -16.0f, -100.0f };
+                oscillatorFineTunes = { 0.0f, 7.0f, 0.0f, 0.0f };
+                oscillatorVoices = { 3, 3, 1, 1 };
+                oscillatorDetunes = { 0.08f, 0.08f, 0.0f, 0.0f };
+                oscillatorSpreads = { 45.0f, -45.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useChorus = true;
+                break;
+            case InstrumentPreset::lead:
+                values = { 0.003f, 0.16f, 0.78f, 0.12f, filterNoteForHz (12500.0f), 16.0f, 0.08f, 0.00f, 0.16f };
+                waves = { te::Oscillator::saw, te::Oscillator::square, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { -1.0f, -10.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 12.0f, 0.0f, 0.0f };
+                useReverb = true;
+                useDelay = true;
+                break;
+            case InstrumentPreset::pluck:
+                values = { 0.001f, 0.18f, 0.025f, 0.10f, filterNoteForHz (6100.0f), 8.0f, 0.06f, 0.00f, 0.00f };
+                waves = { te::Oscillator::triangle, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
+                oscillatorLevels = { 0.0f, -16.0f, -100.0f, -100.0f };
+                oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
+                useReverb = true;
+                break;
+            case InstrumentPreset::drumKit:       return;
+        }
+
+        for (int i = 0; i < synth.oscParams.size(); ++i)
+        {
+            auto& oscillator = *synth.oscParams.getUnchecked (i);
+            oscillator.waveShapeValue = static_cast<int> (waves[(std::size_t) i]);
+            oscillator.voicesValue = oscillatorVoices[(std::size_t) i];
+            setAutomatableParameter (oscillator.tune, oscillatorTunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.fineTune, oscillatorFineTunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.level, oscillatorLevels[(std::size_t) i]);
+            setAutomatableParameter (oscillator.detune, oscillatorDetunes[(std::size_t) i]);
+            setAutomatableParameter (oscillator.spread, oscillatorSpreads[(std::size_t) i]);
+        }
+
+        setAutomatableParameter (synth.ampAttack, values.attack);
+        setAutomatableParameter (synth.ampDecay, values.decay);
+        setAutomatableParameter (synth.ampSustain, values.sustain);
+        setAutomatableParameter (synth.ampRelease, values.release);
+        setAutomatableParameter (synth.filterFreq, values.cutoff);
+        setAutomatableParameter (synth.filterResonance, values.resonance);
+        synth.filterTypeValue = 1;   // Tracktion 4OSC: 0 = Off, 1 = low-pass.
+        synth.filterSlopeValue = 12;
+        setAutomatableParameter (synth.reverbMix, values.reverb);
+        setAutomatableParameter (synth.chorusMix, values.chorus);
+        setAutomatableParameter (synth.delayMix, values.delay);
+        synth.reverbOnValue = useReverb;
+        synth.chorusOnValue = useChorus;
+        synth.delayOnValue = useDelay;
+        synth.flushPluginStateToValueTree();
+    }
+
+    Result prepareSampler (te::Edit& edit, te::Plugin::Ptr& plugin)
+    {
+        std::vector<BuiltInDrumSample> samples;
+        if (auto r = makeBuiltinDrumSamples (samples); r.failed())
+            return r;
+
+        plugin = edit.getPluginCache().createNewPlugin (te::SamplerPlugin::xmlTypeName, {});
+        auto* sampler = dynamic_cast<te::SamplerPlugin*> (plugin.get());
+        if (sampler == nullptr)
+            return Result::fail ("Could not create the built-in Drum Kit sampler");
+
+        for (const auto& sample : samples)
+        {
+            const auto error = sampler->addSound (sample.file.getFullPathName(), sample.name, 0.0, sample.seconds, 0.0f);
+            if (error.isNotEmpty())
+                return Result::fail ("Could not add a built-in drum sound: " + error.toStdString());
+
+            const auto soundIndex = sampler->getNumSounds() - 1;
+            sampler->setSoundParams (soundIndex, sample.midiNote, sample.midiNote, sample.midiNote);
+            sampler->setSoundOpenEnded (soundIndex, true);  // drum hits ring out after MIDI note-off
+        }
+        sampler->flushPendingUpdates();
+        return Result::ok();
     }
 
     bool isValidTime (double t)    { return std::isfinite (t) && t >= 0.0; }
@@ -995,7 +1440,7 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
 //==============================================================================
 // Instrument tracks and MIDI (M3)
 
-Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name, bool drums)
+Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name)
 {
     auto& edit = *impl->edit;
     auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
@@ -1010,25 +1455,10 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const
     auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
     if (synth != nullptr)
     {
-        // Fresh instruments start quickly so short MIDI notes retain their
-        // attacks. Existing projects keep the parameter values in their saved
-        // 4OSC state. A drum track plays only noise on the first oscillator.
-        if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get()))
-        {
-            // Set through the parameters so the values also reach the synth
-            // at once (the cached values alone sync later, on the message thread).
-            fourOsc->ampAttack->setParameter (0.002f, juce::sendNotificationSync);
-            fourOsc->ampRelease->setParameter (drums ? 0.02f : 0.06f, juce::sendNotificationSync);
-            if (drums)
-            {
-                fourOsc->ampDecay->setParameter (0.08f, juce::sendNotificationSync);
-                fourOsc->ampSustain->setParameter (0.0f, juce::sendNotificationSync);
-                fourOsc->oscParams[0]->waveShapeValue = (int) te::Oscillator::noise;
-                for (int i = 1; i < fourOsc->oscParams.size(); ++i)
-                    fourOsc->oscParams[i]->waveShapeValue = (int) te::Oscillator::none;
-            }
-        }
         track->pluginList.insertPlugin (synth, 0, nullptr);
+        track->state.setProperty (instrumentPresetProperty, "piano", nullptr);
+        if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get()))
+            applyFourOscPreset (*fourOsc, InstrumentPreset::piano);
     }
     impl->clearEngineUndoHistory();
 
@@ -1050,6 +1480,65 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 {
     auto* track = findAudioTrack (*impl->edit, id);
     return track != nullptr && hasSynth (*track);
+}
+
+Result EditSession::setInstrumentPreset (TrackId id, InstrumentPreset preset)
+{
+    if (isRecording())
+        return Result::fail ("Stop recording first");
+    if (! parseInstrumentPreset (instrumentPresetId (preset)))
+        return Result::fail ("Unknown built-in instrument");
+
+    auto& edit = *impl->edit;
+    auto* track = findAudioTrack (edit, id);
+    if (track == nullptr || ! hasSynth (*track))
+        return Result::fail ("Choose an instrument track first");
+
+    stopNotePreview();
+
+    auto* current = findInstrumentPlugin (*track);
+    if (current == nullptr)
+        return Result::fail ("The track's instrument is missing");
+    te::Plugin::Ptr keepCurrentAlive (current);
+
+    if (preset == InstrumentPreset::drumKit)
+    {
+        if (dynamic_cast<te::SamplerPlugin*> (current) == nullptr)
+        {
+            te::Plugin::Ptr samplerPlugin;
+            if (auto r = prepareSampler (edit, samplerPlugin); r.failed())
+                return r;
+
+            auto* sampler = dynamic_cast<te::SamplerPlugin*> (samplerPlugin.get());
+            if (sampler == nullptr)
+                return Result::fail ("Could not create the built-in Drum Kit sampler");
+            if (track->pluginList.insertPlugin (samplerPlugin, 0, nullptr) == nullptr)
+                return Result::fail ("Could not add the built-in Drum Kit sampler");
+            current->deleteFromParent();
+        }
+    }
+    else if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (current))
+    {
+        applyFourOscPreset (*fourOsc, preset);
+    }
+    else
+    {
+        auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
+        auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get());
+        if (fourOsc == nullptr)
+            return Result::fail ("Could not create the built-in 4OSC instrument");
+        applyFourOscPreset (*fourOsc, preset);
+        if (track->pluginList.insertPlugin (synth, 0, nullptr) == nullptr)
+            return Result::fail ("Could not add the built-in 4OSC instrument");
+        current->deleteFromParent();
+    }
+
+    const auto idText = instrumentPresetId (preset);
+    track->state.setProperty (instrumentPresetProperty,
+                              juce::String::fromUTF8 (idText.data(), (int) idText.size()), nullptr);
+    edit.flushState();
+    impl->clearEngineUndoHistory();
+    return Result::ok();
 }
 
 //==============================================================================

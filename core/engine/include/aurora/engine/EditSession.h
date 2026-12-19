@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aurora::engine
@@ -24,6 +25,24 @@ using ClipId = std::uint64_t;
 
 /** Identifies a track in the Edit (Tracktion's EditItemID as a plain number). 0 = none. */
 using TrackId = std::uint64_t;
+
+/** Built-in sounds available on MIDI tracks. Drum Kit uses Tracktion's sampler
+    with short, procedurally generated WAV files; the other presets use 4OSC. */
+enum class InstrumentPreset
+{
+    piano,
+    electricPiano,
+    bass,
+    pad,
+    lead,
+    pluck,
+    drumKit
+};
+
+/** Display name and stable command value for a built-in instrument preset. */
+const char* instrumentPresetName (InstrumentPreset) noexcept;
+std::string_view instrumentPresetId (InstrumentPreset) noexcept;
+std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view);
 
 /** One audio track, top to bottom, as the UI and tests see it. */
 struct AudioTrackInfo
@@ -37,6 +56,7 @@ struct AudioTrackInfo
     float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
     bool bus = false;                ///< M4e: a bus: no clips, other tracks can send their sound to it
     TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
+    std::string instrumentPreset;     ///< Empty on non-instrument tracks; otherwise the selected built-in preset
 };
 
 /** Current output level of a track (or the master), for meters. */
@@ -349,10 +369,15 @@ public:
 
     /** Like insertAudioTrack(), with AURORA's built-in synth on it (Tracktion's
         4OSC plugin, part of Tracktion Engine), so MIDI clips on it make sound. */
-    core::Result insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name = {}, bool drums = false);
+    core::Result insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name = {});
 
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
+
+    /** Applies a built-in preset to an instrument track. For non-drum presets,
+        Tracktion 4OSC parameters are changed through their automatable
+        parameters so offline rendering uses the new values. */
+    core::Result setInstrumentPreset (TrackId, InstrumentPreset);
 
     //==============================================================================
     // Buses and routing (M4e; changed by AddTrackCommand(bus) and SetTrackOutputCommand only)

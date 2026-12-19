@@ -96,6 +96,11 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     auto& arrange = view.getWorkspaces().getArrangeView();
     arrange.onAddTrack = [this] { (void) addTrack(); };
     arrange.onAddInstrumentTrack = [this] { (void) addInstrumentTrack(); };
+    arrange.onSetInstrument = [this] (juce::uint64 track, const juce::String& presetName)
+    {
+        if (const auto preset = engine::parseInstrumentPreset (presetName.toStdString()))
+            (void) setInstrument (track, *preset);
+    };
     arrange.onCreateMidiClip = [this] (juce::uint64 track, double seconds) { (void) createMidiClip (track, seconds); };
     arrange.onOpenMidiClip = [this] (juce::uint64 clip) { openMidiClip (clip); };
 
@@ -400,7 +405,8 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.instrument });
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo,
+                                    t.instrument, juce::String::fromUTF8 (t.instrumentPreset.c_str()) });
 
     for (const auto& c : session.getAudioClips())
         content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
@@ -1130,6 +1136,12 @@ core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
 {
     return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::solo, solo),
                                 solo ? "Track soloed" : "Solo off");
+}
+
+core::Result AppController::setInstrument (engine::TrackId id, engine::InstrumentPreset preset)
+{
+    return executeTrackCommand (std::make_unique<engine::SetInstrumentCommand> (session, id, preset),
+                                "Instrument changed to " + juce::String (engine::instrumentPresetName (preset)));
 }
 
 //==============================================================================
@@ -2104,11 +2116,19 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
             break;
 
         const auto name = t.name.empty() ? file.getFileNameWithoutExtension().toStdString() : t.name;
-        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument, name, t.drums);
+        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument, name);
         auto* addRaw = add.get();
         result = document.execute (std::move (add));
         if (result.failed())
             break;
+
+        if (t.channel == 10)
+        {
+            result = document.execute (std::make_unique<engine::SetInstrumentCommand> (
+                session, addRaw->getTrackId(), engine::InstrumentPreset::drumKit));
+            if (result.failed())
+                break;
+        }
 
         double end = 0.0;
         for (const auto& n : t.notes)

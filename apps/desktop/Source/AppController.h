@@ -160,6 +160,7 @@ public:
     core::Result deleteTrack (engine::TrackId);
     core::Result setTrackMute (engine::TrackId, bool muted);
     core::Result setTrackSolo (engine::TrackId, bool solo);
+    core::Result setInstrument (engine::TrackId, engine::InstrumentPreset);
 
     /** MIDI (M3a), each one undo step through its command. */
     core::Result addInstrumentTrack();

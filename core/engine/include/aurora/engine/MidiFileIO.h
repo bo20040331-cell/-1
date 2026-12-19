@@ -16,7 +16,7 @@ namespace aurora::engine
 struct MidiFileTrack
 {
     std::string name;                     ///< UTF-8; empty if the file names none
-    bool drums = false;                    ///< MIDI channel 10 (percussion)
+    int channel = 1;                       ///< MIDI channel 1-16; channel 10 selects Drum Kit on import
     std::vector<MidiNoteInfo> notes;      ///< startBeat in beats from the start of the file
 };
 
@@ -32,7 +32,7 @@ struct MidiFileInfo
 /** Reads a Standard MIDI File (.mid, type 0 or 1). Every track (and, in a
     type 0 file, every channel) with notes becomes one MidiFileTrack. Tempo
     events from every track are applied before note positions are converted to
-    beats at the file's first tempo. Channel 10 tracks are marked as drums.
+    beats at the file's first tempo. The source MIDI channel is retained for import.
     Fails on files that are not MIDI, use SMPTE time or have no notes. Plain
     JUCE: no project change. */
 core::Result readMidiFile (const juce::File&, std::vector<MidiFileTrack>& tracks, MidiFileInfo* info = nullptr);

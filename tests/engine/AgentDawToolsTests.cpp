@@ -65,7 +65,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 9);
+    CHECK (specs.size() == 10);
 
     for (const auto* spec : specs)
     {
@@ -75,6 +75,22 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 
     CHECK_FALSE (p.tools.find ("get_project")->spec.modifiesProject);
     CHECK (p.tools.find ("set_track_mute")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_instrument")->spec.modifiesProject);
+}
+
+TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    REQUIRE (p.run ("set track 1 to bass").succeeded);
+    REQUIRE (p.session.getAudioTracks().size() == 1);
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
+    CHECK (p.document.getCommandBus().getUndoDescription().find ("Set Instrument") == 0);
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Piano");
+    REQUIRE (p.document.getCommandBus().redo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
 }
 
 TEST_CASE ("DAW tools: one sentence becomes one undoable change", "[engine][agent]")
@@ -129,7 +145,9 @@ TEST_CASE ("DAW tools: get_project describes the project", "[engine][agent]")
     CHECK (j["tracks"][0]["track"] == 1);
     CHECK (j["tracks"][0]["name"] == "Track 1");
     CHECK (j["tracks"][0]["kind"] == "audio");
+    CHECK (j["tracks"][0]["instrument"] == "");
     CHECK (j["tracks"][1]["kind"] == "instrument");
+    CHECK (j["tracks"][1]["instrument"] == "Piano");
     CHECK (j["tracks"][1]["solo"] == true);
     CHECK (j["tracks"][1]["midi_clips"] == 0);
 }

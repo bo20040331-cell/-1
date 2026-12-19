@@ -19,7 +19,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
     auto sameTrack = [] (const Track& a, const Track& b)
     {
         return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
-            && a.instrument == b.instrument;
+            && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
     {
@@ -136,6 +136,28 @@ public:
 
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
+
+        instrumentBox.addItem ("Piano", 1);
+        instrumentBox.addItem ("Electric Piano", 2);
+        instrumentBox.addItem ("Bass", 3);
+        instrumentBox.addItem ("Pad", 4);
+        instrumentBox.addItem ("Lead", 5);
+        instrumentBox.addItem ("Pluck", 6);
+        instrumentBox.addItem ("Drum Kit", 7);
+        instrumentBox.setWantsKeyboardFocus (false);
+        instrumentBox.setTooltip ("Choose this MIDI track's built-in instrument");
+        instrumentBox.onChange = [this]
+        {
+            const auto id = track.trackId;
+            const auto preset = instrumentBox.getText();
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ArrangeView> (&owner), id, preset]
+            {
+                if (safe != nullptr && safe->onSetInstrument)
+                    safe->onSetInstrument (id, preset);
+            });
+        };
+        addAndMakeVisible (instrumentBox);
+        instrumentBox.setVisible (false);
         // Deleting rebuilds the headers, which may destroy this one: do it after the click has finished.
         deleteButton.onClick = [this]
         {
@@ -152,6 +174,17 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        instrumentBox.setVisible (t.instrument);
+        int presetId = 1;
+        const auto preset = t.instrumentPreset.toLowerCase();
+        if (preset == "electric piano") presetId = 2;
+        else if (preset == "bass") presetId = 3;
+        else if (preset == "pad") presetId = 4;
+        else if (preset == "lead") presetId = 5;
+        else if (preset == "pluck") presetId = 6;
+        else if (preset == "drum kit") presetId = 7;
+        instrumentBox.setSelectedId (presetId, juce::dontSendNotification);
+        resized();
         repaint();
     }
 
@@ -166,18 +199,17 @@ public:
         g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
         g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
 
-        if (track.instrument)
-        {
-            g.setColour (midiNoteColour);
-            g.setFont (juce::FontOptions (11.0f));
-            g.drawText ("SYNTH", nameArea, juce::Justification::centredRight, false);
-        }
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced (10, 8);
-        nameArea = area.removeFromTop (22);
+        auto title = area.removeFromTop (22);
+        if (track.instrument)
+            instrumentBox.setBounds (title.removeFromRight (108).reduced (0, 1));
+        else
+            instrumentBox.setBounds (0, 0, 0, 0);
+        nameArea = title;
         area.removeFromTop (6);
         auto buttons = area.removeFromTop (26);
         muteButton.setBounds (buttons.removeFromLeft (32));
@@ -203,6 +235,7 @@ public:
         });
     }
 
+    juce::ComboBox instrumentBox;
     juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
 
 private:

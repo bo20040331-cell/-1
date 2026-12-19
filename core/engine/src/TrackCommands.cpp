@@ -26,8 +26,8 @@ namespace
 }
 
 //==============================================================================
-AddTrackCommand::AddTrackCommand (EditSession& s, int i, TrackKind k, std::string name, bool isDrums)
-    : session (s), index (i), kind (k), instrumentName (std::move (name)), drums (isDrums)
+AddTrackCommand::AddTrackCommand (EditSession& s, int i, TrackKind k, std::string name)
+    : session (s), index (i), kind (k), instrumentName (std::move (name))
 {
 }
 
@@ -42,7 +42,7 @@ Result AddTrackCommand::apply()
         return session.restoreTrack (added);   // redo: the same track
 
     const auto position = index < 0 ? session.getNumAudioTracks() : index;
-    if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId, instrumentName, drums)
+    if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId, instrumentName)
                : kind == TrackKind::bus        ? session.insertBusTrack (position, trackId)
                                                : session.insertAudioTrack (position, trackId);
         r.failed())
@@ -178,6 +178,45 @@ Result SetTrackFlagCommand::apply()
 void SetTrackFlagCommand::revert()
 {
     (void) set (wasOn);
+}
+
+//==============================================================================
+SetInstrumentCommand::SetInstrumentCommand (EditSession& s, TrackId id, InstrumentPreset p)
+    : session (s), trackId (id), preset (p)
+{
+}
+
+std::string SetInstrumentCommand::getDescription() const
+{
+    return std::string ("Set Instrument to ") + instrumentPresetName (preset);
+}
+
+Result SetInstrumentCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (! session.isInstrumentTrack (trackId))
+        return Result::fail ("Choose an instrument track first");
+    if (! parseInstrumentPreset (instrumentPresetId (preset)))
+        return Result::fail ("Unknown built-in instrument");
+    return Result::ok();
+}
+
+Result SetInstrumentCommand::apply()
+{
+    if (previous.isEmpty())
+        previous = session.snapshotTrack (trackId);
+    if (previous.isEmpty())
+        return Result::fail ("The track no longer exists");
+    return session.setInstrumentPreset (trackId, preset);
+}
+
+void SetInstrumentCommand::revert()
+{
+    if (previous.isEmpty())
+        return;
+    (void) session.removeTrack (trackId);
+    (void) session.restoreTrack (previous);
 }
 
 } // namespace aurora::engine

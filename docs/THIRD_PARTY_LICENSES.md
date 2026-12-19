@@ -9,7 +9,7 @@
 | 套件 | 版本（鎖定） | 授權 | 用途 | 隨程式散布 | 與 AGPL-3.0 相容 |
 |---|---|---|---|---|---|
 | [JUCE](https://github.com/juce-framework/JUCE) | commit `19edd538429c93d277bf95b55aaa7e3eb545f951`（8.0.6 之後的 develop，2025-02-03） | AGPLv3（或商業授權） | 音訊、GUI、平台抽象 | 是（靜態連結） | 是 |
-| [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) | `v3.2.0` | GPLv3 或更新版本（或商業授權） | DAW 引擎；M3a 起也用它內建的 4OSC 合成器當樂器音軌的音源（程式碼產生聲音，不含取樣檔） | 是（靜態連結） | 是（GPLv3 與 AGPLv3 可依第 13 條結合） |
+| [Tracktion Engine](https://github.com/Tracktion/tracktion_engine) | `v3.2.0` | GPLv3 或更新版本（或商業授權） | DAW 引擎；內建 4OSC 與 SamplerPlugin 提供樂器音源。Drum Kit WAV 由 AURORA 執行時程式合成，存入專案 `.aurora/audio/`；沒有新增第三方音訊素材 | 是（靜態連結） | 是（GPLv3 與 AGPLv3 可依第 13 條結合） |
 | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | 讀寫 project.json（core/project）；AI 助手的工具參數、計畫與 MCP 訊息（core/agent、aurora-mcp） | 是（只有標頭檔，編譯進程式） | 是 |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp)（含 ggml） | `b13154`（commit `648018d44f316df00e5f3287ef29b25b9bd21491`） | MIT | AI 助手的本機小模型（M6d，`core/agent/llm`）：載入 GGUF 模型、以文法限制輸出成計畫 JSON。只連結 `llama`／`ggml` 函式庫，不含 llama.cpp 的工具程式、伺服器與 OpenSSL | 是（靜態連結；可用 `-DAURORA_WITH_LOCAL_LLM=OFF` 關閉） | 是 |
 | [Catch2](https://github.com/catchorg/Catch2) | `v3.16.1` | BSL-1.0 | 單元測試 | 否（只用於測試） | 是 |
