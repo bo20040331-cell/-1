@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/engine/TrackCommands.h"
 
+#include <utility>
+
 namespace aurora::engine
 {
 
@@ -24,7 +26,10 @@ namespace
 }
 
 //==============================================================================
-AddTrackCommand::AddTrackCommand (EditSession& s, int i, TrackKind k) : session (s), index (i), kind (k) {}
+AddTrackCommand::AddTrackCommand (EditSession& s, int i, TrackKind k, std::string name, bool isDrums)
+    : session (s), index (i), kind (k), instrumentName (std::move (name)), drums (isDrums)
+{
+}
 
 Result AddTrackCommand::validate() const
 {
@@ -37,7 +42,7 @@ Result AddTrackCommand::apply()
         return session.restoreTrack (added);   // redo: the same track
 
     const auto position = index < 0 ? session.getNumAudioTracks() : index;
-    if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId)
+    if (auto r = kind == TrackKind::instrument ? session.insertInstrumentTrack (position, trackId, instrumentName, drums)
                : kind == TrackKind::bus        ? session.insertBusTrack (position, trackId)
                                                : session.insertAudioTrack (position, trackId);
         r.failed())

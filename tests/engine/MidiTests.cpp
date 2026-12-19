@@ -216,6 +216,7 @@ TEST_CASE ("Notes on an instrument track make sound at their pitch, only while t
 
     // A4 (440 Hz) for beats 2-4, i.e. 1 s to 2 s at 120 BPM.
     REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (69, 2.0, 2.0) })).wasOk());
+    CHECK (session.measureOutputPeak (1.0, 1.01) > 0.05f);   // 2 ms attack: audible in the first 10 ms
     CHECK (session.measureOutputPeak (1.2, 1.8) > 0.05f);
     CHECK (session.measureOutputPeak (0.0, 0.9) < 0.001f);   // before the note
     CHECK (session.measureOutputPeak (2.6, 3.8) < 0.001f);   // after it has faded out
@@ -236,6 +237,25 @@ TEST_CASE ("Notes on an instrument track make sound at their pitch, only while t
     REQUIRE (bus.undo().wasOk());
     CHECK (notesOf (session, clip).empty());
     CHECK (session.measureOutputPeak (1.2, 1.8) < 0.001f);
+}
+
+TEST_CASE ("Imported drum instruments use short noise hits", "[engine][midi][render]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument, "Kit Drums", true);
+    auto* raw = add.get();
+    REQUIRE (bus.execute (std::move (add)).wasOk());
+    const auto track = raw->getTrackId();
+    REQUIRE (session.isInstrumentTrack (track));
+    REQUIRE (session.getAudioTracks().back().name == "Kit Drums");
+
+    const auto clip = createClip (session, bus, track, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip,
+                          std::vector { note (36, 0.0, 0.5), note (42, 2.0, 0.25) })).wasOk());
+    CHECK (session.measureOutputPeak (0.005, 0.015) > 0.005f);
+    CHECK (session.measureOutputPeak (0.25, 0.35) < 0.001f);   // the first hit has decayed before its MIDI note-off
+    CHECK (session.measureOutputPeak (1.005, 1.015) > 0.005f);
 }
 
 TEST_CASE ("MIDI clips move, trim, split and delete with the clip commands", "[engine][midi][commands]")
@@ -514,6 +534,69 @@ TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][fi
     CHECK (engine::readMidiFile (temp.folder.getChildFile ("missing.mid"), tracks).failed());
 }
 
+TEST_CASE ("MIDI import reads tempo maps, meter, PPQ resolutions and channel-10 drums", "[engine][midi][file]")
+{
+    TempFolder temp;
+    const auto file = temp.folder.getChildFile ("tempo-map.mid");
+
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (480);
+    juce::MidiMessageSequence conductor, melody, drums;
+    conductor.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0);       // 120 BPM
+    conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (3, 4), 0);
+    melody.addEvent (juce::MidiMessage::textMetaEvent (3, "Lead"), 0);
+    melody.addEvent (juce::MidiMessage::tempoMetaEvent (1000000), 480);       // tempo map events may be on any track
+    melody.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 90), 0);
+    melody.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+    melody.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 80), 480);
+    melody.addEvent (juce::MidiMessage::noteOff (1, 62), 960);
+    drums.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 100), 0);
+    drums.addEvent (juce::MidiMessage::noteOff (10, 36), 240);
+    midi.addTrack (conductor);
+    midi.addTrack (melody);
+    midi.addTrack (drums);
+    {
+        juce::FileOutputStream out (file);
+        REQUIRE (out.openedOk());
+        REQUIRE (midi.writeTo (out, 1));
+    }
+
+    std::vector<engine::MidiFileTrack> tracks;
+    engine::MidiFileInfo info;
+    REQUIRE (engine::readMidiFile (file, tracks, &info).wasOk());
+    CHECK (info.firstTempoBpm == Catch::Approx (120.0).margin (0.01));
+    CHECK (info.tempoChangeCount == 1);
+    CHECK (info.timeSignatureNumerator == 3);
+    CHECK (info.timeSignatureDenominator == 4);
+    REQUIRE (tracks.size() == 2);
+    CHECK_FALSE (tracks[0].drums);
+    REQUIRE (tracks[0].notes.size() == 2);
+    CHECK (tracks[0].notes[0] == note (60, 0.0, 1.0, 90));
+    CHECK (tracks[0].notes[1] == note (62, 1.0, 2.0, 80));
+    CHECK (tracks[1].drums);
+    CHECK (tracks[1].name.find ("Drums") != std::string::npos);
+    CHECK (tracks[1].notes == std::vector { note (36, 0.0, 0.5, 100) });
+
+    for (const int ppq : { 96, 480, 960 })
+    {
+        juce::MidiFile atResolution;
+        atResolution.setTicksPerQuarterNote (ppq);
+        juce::MidiMessageSequence sequence;
+        sequence.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 75), ppq / 2);
+        sequence.addEvent (juce::MidiMessage::noteOff (1, 64), ppq * 3 / 2);
+        atResolution.addTrack (sequence);
+        const auto resolutionFile = temp.folder.getChildFile ("ppq-" + juce::String (ppq) + ".mid");
+        {
+            juce::FileOutputStream out (resolutionFile);
+            REQUIRE (out.openedOk());
+            REQUIRE (atResolution.writeTo (out, 0));
+        }
+        REQUIRE (engine::readMidiFile (resolutionFile, tracks).wasOk());
+        REQUIRE (tracks.size() == 1);
+        CHECK (tracks[0].notes == std::vector { note (64, 0.5, 1.0, 75) });
+    }
+}
+
 TEST_CASE ("Exported MIDI has each instrument track's played notes at their project positions", "[engine][midi][file]")
 {
     TempFolder temp;
@@ -554,7 +637,7 @@ TEST_CASE ("Exported MIDI has each instrument track's played notes at their proj
         REQUIRE (otherBus.execute (std::make_unique<engine::AddNotesCommand> (other, clip, t.notes)).wasOk());
     }
     CHECK (other.measureOutputPeak (2.05, 2.4) > 0.05f);   // beat 4.1-4.8: the C
-    CHECK (other.measureOutputPeak (0.3, 0.7) > 0.05f);    // the pad note
+    CHECK (other.measureOutputPeak (0.3, 0.7) > 0.02f);    // the pad note (velocity 50)
 
     // Nothing to export.
     engine::EditSession empty (getHost());

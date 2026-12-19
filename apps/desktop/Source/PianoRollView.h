@@ -107,6 +107,7 @@ public:
     /** The note grid and the velocity lane (coordinates as xToBeat/pitchToY),
         so the smoke test can drive them with real mouse gestures. */
     juce::Component& getGridComponent() noexcept;
+    juce::Component& getKeyboardComponent() noexcept;
     juce::Component& getVelocityComponent() noexcept;
 
     void resized() override;

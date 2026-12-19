@@ -12,6 +12,7 @@
 #include "aurora/agent/RuleBasedIntentParser.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
+#include "aurora/engine/AudioFileDecoding.h"
 #include "aurora/engine/AutomationCommands.h"
 #include "aurora/engine/EffectCommands.h"
 #include "aurora/engine/MidiCommands.h"
@@ -268,10 +269,78 @@ private:
     std::function<void (engine::PluginScanResult)> onDone;
 };
 
+class AppController::Mp3DecodeThread final : public juce::Thread
+{
+public:
+    Mp3DecodeThread (juce::StringArray files, juce::File destination,
+                     std::function<void (juce::StringArray, juce::String)> done)
+        : Thread ("AURORA MP3 decode"), sources (std::move (files)), outputFolder (std::move (destination)), onDone (std::move (done))
+    {
+    }
+
+    ~Mp3DecodeThread() override
+    {
+        requestStop();
+        stopThread (-1);
+        if (! keepOutputs)
+            for (const auto& file : convertedFiles)
+                file.deleteFile();
+    }
+
+    void preserveOutputs() noexcept   { keepOutputs = true; }
+
+    void requestStop()
+    {
+        cancelRequested.store (true, std::memory_order_relaxed);
+        signalThreadShouldExit();
+    }
+
+    void run() override
+    {
+        auto paths = sources;
+        juce::String error;
+        for (int i = 0; i < sources.size(); ++i)
+        {
+            if (threadShouldExit())
+            {
+                error = "Audio decoding was cancelled";
+                break;
+            }
+
+            const juce::File source (sources[i]);
+            if (! source.hasFileExtension ("mp3"))
+                continue;
+
+            juce::File decoded;
+            const auto result = engine::convertMp3ToWav (source, outputFolder, decoded, &cancelRequested);
+            if (result.failed())
+            {
+                error = juce::String::fromUTF8 (result.getError().c_str());
+                break;
+            }
+            paths.set (i, decoded.getFullPathName());
+            convertedFiles.push_back (decoded);
+        }
+
+        onDone (std::move (paths), std::move (error));
+    }
+
+private:
+    juce::StringArray sources;
+    juce::File outputFolder;
+    std::function<void (juce::StringArray, juce::String)> onDone;
+    std::vector<juce::File> convertedFiles;
+    std::atomic<bool> cancelRequested { false };
+    bool keepOutputs = false;
+};
+
 AppController::~AppController()
 {
-    *alive = false;
+    alive->store (false, std::memory_order_relaxed);
     pluginScan.reset();   // stops a running scan first
+    if (mp3DecodeThread != nullptr)
+        mp3DecodeThread->requestStop();
+    mp3DecodeThread.reset();
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
     if (aiThinkingCancel != nullptr)
@@ -1176,8 +1245,20 @@ void AppController::previewNote (int pitch, int velocity)
 {
     if (session.isRecording())
         return;
+
+    auto trackId = engine::TrackId {};
     if (const auto clip = session.findMidiClip (openMidiClipId))
-        (void) session.startNotePreview (clip->trackId, pitch, velocity);
+        trackId = clip->trackId;
+    else
+        for (const auto& track : session.getAudioTracks())
+            if (track.instrument)
+            {
+                trackId = track.trackId;
+                break;
+            }
+
+    if (trackId != 0)
+        (void) session.startNotePreview (trackId, pitch, velocity);
 }
 
 void AppController::stopNotePreview()
@@ -1277,10 +1358,89 @@ core::Result AppController::importFiles (const juce::StringArray& paths, engine:
     if (session.isRecording())
         return executeTrackCommand ({}, {});   // reports "stop recording first"
 
+    juce::String dropReason;
+    if (track != 0)
+        for (const auto& target : session.getAudioTracks())
+            if (target.trackId == track && (target.instrument || target.bus))
+            {
+                dropReason = target.instrument
+                    ? "Audio was dropped on an instrument track. A new audio track was created because instrument tracks play MIDI."
+                    : "Audio was dropped on a bus. A new audio track was created because buses are routing destinations.";
+                track = 0;
+                break;
+            }
+
+    bool containsMp3 = false;
+    juce::String firstMp3Name;
+    for (const auto& path : paths)
+        if (juce::File (path).hasFileExtension ("mp3"))
+        {
+            containsMp3 = true;
+            if (firstMp3Name.isEmpty())
+                firstMp3Name = juce::File (path).getFileName();
+        }
+
+    if (containsMp3)
+    {
+        if (mp3DecodeThread != nullptr)
+        {
+            const auto error = core::Result::fail ("An audio file is already being decoded");
+            view.showStatusMessage (juce::String::fromUTF8 (error.getError().c_str()), true);
+            return error;
+        }
+
+        endMasterVolumeDrag();
+        const auto generation = projectGeneration;
+        const auto completionMessage = ! dropReason.isEmpty() ? dropReason
+            : paths.size() == 1 ? "Imported " + firstMp3Name + " as WAV"
+                                : "Imported " + juce::String (paths.size()) + " audio files";
+        view.showStatusMessage ("Decoding " + firstMp3Name + "…");
+        mp3DecodeThread = std::make_unique<Mp3DecodeThread> (
+            paths, session.getRecordingFolder(),
+            [this, token = alive, generation, track, start, completionMessage] (juce::StringArray decodedPaths, juce::String error)
+            {
+                juce::MessageManager::callAsync (
+                    [this, token, generation, track, start, completionMessage,
+                     decodedPaths = std::move (decodedPaths), error = std::move (error)] () mutable
+                    {
+                        if (! token->load (std::memory_order_relaxed))
+                            return;
+
+                        auto completedThread = std::move (mp3DecodeThread);
+                        if (generation != projectGeneration)
+                            return;   // project changed during decoding; discard the generated WAVs
+
+                        if (error.isNotEmpty())
+                        {
+                            view.showStatusMessage (error, true);
+                            return;
+                        }
+
+                        const auto result = importFilesNow (decodedPaths, track, start, completionMessage);
+                        if (result.wasOk() && completedThread != nullptr)
+                            completedThread->preserveOutputs();
+                    });
+            });
+        mp3DecodeThread->startThread();
+        return core::Result::ok();
+    }
+
+    return importFilesNow (paths, track, start, dropReason);
+}
+
+core::Result AppController::importFilesNow (const juce::StringArray& paths, engine::TrackId track, double start,
+                                             const juce::String& successMessage)
+{
+    if (paths.isEmpty())
+        return core::Result::ok();
+    if (session.isRecording())
+        return executeTrackCommand ({}, {});   // reports "stop recording first"
+
     endMasterVolumeDrag();
     auto& bus = document.getCommandBus();
     auto result = bus.beginTransaction (paths.size() == 1 ? "Import Audio \"" + juce::File (paths[0]).getFileName().toStdString() + "\""
                                                           : std::string ("Import Audio"));
+    const bool opened = result.wasOk();
     auto position = std::max (0.0, start);
 
     for (const auto& path : paths)
@@ -1300,12 +1460,13 @@ core::Result AppController::importFiles (const juce::StringArray& paths, engine:
 
     if (result.wasOk())
         result = bus.commitTransaction();
-    else if (bus.isInTransaction())
+    else if (opened && bus.isInTransaction())
         bus.rollbackTransaction();
 
     refreshViews();
-    reportResult (result, paths.size() == 1 ? "Imported " + juce::File (paths[0]).getFileName()
-                                            : "Imported " + juce::String (paths.size()) + " files");
+    reportResult (result, successMessage.isNotEmpty() ? successMessage
+                                                      : paths.size() == 1 ? "Imported " + juce::File (paths[0]).getFileName()
+                                                                          : "Imported " + juce::String (paths.size()) + " files");
     return result;
 }
 
@@ -1690,7 +1851,7 @@ void AppController::startPluginScan()
     {
         juce::MessageManager::callAsync ([this, token, r]
         {
-            if (! *token)
+            if (! token->load (std::memory_order_relaxed))
                 return;
             pluginScan.reset();
             finishPluginScan (r);
@@ -1905,28 +2066,45 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
         return executeTrackCommand ({}, {});   // reports "stop recording first"
 
     std::vector<engine::MidiFileTrack> tracks;
-    if (auto r = engine::readMidiFile (file, tracks); r.failed())
+    engine::MidiFileInfo fileInfo;
+    if (auto r = engine::readMidiFile (file, tracks, &fileInfo); r.failed())
     {
         reportResult (r, {});
         return r;
     }
 
     endMasterVolumeDrag();
-    const auto& sig = document.getSettings().timeSignature;
-    const auto barBeats = sig.numerator * 4.0 / std::max (1, sig.denominator);
-    const auto startBeat = std::floor (std::max (0.0, session.secondsToBeats (std::max (0.0, startSeconds))) / barBeats + 1.0e-9) * barBeats;
+    const bool hasExistingContent = ! session.getAudioClips().empty() || ! session.getMidiClips().empty();
+    const auto projectTempoBeforeImport = document.getSettings().tempoBpm;
+    const auto noteBeatScale = hasExistingContent ? projectTempoBeforeImport / fileInfo.firstTempoBpm : 1.0;
 
     auto& bus = document.getCommandBus();
     auto result = bus.beginTransaction ("Import MIDI \"" + file.getFileName().toStdString() + "\"");
     const bool opened = result.wasOk();   // only roll back a transaction this import opened
     engine::ClipId firstClip = 0;
 
+    if (result.wasOk() && ! hasExistingContent)
+    {
+        result = document.execute (std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(),
+                                                                                fileInfo.firstTempoBpm));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<project::SetTimeSignatureCommand> (
+                document.getSettingsForCommands(),
+                project::TimeSignature { fileInfo.timeSignatureNumerator, fileInfo.timeSignatureDenominator }));
+    }
+
+    const auto& sig = document.getSettings().timeSignature;
+    const auto barBeats = sig.numerator * 4.0 / std::max (1, sig.denominator);
+    const auto tempoForPosition = hasExistingContent ? projectTempoBeforeImport : fileInfo.firstTempoBpm;
+    const auto startBeat = std::floor (std::max (0.0, startSeconds) * tempoForPosition / 60.0 / barBeats + 1.0e-9) * barBeats;
+
     for (const auto& t : tracks)
     {
         if (result.failed())
             break;
 
-        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+        const auto name = t.name.empty() ? file.getFileNameWithoutExtension().toStdString() : t.name;
+        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument, name, t.drums);
         auto* addRaw = add.get();
         result = document.execute (std::move (add));
         if (result.failed())
@@ -1934,15 +2112,23 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
 
         double end = 0.0;
         for (const auto& n : t.notes)
-            end = std::max (end, n.startBeat + n.lengthBeats);
+            end = std::max (end, (n.startBeat + n.lengthBeats) * noteBeatScale);
         const auto length = std::max (1.0, std::ceil (end / barBeats - 1.0e-9)) * barBeats;
 
-        const auto name = t.name.empty() ? file.getFileNameWithoutExtension().toStdString() : t.name;
         auto create = std::make_unique<engine::CreateMidiClipCommand> (session, addRaw->getTrackId(), startBeat, length, name);
         auto* createRaw = create.get();
         result = document.execute (std::move (create));
         if (result.wasOk())
-            result = document.execute (std::make_unique<engine::AddNotesCommand> (session, createRaw->getClipId(), t.notes));
+        {
+            auto notes = t.notes;
+            if (noteBeatScale != 1.0)
+                for (auto& n : notes)
+                {
+                    n.startBeat *= noteBeatScale;
+                    n.lengthBeats *= noteBeatScale;
+                }
+            result = document.execute (std::make_unique<engine::AddNotesCommand> (session, createRaw->getClipId(), std::move (notes)));
+        }
         if (result.wasOk() && firstClip == 0)
             firstClip = createRaw->getClipId();
     }
@@ -1956,8 +2142,23 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
         openMidiClipId = firstClip;
 
     refreshViews();
-    reportResult (result, "Imported " + file.getFileName() + " (" + juce::String ((int) tracks.size())
-                              + (tracks.size() == 1 ? " track)" : " tracks)"));
+    auto successMessage = "Imported " + file.getFileName() + " (" + juce::String ((int) tracks.size())
+                        + (tracks.size() == 1 ? " track)" : " tracks)");
+    if (result.wasOk())
+    {
+        const auto usedTempo = hasExistingContent ? projectTempoBeforeImport : fileInfo.firstTempoBpm;
+        successMessage += " at " + juce::String (usedTempo, 1) + " BPM";
+        if (hasExistingContent)
+            successMessage += " (note timing scaled from " + juce::String (fileInfo.firstTempoBpm, 1) + " BPM)";
+        else
+            successMessage += "; project tempo and time signature set to "
+                           + juce::String (fileInfo.firstTempoBpm, 1) + " BPM, "
+                           + juce::String (fileInfo.timeSignatureNumerator) + "/"
+                           + juce::String (fileInfo.timeSignatureDenominator);
+        if (fileInfo.tempoChangeCount > 0)
+            successMessage += ". File changes tempo; notes were placed at their original times";
+    }
+    reportResult (result, successMessage);
     return result;
 }
 
@@ -2146,6 +2347,10 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void AppController::afterProjectReplaced()
 {
+    ++projectGeneration;
+    if (mp3DecodeThread != nullptr)
+        mp3DecodeThread->requestStop();
+
     // ProjectDocument has already replaced the Edit's content (cleared or loaded).
     session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
@@ -2159,16 +2364,16 @@ void AppController::afterProjectReplaced()
 
 core::Result AppController::importAudioFile (const juce::File& file)
 {
-    const auto result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, file));
-    refreshViews();
-    return result;
+    juce::StringArray paths;
+    paths.add (file.getFullPathName());
+    return importFiles (paths, 0, 0.0);
 }
 
 void AppController::importAudioWithChooser()
 {
     fileChooser = std::make_unique<juce::FileChooser> ("Import audio file",
                                                        juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                       "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+                                                       "*.wav;*.mp3;*.aif;*.aiff;*.flac;*.ogg");
 
     fileChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& chooser)
@@ -2177,7 +2382,7 @@ void AppController::importAudioWithChooser()
         if (file == juce::File())
             return;   // cancelled
 
-        reportResult (importAudioFile (file), "Imported " + file.getFileName());
+        (void) importAudioFile (file);   // reports its own result; MP3 decoding is asynchronous
     });
 }
 
@@ -2424,7 +2629,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
             break;
         case importAudio:
-            info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
+            info.setInfo ("Import Audio...", "Add an audio file (WAV, MP3, AIFF, FLAC, Ogg) on a new track", "File", 0);
             info.addDefaultKeypress ('i', cmd);
             break;
         case importMidiCommand:

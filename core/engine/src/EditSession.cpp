@@ -995,7 +995,7 @@ Result EditSession::restoreClip (const EditItemSnapshot& snapshot)
 //==============================================================================
 // Instrument tracks and MIDI (M3)
 
-Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
+Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId, const std::string& name, bool drums)
 {
     auto& edit = *impl->edit;
     auto track = edit.insertNewAudioTrack (insertPointForAudioTrack (edit, index), nullptr);
@@ -1009,7 +1009,27 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
     // The synth goes first, before Tracktion's volume and level meter plugins.
     auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
     if (synth != nullptr)
+    {
+        // Fresh instruments start quickly so short MIDI notes retain their
+        // attacks. Existing projects keep the parameter values in their saved
+        // 4OSC state. A drum track plays only noise on the first oscillator.
+        if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get()))
+        {
+            // Set through the parameters so the values also reach the synth
+            // at once (the cached values alone sync later, on the message thread).
+            fourOsc->ampAttack->setParameter (0.002f, juce::sendNotificationSync);
+            fourOsc->ampRelease->setParameter (drums ? 0.02f : 0.06f, juce::sendNotificationSync);
+            if (drums)
+            {
+                fourOsc->ampDecay->setParameter (0.08f, juce::sendNotificationSync);
+                fourOsc->ampSustain->setParameter (0.0f, juce::sendNotificationSync);
+                fourOsc->oscParams[0]->waveShapeValue = (int) te::Oscillator::noise;
+                for (int i = 1; i < fourOsc->oscParams.size(); ++i)
+                    fourOsc->oscParams[i]->waveShapeValue = (int) te::Oscillator::none;
+            }
+        }
         track->pluginList.insertPlugin (synth, 0, nullptr);
+    }
     impl->clearEngineUndoHistory();
 
     if (synth == nullptr)
@@ -1018,6 +1038,9 @@ Result EditSession::insertInstrumentTrack (int index, TrackId& newTrackId)
         impl->clearEngineUndoHistory();
         return Result::fail ("Could not create the built-in synth");
     }
+
+    if (! name.empty())
+        track->setName (juce::String::fromUTF8 (name.c_str()));
 
     newTrackId = track->itemID.getRawID();
     return Result::ok();

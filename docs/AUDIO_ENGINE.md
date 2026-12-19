@@ -15,6 +15,12 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 | `MoveClipCommand`／`TrimClipCommand`／`SplitClipCommand`／`DeleteClipCommand` | 命令名稱 `move_clip`、`trim_clip`、`split_clip`、`delete_clip`（`AudioClipCommands.h`，M2b）。移動（可換音軌）、修剪（聲音留在原時間位置，範圍不得超出檔案）、在片段內部分割、刪除單一片段（音軌保留）。Undo 一律放回執行前的片段快照；分割的 Redo 放回第一次分割後的兩段，所以右半邊 id 不變。錄音中拒絕。`ImportAudioClipCommand` 可指定目標音軌（拖入檔案時），此時只加片段、Undo 只移除片段。 |
 | `AddTrackCommand`／`DeleteTrackCommand`／`SetTrackFlagCommand` | 命令名稱 `add_track`、`delete_track`、`set_track_mute`、`set_track_solo`（`TrackCommands.h`）。新增空音軌（沒有自己的名稱，顯示為「Track 位置」）；刪除音軌連同片段，Undo 放回原位；靜音／獨奏記下原值以便還原。驗證音軌存在。 |
 
+## 音訊匯入與拖放
+
+- File > Import Audio 與 Arrange 拖放都接受 WAV、MP3、AIFF、FLAC、Ogg。MP3 以 JUCE 的 `AudioFormatManager` 在背景執行緒解碼成 24-bit WAV；訊息執行緒收到完成通知後，才以 `ImportAudioClipCommand` 匯入 WAV，因此一次 Undo 會完整移除匯入的軌道與片段。解碼期間狀態列顯示檔名，匯入失敗會顯示原因。
+- 解碼 WAV 存到目前的錄音資料夾：已儲存專案為 `<專案>/audio/`，未儲存專案為「文件/AURORA/Recordings」。保留原檔名主體，若 WAV 已存在則在檔名後加數字；解碼不會覆寫錄音或素材。
+- 音訊拖到樂器軌或 Bus 時，AURORA 會改在新的音訊軌建立片段，並在狀態列說明原因。一般音訊軌仍會沿用原本的目標軌行為。
+
 ## 規則
 
 - **只有訊息（UI）執行緒呼叫 `EditSession`。** Tracktion 在自己的音訊執行緒播放；AURORA 沒有程式在音訊執行緒中執行，也不等待它（AGENTS.md §4）。
