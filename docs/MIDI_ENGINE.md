@@ -1,4 +1,4 @@
-# MIDI 引擎（M3d＋M3e 現況）
+# MIDI 引擎（M3d＋M3e＋M3f 現況）
 
 MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURORA 只在 `core/engine` 包一層，介面不出現 Tracktion 型別（AGENTS.md §12）。
 
@@ -46,6 +46,18 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 - `writeMidiFile`：輸出 type 1 檔：第一軌是 Tempo 與拍號，之後每個有音符的樂器音軌一軌（軌名＝音軌名）；Drum Kit 寫入 MIDI channel 10，其餘音色寫入 channel 1。只輸出片段實際播放的部分（在片段內容起點之前開始、延伸進來的音符從片段起點開始輸出，跟播放一致；超過片段結尾的部分被裁掉），位置是專案拍子。同一 tick 上 note-off 排在 note-on 前面，所以首尾相接的同音高音符不會互相截斷。先寫暫存檔；取代既有檔案時先把舊檔移到旁邊，新檔放不進去就把舊檔放回（`SafeFileReplace.h`，WAV 輸出與專案存檔也用它）。
 - 匯入走一般命令：File > Import MIDI（Ctrl+Shift+I）或把一個 .mid 拖進時間軸，每一軌變成新的樂器音軌加一個 MIDI 片段（從放開的小節開始，長度取整到小節）。第 10 通道透過 `SetInstrumentCommand` 改用 Drum Kit。整次匯入是一個 Undo 步驟「Import MIDI」；空專案在同一交易內採用檔案第一個 Tempo 與拍號；已有音訊或 MIDI 內容時保留專案 Tempo，並依「專案 Tempo／檔案第一個 Tempo」比例換算音符拍數。若檔案中途變速，音符位置依原曲秒數計算。中途失敗時只撤回這次匯入自己開的交易，什麼都不留下。File > Export MIDI 輸出。
 
+## MIDI 鍵盤（M3f）
+
+接上 MIDI 鍵盤彈奏，聲音從一條樂器音軌的音源出來，不論是否在播放。
+
+- `EditSession::getMidiInputs()` 列出引擎看到的 MIDI 輸入（`MidiInputInfo {id, name}`，不含 Tracktion 內部的音軌裝置）。Tracktion 另有一個虛擬輸入「All MIDI Ins」，收所有已接上的鍵盤。
+- `setLiveMidiInput (id)`：彈奏用的輸入（`""` = 關）。會開啟該裝置，監聽模式設為「一直開」（不必按錄音也聽得到）。不存在的 id 會拒絕，什麼都不改。
+- `setLiveMidiTrack (trackId)`：發聲的樂器音軌（0 = 無）。不是樂器音軌會拒絕。換音軌時先對舊音軌送 All Notes Off，按住的音不會卡住。
+- 路由走 Tracktion 自己的 MIDI 輸入路徑（`InputDeviceInstance::setTarget`，不給 UndoManager）。MIDI 訊息由 Tracktion 交給音訊執行緒，AURORA 不在音訊執行緒做任何事。路由改變後立刻用 Tracktion 的 `TransportControl::editHasChanged()` 重建播放圖（它在被禁止重建時會延後），下一個音訊區塊就聽得到。
+- 不是命令，也不是專案內容：不進 Undo 歷史，不讓專案變成「未存檔」。Tracktion 把路由記在 Edit 的 `INPUTDEVICES` 裡，所以存檔、自動備份都會把它拿掉，開專案時也會拿掉（裝置是這台電腦的，不屬於專案）。
+- 刪除正在彈奏的音軌：鍵盤立刻停止發聲（並重建播放圖，舊圖不再播放那條音軌）。
+- App（`AppController`）：預設用「All MIDI Ins」（沒有就用第一個輸入），所以插上鍵盤就能彈；Transport > MIDI Keyboard 可改輸入或選 Off。這個選擇目前不會記住，下次開 App 又是預設值。彈奏的音軌是鋼琴卷簾打開的片段所在的音軌；沒有打開的片段時是第一條樂器音軌。每次內容改變（編輯、Undo、Redo、開專案）都會重新決定。
+
 ## 介面（apps/desktop）
 
 - Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭顯示「SYNTH」，其選單可選 Piano、Electric Piano、Bass、Pad、Lead、Pluck 或 Drum Kit。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
@@ -65,6 +77,8 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 `tests/engine/MidiTests.cpp`：涵蓋樂器音軌與 Undo/Redo、MIDI 片段只能放在樂器音軌、音符命令驗證與精確還原；離線渲染確認音符發聲區間、A4 為 440 Hz、升八度為 880 Hz、靜音及片段移動／修剪／分割／刪除後的聲音；刪除軌道後 Undo、存檔重開及只有 MIDI 的 WAV 輸出。M3b 覆蓋量化（選取或全部、片段不在格線上、內容起點限制、碰撞拒絕、Undo/Redo）、試聽發聲與停止、不改 Undo 歷史，以及刪除軌道或錄音時停止試聽；冒煙測試涵蓋 Arrange 與 Compose 的音符編輯流程及每步 Undo。M3c 覆蓋 MIDI 讀寫：音高、力度、位置、長度、Tempo 事件、拍號、變速後拍位、PPQ 96／480／960 與 channel 10；拒絕非 MIDI 檔、type 2；匯出後讀回、片段邊界裁切、同音高重疊、力度 0 的 note-off、缺少 note-off、相鄰同音符及安全取代失敗。冒煙測試涵蓋拖入 MIDI 的單一步驟 Undo、空專案採用 Tempo／拍號、含內容專案的拍數換算與 Undo／Redo、channel 10 匯入成 Drum Kit，以及匯入音符的離線發聲。M3d 覆蓋六種 4OSC 音色的包絡與頻譜差異、音色切換的 Undo/Redo、GM 36／38／42／46／49 鼓聲的離線渲染、鼓組樣本存入 `audio/` 後以相對路徑跨存檔重開、缺少樣本回報，以及 Drum Kit 匯出時使用 channel 10。
 
+`tests/engine/LiveMidiTests.cpp`（M3f）：用虛擬音效卡（`testing::HostedAudio`，它的 `process (buffer, midi)` 把 MIDI 從 Tracktion 的虛擬 MIDI 輸入送進來，走的是和實體鍵盤相同的輸入路徑）確認：沒有路由時無聲；選了輸入和樂器音軌後 note-on 發聲、按住持續、note-off 後停止；換音軌時舊音軌的音停止、新音軌發聲；選 Off 或沒有音軌時無聲；錯誤的輸入或音軌被拒絕；Undo 歷史不變、不會開始播放；刪除彈奏中的音軌立刻無聲，Undo 後要重新選擇才發聲；存檔與自動備份檔裡沒有路由，重開後不會發聲。冒烟測試確認預設已選輸入、彈奏的是打開片段的音軌、Transport 選單有 MIDI Keyboard，選 Off 與選輸入都不增加 Undo 步驟。
+
 ## 尚未做
 
-MIDI 鍵盤輸入與錄音、專案 Tempo 自動化（目前整個專案使用單一 Tempo）、內建音色編輯器與 VST3/AU 樂器。
+MIDI 錄音、專案 Tempo 自動化（目前整個專案使用單一 Tempo）、內建音色編輯器與 VST3/AU 樂器。MIDI 鍵盤輸入（M3f）已做，見上。
