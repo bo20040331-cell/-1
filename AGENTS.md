@@ -275,6 +275,8 @@ build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe --smo
 
 `linux-dev` preset exists only so cloud agents can compile and run tests. Linux is not a product platform.
 
+`python tools/check_rules.py` checks three rules mechanically (CI job "Rules check", no build needed): Tracktion types only in `core/engine` (§12), dependencies pinned and registered (§1, §12), no unqualified hardware-testing claims in docs (§14). Run it before opening a PR. Rules that cannot be checked this way (e.g. real-time safety, §4) stay with the reviewer.
+
 ## 14. Verification Honesty
 
 - The only real verification platform today is the developer's Windows PC. There is no Mac.

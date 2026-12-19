@@ -652,3 +652,57 @@ TEST_CASE ("A failed file replace keeps the old file", "[engine][file]")
     CHECK_FALSE (fresh.exists());
     CHECK_FALSE (target.getSiblingFile ("song.mid.old").exists());
 }
+
+TEST_CASE ("A MIDI track that uses several channels is split into one track per channel", "[engine][midi][file]")
+{
+    TempFolder temp;
+    const auto file = temp.folder.getChildFile ("multichannel.mid");
+
+    // One track at 480 ticks per quarter, with notes on channel 1 and channel 10.
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (480);
+    juce::MidiMessageSequence mix;
+    mix.addEvent (juce::MidiMessage::textMetaEvent (3, "Mix"), 0);
+    mix.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 80), 0);
+    mix.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+    mix.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 100), 480);
+    mix.addEvent (juce::MidiMessage::noteOff (10, 38), 960);
+    midi.addTrack (mix);
+    {
+        juce::FileOutputStream out (file);
+        REQUIRE (out.openedOk());
+        REQUIRE (midi.writeTo (out, 1));
+    }
+
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (file, tracks).wasOk());
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].name == "Mix ch 1");
+    REQUIRE (tracks[0].notes.size() == 1);
+    CHECK (tracks[0].notes[0] == note (60, 0.0, 1.0, 80));
+    CHECK (tracks[1].name == "Mix ch 10");
+    REQUIRE (tracks[1].notes.size() == 1);
+    CHECK (tracks[1].notes[0] == note (38, 1.0, 1.0, 100));
+
+    // A track that only uses one channel keeps its own name, with no channel suffix.
+    const auto singleFile = temp.folder.getChildFile ("singlechannel.mid");
+    juce::MidiFile singleMidi;
+    singleMidi.setTicksPerQuarterNote (480);
+    juce::MidiMessageSequence drums;
+    drums.addEvent (juce::MidiMessage::textMetaEvent (3, "Drums"), 0);
+    drums.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 100), 0);
+    drums.addEvent (juce::MidiMessage::noteOff (10, 38), 240);
+    singleMidi.addTrack (drums);
+    {
+        juce::FileOutputStream out (singleFile);
+        REQUIRE (out.openedOk());
+        REQUIRE (singleMidi.writeTo (out, 1));
+    }
+
+    std::vector<engine::MidiFileTrack> singleTracks;
+    REQUIRE (engine::readMidiFile (singleFile, singleTracks).wasOk());
+    REQUIRE (singleTracks.size() == 1);
+    CHECK (singleTracks[0].name == "Drums");
+    REQUIRE (singleTracks[0].notes.size() == 1);
+    CHECK (singleTracks[0].notes[0] == note (38, 0.0, 0.5, 100));
+}
