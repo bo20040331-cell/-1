@@ -264,3 +264,30 @@ TEST_CASE ("Parser: tells \"not understood\" apart from other failures", "[agent
     CHECK (parser.parse ("把速度设为 120", allTools(), plan, notUnderstood).wasOk());
     CHECK_FALSE (notUnderstood);
 }
+
+TEST_CASE ("Parser: a track named like an instrument is still found by its name", "[agent][parser]")
+{
+    const auto bass = parse ("把“Bass”轨静音");
+    REQUIRE (bass.steps.size() == 1);
+    requireStep (bass, 0, "set_track_mute", { { "track_name", "Bass" }, { "muted", true } });
+
+    const auto piano = parse ("mute track \"Piano\"");
+    REQUIRE (piano.steps.size() == 1);
+    requireStep (piano, 0, "set_track_mute", { { "track_name", "Piano" }, { "muted", true } });
+
+    const auto unmuted = parse ("unmute track \"Piano\"");
+    REQUIRE (unmuted.steps.size() == 1);
+    requireStep (unmuted, 0, "set_track_mute", { { "track_name", "Piano" }, { "muted", false } });
+
+    const auto quieter = parse ("把“Drums”轨调小声");
+    REQUIRE (quieter.steps.size() == 1);
+    requireStep (quieter, 0, "set_track_volume", { { "track_name", "Drums" }, { "change_db", -3.0 } });
+
+    const auto drumsLevel = parse ("把“Drums”轨音量调到 -6");
+    REQUIRE (drumsLevel.steps.size() == 1);
+    requireStep (drumsLevel, 0, "set_track_volume", { { "track_name", "Drums" }, { "db", -6.0 } });
+
+    const auto solo = parse ("solo track \"Bass\"");
+    REQUIRE (solo.steps.size() == 1);
+    requireStep (solo, 0, "set_track_solo", { { "track_name", "Bass" }, { "solo", true } });
+}

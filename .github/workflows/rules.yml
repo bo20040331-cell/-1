@@ -1,0 +1,32 @@
+name: Rules check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: rules-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    name: Repository rules (Tracktion boundary, dependency pins, honesty)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Python version
+        run: python3 --version
+
+      - name: Rules check
+        run: python3 tools/check_rules.py
+
+      - name: Unit tests for the rules check
+        run: python3 -m unittest discover -s tools -p "test_*.py" -v
