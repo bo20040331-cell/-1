@@ -111,7 +111,11 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         (void) changeNotes (clip, from, to);
     };
     pianoRoll.onDeleteNotes = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes) { (void) deleteNotes (clip, notes); };
-    pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid) { (void) quantizeNotes (clip, notes, grid); };
+    pianoRoll.onQuantize = [this] (juce::uint64 clip, std::vector<PianoRollNote> notes, double grid)
+    {
+        const auto& roll = view.getWorkspaces().getPianoRoll();
+        (void) quantizeNotes (clip, notes, grid, { roll.getQuantizeStrength(), roll.getQuantizeLengths() });
+    };
     arrange.onShowAutomation = [this] (juce::uint64 track) { showAutomation (track); };
     auto& automation = arrange.getAutomationLane();
     automation.onChooseParameter = [this] (juce::String key) { chooseAutomationParameter (key); };
@@ -1247,10 +1251,84 @@ core::Result AppController::deleteSelectedNotes()
     return deleteNotes (pianoRoll.getContent().clipId, selected);
 }
 
-core::Result AppController::quantizeNotes (engine::ClipId clip, const std::vector<PianoRollNote>& notes, double gridBeats)
+core::Result AppController::quantizeNotes (engine::ClipId clip, const std::vector<PianoRollNote>& notes, double gridBeats,
+                                          engine::QuantizeOptions options)
 {
-    return executeTrackCommand (std::make_unique<engine::QuantizeNotesCommand> (session, clip, gridBeats, toEngine (notes)),
+    return executeTrackCommand (std::make_unique<engine::QuantizeNotesCommand> (session, clip, gridBeats, toEngine (notes), options),
                                 notes.empty() ? "All notes quantized" : juce::String ((int) notes.size()) + " notes quantized");
+}
+
+core::Result AppController::copySelectedNotes()
+{
+    auto& pianoRoll = view.getWorkspaces().getPianoRoll();
+    const auto& selected = pianoRoll.getSelectedNotes();
+    if (selected.empty() || pianoRoll.getContent().clipId == 0)
+    {
+        const auto r = core::Result::fail ("Select notes to copy first (click, drag a box or Ctrl+A)");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+
+    noteClipboard = engine::NoteClipboard::copy (pianoRoll.getContent().clipId, toEngine (selected));
+    commandManager.commandStatusChanged();
+    view.showStatusMessage (juce::String ((int) selected.size()) + (selected.size() == 1 ? " note copied" : " notes copied"));
+    return core::Result::ok();
+}
+
+core::Result AppController::cutSelectedNotes()
+{
+    auto previous = noteClipboard;
+    if (const auto r = copySelectedNotes(); r.failed())
+        return r;
+    const auto result = deleteSelectedNotes();
+    if (result.failed())
+    {
+        // Nothing was cut (e.g. while recording): keep what was copied before.
+        noteClipboard = std::move (previous);
+        commandManager.commandStatusChanged();
+    }
+    return result;
+}
+
+core::Result AppController::pasteNotes()
+{
+    auto& pianoRoll = view.getWorkspaces().getPianoRoll();
+    const auto clip = session.findMidiClip (pianoRoll.getContent().clipId);
+    if (noteClipboard.empty() || ! clip)
+    {
+        const auto r = core::Result::fail (noteClipboard.empty() ? "Nothing to paste: copy notes first (Ctrl+C)"
+                                                                 : "Open a MIDI clip to paste into (double-click it)");
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return r;
+    }
+
+    // Content beat of the playback position; content beat 0 is at project beat startBeat - contentStartBeat.
+    const auto origin = clip->startBeat - clip->contentStartBeat;
+    const auto playhead = session.secondsToBeats (session.getPositionSeconds()) - origin;
+    double at = 0.0;
+    if (playhead >= clip->contentStartBeat - 1.0e-9 && playhead < clip->contentStartBeat + clip->lengthBeats)
+        at = pianoRoll.snapBeat (playhead);
+    else if (noteClipboard.sourceClip == clip->clipId)
+        at = noteClipboard.sourceEndBeat;
+    else
+        at = clip->contentStartBeat;
+    at = std::max (0.0, at);
+
+    const auto notes = noteClipboard.placedAt (at);
+    const auto result = executeTrackCommand (std::make_unique<engine::AddNotesCommand> (session, clip->clipId, notes),
+                                             juce::String ((int) notes.size()) + (notes.size() == 1 ? " note pasted" : " notes pasted"));
+    if (result.wasOk())
+    {
+        std::vector<PianoRollNote> pasted;
+        for (const auto& n : notes)
+            pasted.push_back ({ n.pitch, n.startBeat, n.lengthBeats, n.velocity });
+        pianoRoll.setSelectedNotes (pasted);
+    }
+    else
+    {
+        view.showStatusMessage ("Cannot paste here: " + juce::String::fromUTF8 (result.getError().c_str()), true);
+    }
+    return result;
 }
 
 void AppController::previewNote (int pitch, int velocity)
@@ -2592,8 +2670,8 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
-                         quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand });
+                         quantizeNotesCommand, selectAllNotesCommand, copyNotesCommand, cutNotesCommand, pasteNotesCommand,
+                         importMidiCommand, exportMidiCommand, analyseClipsCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -2691,6 +2769,23 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('q', 0);
             break;
         }
+        case copyNotesCommand:
+        case cutNotesCommand:
+        {
+            const bool copy = id == copyNotesCommand;
+            info.setInfo (copy ? "Copy Notes" : "Cut Notes",
+                          copy ? "Copy the selected notes of the piano roll" : "Copy the selected notes, then delete them", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                            && ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty());
+            info.addDefaultKeypress (copy ? 'c' : 'x', cmd);
+            break;
+        }
+        case pasteNotesCommand:
+            info.setInfo ("Paste Notes", "Paste the copied notes at the playback position (or after the copied notes)", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && ! noteClipboard.empty()
+                            && view.getWorkspaces().getPianoRoll().getContent().clipId != 0);
+            info.addDefaultKeypress ('v', cmd);
+            break;
         case selectAllNotesCommand:
             info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
             info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
@@ -2794,9 +2889,13 @@ bool AppController::perform (const InvocationInfo& info)
         case quantizeNotesCommand:
         {
             auto& roll = view.getWorkspaces().getPianoRoll();
-            (void) quantizeNotes (roll.getContent().clipId, roll.getSelectedNotes(), roll.getGridBeats());
+            (void) quantizeNotes (roll.getContent().clipId, roll.getSelectedNotes(), roll.getGridBeats(),
+                                  { roll.getQuantizeStrength(), roll.getQuantizeLengths() });
             return true;
         }
+        case copyNotesCommand:   (void) copySelectedNotes(); return true;
+        case cutNotesCommand:    (void) cutSelectedNotes(); return true;
+        case pasteNotesCommand:  (void) pasteNotes(); return true;
         case selectAllNotesCommand: view.getWorkspaces().getPianoRoll().selectAll(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
@@ -2860,6 +2959,9 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
             menu.addCommandItem (&commandManager, deleteClipCommand);
             menu.addSeparator();
+            menu.addCommandItem (&commandManager, cutNotesCommand);
+            menu.addCommandItem (&commandManager, copyNotesCommand);
+            menu.addCommandItem (&commandManager, pasteNotesCommand);
             menu.addCommandItem (&commandManager, selectAllNotesCommand);
             menu.addCommandItem (&commandManager, quantizeNotesCommand);
             menu.addSeparator();
