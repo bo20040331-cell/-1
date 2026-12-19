@@ -428,6 +428,37 @@ private:
                     }
                 }
 
+                // M3d: the track's sound, chosen from the menu of its header's sound button.
+                {
+                    check (commands.invokeDirectly (AppController::showArrange, false), "Arrange for the sound menu");
+                    auto* soundButton = arrange.getSoundButton (track);
+                    check (soundButton != nullptr && soundButton->isShowing() && soundButton->getButtonText().startsWith ("Sine"),
+                           "an instrument track shows its sound (Sine)");
+                    int ticked = 0;
+                    const auto items = arrange.getSoundMenuItems (track, ticked);
+                    check (items.size() == engine::EditSession::getInstrumentPresets().size() && ticked == 1,
+                           "the sound menu lists every sound, Sine ticked");
+                    // A popup menu cannot be clicked from here: pick Soft Pad through the
+                    // same code the open menu calls with the chosen item. Re-picking the
+                    // ticked sound or dismissing the menu must change nothing.
+                    arrange.chooseSoundMenuItem (track, ticked);
+                    arrange.chooseSoundMenuItem (track, 0);
+                    check (editSession->getInstrumentPreset (track) == "sine"
+                             && document->getCommandBus().getUndoDescription() != "Change Sound",
+                           "dismissing the sound menu or picking the same sound changes nothing");
+                    for (const auto& [itemId, soundId] : items)
+                        if (soundId == "soft-pad")
+                            arrange.chooseSoundMenuItem (track, itemId);
+                    check (editSession->getInstrumentPreset (track) == "soft-pad"
+                             && arrange.getContent().tracks.at (0).instrumentPreset == "soft-pad"
+                             && document->getCommandBus().getUndoDescription() == "Change Sound",
+                           "choose Soft Pad: one undo step");
+                    soundButton = arrange.getSoundButton (track);
+                    check (soundButton != nullptr && soundButton->getButtonText().startsWith ("Soft Pad"), "the header shows Soft Pad");
+                    arrange.getSoundMenuItems (track, ticked);
+                    check (ticked == 4, "Soft Pad is ticked in the menu");
+                }
+
                 // M3c: export the notes to a MIDI file and import it again as a new instrument track.
                 {
                     const auto midiFile = getSmokeTestFolder().getChildFile ("smoke.mid");
@@ -465,8 +496,8 @@ private:
                     }
                 }
 
-                check (document->getCommandBus().getNumUndoSteps() == steps + 8, "each MIDI edit is one undo step");
-                for (int i = 0; i < 8; ++i)
+                check (document->getCommandBus().getNumUndoSteps() == steps + 9, "each MIDI edit is one undo step");
+                for (int i = 0; i < 9; ++i)
                     check (commands.invokeDirectly (AppController::undo, false), "undo MIDI edit");
                 check (editSession->getNumAudioTracks() == 0 && pianoRoll.getContent().clipId == 0, "undo back to an empty project");
                 check (commands.invokeDirectly (AppController::showArrange, false), "back to Arrange");

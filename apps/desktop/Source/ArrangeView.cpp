@@ -19,7 +19,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
     auto sameTrack = [] (const Track& a, const Track& b)
     {
         return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
-            && a.instrument == b.instrument;
+            && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
     {
@@ -31,7 +31,8 @@ bool TimelineContent::operator== (const TimelineContent& o) const
 
     return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
         && std::equal (tracks.begin(), tracks.end(), o.tracks.begin(), o.tracks.end(), sameTrack)
-        && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip);
+        && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip)
+        && sounds == o.sounds;
 }
 
 //==============================================================================
@@ -114,7 +115,8 @@ namespace
 }
 
 //==============================================================================
-/** Name, M (mute), S (solo) and X (delete) of one track. */
+/** Name, M (mute), S (solo) and X (delete) of one track; on an instrument
+    track also its sound (M3d), chosen from a menu. */
 class ArrangeView::TrackHeader final : public juce::Component
 {
 public:
@@ -125,6 +127,10 @@ public:
             setupButton (*b);
             addAndMakeVisible (*b);
         }
+        setupButton (soundButton);
+        addChildComponent (soundButton);
+        soundButton.setTooltip ("Sound of the built-in synth");
+        soundButton.onClick = [this] { showSoundMenu(); };
         automationButton.setTooltip ("Automation: draw how volume, pan or an effect setting changes over time");
         automationButton.onClick = [this] { if (owner.onShowAutomation) owner.onShowAutomation (track.trackId); };
 
@@ -152,8 +158,35 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+
+        juce::String soundName = "Unknown sound";   // e.g. saved by a newer AURORA
+        for (const auto& sound : owner.content.sounds)
+            if (sound.id == t.instrumentPreset)
+                soundName = sound.name;
+        soundButton.setButtonText (soundName + juce::String::fromUTF8 (" \u25be"));
+        soundButton.setVisible (t.instrument);
+        resized();
         repaint();
     }
+
+    juce::TextButton soundButton;
+
+    /** (item id, sound id) of the sound menu; tickedItemId gets the current sound's item. */
+    std::vector<std::pair<int, juce::String>> getSoundMenuItems (int& tickedItemId) const
+    {
+        std::vector<std::pair<int, juce::String>> items;
+        tickedItemId = 0;
+        int itemId = 1;
+        for (const auto& sound : owner.content.sounds)
+        {
+            if (sound.id == track.instrumentPreset)
+                tickedItemId = itemId;
+            items.emplace_back (itemId++, sound.id);
+        }
+        return items;
+    }
+
+    juce::uint64 getTrackId() const noexcept   { return track.trackId; }
 
     void paint (juce::Graphics& g) override
     {
@@ -165,19 +198,19 @@ public:
         g.setColour (track.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
         g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
-
-        if (track.instrument)
-        {
-            g.setColour (midiNoteColour);
-            g.setFont (juce::FontOptions (11.0f));
-            g.drawText ("SYNTH", nameArea, juce::Justification::centredRight, false);
-        }
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced (10, 8);
         nameArea = area.removeFromTop (22);
+        // M3d: the sound button sits at the right of the name row; the row of
+        // M / S / A / X below has no room left for it.
+        if (soundButton.isVisible())
+        {
+            soundButton.setBounds (nameArea.removeFromRight (std::min (100, nameArea.getWidth() / 2)));
+            nameArea.removeFromRight (6);
+        }
         area.removeFromTop (6);
         auto buttons = area.removeFromTop (26);
         muteButton.setBounds (buttons.removeFromLeft (32));
@@ -206,6 +239,53 @@ public:
     juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
+    void showSoundMenu()
+    {
+        int ticked = 0;
+        const auto items = getSoundMenuItems (ticked);
+        juce::PopupMenu menu;
+        menu.addSectionHeader ("Sound");
+        for (const auto& [itemId, soundId] : items)
+        {
+            juce::String name = soundId;
+            for (const auto& sound : owner.content.sounds)
+                if (sound.id == soundId)
+                    name = sound.name;
+            menu.addItem (itemId, name, true, itemId == ticked);
+        }
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&soundButton),
+                            [safe = juce::Component::SafePointer<ArrangeView> (&owner), id = track.trackId, items, ticked] (int result)
+        {
+            soundMenuItemChosen (safe, id, items, ticked, result);
+        });
+    }
+
+public:
+    /** What happens when an item of the sound menu is picked (result 0: the
+        menu was dismissed). Choosing rebuilds the headers, which may destroy
+        this one: so it works on ids, not on `this`. */
+    static void soundMenuItemChosen (juce::Component::SafePointer<ArrangeView> safe, juce::uint64 id,
+                                     const std::vector<std::pair<int, juce::String>>& items, int ticked, int result)
+    {
+        if (safe == nullptr || result == 0 || result == ticked || ! safe->onSetInstrumentSound)
+            return;
+        for (const auto& [itemId, soundId] : items)
+            if (itemId == result)
+                safe->onSetInstrumentSound (id, soundId);
+    }
+
+    /** Picks an item of this header's sound menu exactly as the open menu
+        would report it (for the smoke test, which cannot click a popup). */
+    void chooseSoundMenuItem (int itemId)
+    {
+        int ticked = 0;
+        const auto items = getSoundMenuItems (ticked);
+        soundMenuItemChosen (juce::Component::SafePointer<ArrangeView> (&owner), track.trackId, items, ticked, itemId);
+    }
+
+private:
+
     ArrangeView& owner;
     TimelineContent::Track track;
     juce::Rectangle<int> nameArea;
@@ -765,6 +845,33 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
         c->repaint ((int) oldX - 7, 0, 14, c->getHeight());
         c->repaint ((int) newX - 7, 0, 14, c->getHeight());
     }
+}
+
+juce::Button* ArrangeView::getSoundButton (juce::uint64 trackId)
+{
+    for (auto& h : headers)
+        if (h->getTrackId() == trackId && h->soundButton.isVisible())
+            return &h->soundButton;
+    return nullptr;
+}
+
+std::vector<std::pair<int, juce::String>> ArrangeView::getSoundMenuItems (juce::uint64 trackId, int& tickedItemId) const
+{
+    tickedItemId = 0;
+    for (auto& h : headers)
+        if (h->getTrackId() == trackId)
+            return h->getSoundMenuItems (tickedItemId);
+    return {};
+}
+
+void ArrangeView::chooseSoundMenuItem (juce::uint64 trackId, int itemId)
+{
+    for (auto& h : headers)
+        if (h->getTrackId() == trackId)
+        {
+            h->chooseSoundMenuItem (itemId);
+            return;
+        }
 }
 
 void ArrangeView::setSelectedClipId (juce::uint64 id)

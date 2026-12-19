@@ -229,4 +229,35 @@ Result QuantizeNotesCommand::makeNotes (std::vector<MidiNoteInfo> current, std::
     return Result::ok();
 }
 
+//==============================================================================
+SetInstrumentPresetCommand::SetInstrumentPresetCommand (EditSession& s, TrackId t, std::string preset)
+    : session (s), trackId (t), presetId (std::move (preset))
+{
+}
+
+Result SetInstrumentPresetCommand::validate() const
+{
+    if (session.isRecording())
+        return Result::fail ("Stop recording first");
+    if (! session.isInstrumentTrack (trackId))
+        return Result::fail ("Only instrument tracks have a sound to choose");
+    for (const auto& p : EditSession::getInstrumentPresets())
+        if (p.id == presetId)
+            return Result::ok();
+    return Result::fail ("Unknown sound: " + presetId);
+}
+
+Result SetInstrumentPresetCommand::apply()
+{
+    if (before.empty())
+        before = session.getInstrumentState (trackId);   // redo keeps the first snapshot
+
+    return session.setInstrumentPreset (trackId, presetId);
+}
+
+void SetInstrumentPresetCommand::revert()
+{
+    (void) session.restoreInstrumentState (trackId, before);
+}
+
 } // namespace aurora::engine

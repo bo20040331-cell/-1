@@ -639,14 +639,17 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
     std::vector<AudioTrackInfo> result;
     for (auto* t : te::getAudioTracks (*impl->edit))
     {
+        const auto id = t->itemID.getRawID();
+        const bool instrument = ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty();
         auto* vol = t->getVolumePlugin();
         auto* dest = t->getOutput().getDestinationTrack();
-        result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
-                            ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty(),
+        result.push_back ({ id, t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
+                            instrument,
                             vol != nullptr ? vol->getVolumeDb() : 0.0f,
                             vol != nullptr ? vol->getPan() : 0.0f,
                             isBus (*t),
-                            dest != nullptr ? dest->itemID.getRawID() : 0 });
+                            dest != nullptr ? dest->itemID.getRawID() : 0,
+                            instrument ? getInstrumentPreset (id) : std::string() });
     }
     return result;
 }
@@ -1027,6 +1030,163 @@ bool EditSession::isInstrumentTrack (TrackId id) const
 {
     auto* track = findAudioTrack (*impl->edit, id);
     return track != nullptr && hasSynth (*track);
+}
+
+//==============================================================================
+// Sounds of the built-in synth (M3d)
+
+namespace
+{
+    /** A preset lists only the 4OSC settings that differ from 4OSC's defaults:
+        FourOscPlugin::restorePluginStateFromValueTree() resets every setting
+        that is missing to its default, so applying one gives the same sound
+        whatever was set before. Property names are Tracktion's (oscillators
+        are numbered 1-4; wave shapes: 1 sine, 2 triangle, 3 saw, 5 square). */
+    struct InstrumentPresetDefinition
+    {
+        InstrumentPresetInfo info;
+        std::vector<std::pair<const char*, juce::var>> settings;
+    };
+
+    const std::vector<InstrumentPresetDefinition>& getPresetDefinitions()
+    {
+        static const std::vector<InstrumentPresetDefinition> presets {
+            { { "sine", "Sine" }, {} },
+            { { "saw-lead", "Saw Lead" },
+              { { "waveShape1", 3 }, { "voices1", 2 }, { "detune1", 0.08 },
+                { "ampAttack", 0.005 }, { "ampSustain", 90.0 }, { "ampRelease", 0.15 },
+                { "filterType", 1 }, { "filterFreq", 115.0 }, { "filterResonance", 20.0 } } },
+            { { "square-bass", "Square Bass" },
+              { { "waveShape1", 5 }, { "tune1", -12 },
+                { "ampAttack", 0.002 }, { "ampDecay", 0.3 }, { "ampSustain", 60.0 }, { "ampRelease", 0.05 },
+                { "filterType", 1 }, { "filterFreq", 80.0 }, { "filterAmount", 0.3 },
+                { "filterDecay", 0.25 }, { "filterSustain", 20.0 } } },
+            { { "soft-pad", "Soft Pad" },
+              { { "waveShape1", 2 }, { "waveShape2", 3 }, { "level2", -14.0 }, { "fineTune2", 7.0 },
+                { "ampAttack", 0.6 }, { "ampSustain", 100.0 }, { "ampRelease", 1.2 },
+                { "filterType", 1 }, { "filterFreq", 90.0 },
+                { "reverbOn", true }, { "reverbSize", 0.6 }, { "reverbMix", 0.25 }, { "reverbWidth", 1.0 } } },
+            { { "pluck", "Pluck" },
+              { { "waveShape1", 3 },
+                { "ampAttack", 0.001 }, { "ampDecay", 0.35 }, { "ampSustain", 0.0 }, { "ampRelease", 0.25 },
+                { "filterType", 1 }, { "filterFreq", 60.0 }, { "filterAmount", 0.6 },
+                { "filterDecay", 0.2 }, { "filterSustain", 0.0 } } },
+        };
+        return presets;
+    }
+
+    const InstrumentPresetDefinition* findPresetDefinition (const std::string& id)
+    {
+        for (auto& p : getPresetDefinitions())
+            if (p.info.id == id)
+                return &p;
+        return nullptr;
+    }
+
+    /** AURORA's own property on the synth's state: the preset id. Saved with
+        the Edit; 4OSC ignores it. */
+    const juce::Identifier presetProperty ("auroraPreset");
+
+    te::FourOscPlugin* findSynth (te::Edit& edit, TrackId id)
+    {
+        if (auto* track = findAudioTrack (edit, id))
+            return track->pluginList.getPluginsOfType<te::FourOscPlugin>().getFirst();
+        return nullptr;
+    }
+}
+
+const std::vector<InstrumentPresetInfo>& EditSession::getInstrumentPresets()
+{
+    static const std::vector<InstrumentPresetInfo> infos = []
+    {
+        std::vector<InstrumentPresetInfo> result;
+        for (auto& p : getPresetDefinitions())
+            result.push_back (p.info);
+        return result;
+    }();
+    return infos;
+}
+
+std::string EditSession::getInstrumentPreset (TrackId trackId) const
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return {};
+
+    // Projects from before M3d have no preset id: their synth plays the default sound.
+    if (! synth->state.hasProperty (presetProperty))
+        return defaultInstrumentPreset;
+    // An id this version does not know (e.g. a project from a newer AURORA) is
+    // returned as it is, so the UI can show "Unknown sound" instead of a wrong name.
+    return synth->state.getProperty (presetProperty).toString().toStdString();
+}
+
+Result EditSession::setInstrumentPreset (TrackId trackId, const std::string& presetId)
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return Result::fail ("Only instrument tracks have a sound to choose");
+    const auto* preset = findPresetDefinition (presetId);
+    if (preset == nullptr)
+        return Result::fail ("Unknown sound: " + presetId);
+
+    juce::ValueTree settings (te::IDs::PLUGIN);
+    for (auto& [property, value] : preset->settings)
+        settings.setProperty (property, value, nullptr);
+
+    if (isRecording())
+        return Result::fail ("Stop recording first");
+
+    // 4OSC rebuilds voices and modulation tables when its state is restored;
+    // the audio thread must not be using it meanwhile.
+    changeWithPlaybackReleased ([&]
+    {
+        synth->restorePluginStateFromValueTree (settings);
+        synth->state.setProperty (presetProperty, juce::String (presetId), nullptr);
+    });
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+std::string EditSession::getInstrumentState (TrackId trackId) const
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return {};
+
+    // 4OSC keeps every setting in its state (CachedValues write through), so the state is current.
+    return synth->state.toXmlString().toStdString();
+}
+
+Result EditSession::restoreInstrumentState (TrackId trackId, const std::string& stateText)
+{
+    auto* synth = findSynth (*impl->edit, trackId);
+    if (synth == nullptr)
+        return Result::fail ("The instrument track no longer exists");
+
+    const auto saved = juce::ValueTree::fromXml (stateText);
+    if (! saved.isValid())
+        return Result::fail ("Invalid synth settings");
+
+    auto restore = [&]
+    {
+        synth->restorePluginStateFromValueTree (saved);
+        // Assigning a CachedValue writes its property even when it equals the
+        // default; make the properties (auroraPreset included) exactly the saved
+        // ones again. A removed property reads as its default, so the sound stays.
+        synth->state.copyPropertiesFrom (saved, nullptr);
+        for (auto* p : synth->getAutomatableParameters())
+            p->updateFromAttachedValue();
+    };
+
+    // Undo while recording cannot stop the transport without ending the take;
+    // the UI stops recording before it undoes, so this path is not normally reached.
+    if (isRecording())
+        restore();
+    else
+        changeWithPlaybackReleased (restore);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
 }
 
 //==============================================================================
@@ -1667,6 +1827,31 @@ Result EditSession::restoreEffect (const EditItemSnapshot& snapshot)
                ? Result::ok() : Result::fail ("Could not put the effect back");
 }
 
+void EditSession::changeWithPlaybackReleased (const std::function<void()>& change)
+{
+    // Releasing the graph means the audio thread no longer uses any plugin;
+    // the next play() builds a new one. Playback resumes from here.
+    auto& transport = impl->edit->getTransport();
+    const auto wasPlaying = transport.isPlaying();
+    // The transport's own position follows the playhead only on a timer;
+    // the playback context knows exactly where playback is.
+    auto position = transport.getPosition();
+    if (auto* context = transport.getCurrentPlaybackContext(); context != nullptr && wasPlaying)
+        position = context->getPosition();
+    stopNotePreview();
+    if (wasPlaying)
+        transport.stop (false, false);
+    transport.freePlaybackContext();
+
+    change();
+
+    if (wasPlaying)
+    {
+        transport.setPosition (position);
+        play();
+    }
+}
+
 Result EditSession::setEffectParameter (TrackId trackId, EffectId effectId, const std::string& parameterId, float value)
 {
     auto* plugin = findEffect (findAudioTrack (*impl->edit, trackId), effectId);
@@ -1683,29 +1868,9 @@ Result EditSession::setEffectParameter (TrackId trackId, EffectId effectId, cons
             return Result::fail ("Stop recording first");
 
         // The delay sizes its buffer when the playback graph is built; a longer
-        // length while the graph runs would allocate on the audio thread. So the
-        // graph is released first (the audio thread then no longer uses the
-        // plugin) and rebuilt by the next play(); playback resumes from here.
-        auto& transport = impl->edit->getTransport();
-        const auto wasPlaying = transport.isPlaying();
-        // The transport's own position follows the playhead only on a timer;
-        // the playback context knows exactly where playback is.
-        auto position = transport.getPosition();
-        if (auto* context = transport.getCurrentPlaybackContext(); context != nullptr && wasPlaying)
-            position = context->getPosition();
-        stopNotePreview();
-        if (wasPlaying)
-            transport.stop (false, false);
-        transport.freePlaybackContext();
-
-        delay->lengthMs = juce::roundToInt (value);
+        // length while the graph runs would allocate on the audio thread.
+        changeWithPlaybackReleased ([&] { delay->lengthMs = juce::roundToInt (value); });
         impl->clearEngineUndoHistory();
-
-        if (wasPlaying)
-        {
-            transport.setPosition (position);
-            play();
-        }
         return Result::ok();
     }
 
@@ -1937,6 +2102,77 @@ Result EditSession::setMasterVolumeDb (float db)
 }
 
 //==============================================================================
+namespace
+{
+    /** Shortens a rendered WAV file to the end of the last clip plus what
+        still sounds after it: up to the last sample louder than
+        exportSilenceLevel, plus a short margin, never shorter than
+        contentEnd. Leaves the file as it is when nothing needs cutting. */
+    bool trimExportTail (te::Engine& engine, const juce::File& file, double contentEnd, int bitDepth)
+    {
+        auto& wav = *engine.getAudioFileFormatManager().getWavFormat();
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (file.createInputStream().release(), true));
+        if (reader == nullptr || reader->sampleRate <= 0.0)
+            return false;
+
+        const auto rate = reader->sampleRate;
+        const auto total = reader->lengthInSamples;
+        const auto minLength = std::min<juce::int64> (total, (juce::int64) std::ceil (contentEnd * rate));
+        const auto channels = (int) reader->numChannels;
+
+        // Find the last audible sample after the clips end.
+        juce::int64 lastAudible = -1;
+        constexpr int blockSize = 8192;
+        juce::AudioBuffer<float> buffer (channels, blockSize);
+        for (juce::int64 pos = minLength; pos < total; pos += blockSize)
+        {
+            const auto n = (int) std::min<juce::int64> (blockSize, total - pos);
+            if (! reader->read (&buffer, 0, n, pos, true, true))
+                return false;
+            for (int ch = 0; ch < channels; ++ch)
+            {
+                const auto* data = buffer.getReadPointer (ch);
+                for (int i = n; --i >= 0;)
+                    if (std::abs (data[i]) > EditSession::exportSilenceLevel)
+                    {
+                        lastAudible = std::max (lastAudible, pos + i);
+                        break;
+                    }
+            }
+        }
+
+        const auto margin = (juce::int64) std::ceil (EditSession::exportTailMarginSeconds * rate);
+        const auto keep = lastAudible < 0 ? minLength
+                                          : std::min (total, std::max (minLength, lastAudible + 1 + margin));
+        if (keep >= total)
+            return true;
+
+        const auto shorter = file.getSiblingFile (file.getFileNameWithoutExtension() + ".trim.wav");
+        shorter.deleteFile();
+        {
+            auto out = shorter.createOutputStream();
+            if (out == nullptr)
+                return false;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (out.get(), rate, (unsigned int) channels,
+                                                                                   bitDepth, reader->metadataValues, 0));
+            if (writer == nullptr)
+                return false;
+            out.release();   // the writer owns the stream now
+            if (! writer->writeFromAudioReader (*reader, 0, keep))
+            {
+                writer.reset();
+                shorter.deleteFile();
+                return false;
+            }
+        }
+        reader.reset();
+        if (shorter.moveFileTo (file))
+            return true;
+        shorter.deleteFile();
+        return false;
+    }
+}
+
 Result EditSession::exportWav (const juce::File& target, const ExportOptions& options)
 {
     if (target == juce::File() || target.isDirectory())
@@ -1970,7 +2206,9 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     params.bitDepth = options.bitDepth;
     params.sampleRateForAudio = options.sampleRate;
     params.blockSizeForAudio = 512;
-    params.time = { te::TimePosition(), te::TimePosition::fromSeconds (end) };
+    // Render past the last clip so that what rings on after it (a synth's
+    // release, reverb, delay) is kept; trimTail() then cuts the silence.
+    params.time = { te::TimePosition(), te::TimePosition::fromSeconds (end + EditSession::maxExportTailSeconds) };
     params.tracksToDo.setRange (0, te::getAllTracks (edit).size(), true);
     params.usePlugins = true;
     params.useMasterPlugins = true;    // includes the master volume: export what you hear
@@ -1979,6 +2217,12 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     const auto written = te::Renderer::renderToFile ("AURORA export", params);
 
     if (written != temp || ! temp.existsAsFile())
+    {
+        temp.deleteFile();
+        return Result::fail ("Could not render the project to " + toUtf8 (target));
+    }
+
+    if (! trimExportTail (impl->engine, temp, end, options.bitDepth))
     {
         temp.deleteFile();
         return Result::fail ("Could not render the project to " + toUtf8 (target));

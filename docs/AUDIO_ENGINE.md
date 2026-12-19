@@ -24,7 +24,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **開著的 Edit 一律使用絕對路徑；只有寫出去的 `edit.tracktionedit` 使用相對路徑。** 細節見 PROJECT_FORMAT.md。
 - **存檔與開檔（`ProjectContent`）**：`saveContent` 在 Edit 狀態的**副本**上改寫路徑、複製聲音（相同內容沿用）、原子寫入 `edit.tracktionedit`，開著的 Edit 完全不變，所以存檔不需要經過 CommandBus；`loadContent` 先讀成新的 Edit（相對路徑轉成絕對路徑），成功才停止並換掉舊的，失敗時舊的照常播放；`writeSnapshot` 寫自動存檔用的副本（絕對路徑、不複製、不改目前的 Edit）。
 - **總音量**：Tracktion Edit 的 master volume 外掛。新 Edit 從 0 dB 開始（`defaultMasterVolumedB = 0`）。值存在 `edit.tracktionedit` 裡，所以隨專案存檔、開檔。只由 `SetMasterVolumeCommand` 修改。
-- **輸出 WAV（`exportWav`）**：用 `tracktion::Renderer::renderToFile` 離線渲染 0 秒到最後一個片段結尾，`useMasterPlugins = true`（包含總音量，也就是聽到的聲音）。先寫成目標旁邊的暫存檔，成功才搬到目標檔名，失敗時不留下半個檔案、也不破壞原本的檔案。空專案、取樣率或位元深度不合法時拒絕。輸出不改變專案，所以不是命令。會停止播放；在 UI 執行緒同步完成（還沒有進度視窗）。
+- **輸出 WAV（`exportWav`）**：用 `tracktion::Renderer::renderToFile` 離線渲染 0 秒到最後一個片段結尾再加上之後還在響的聲音（合成器的釋放、殘響、延遲；M3d），`useMasterPlugins = true`（包含總音量，也就是聽到的聲音）。做法是多渲染 `maxExportTailSeconds`（20 秒），再從片段結尾往後找最後一個超過 `exportSilenceLevel`（-80 dBFS）的樣本，保留到它之後 10 毫秒，其餘裁掉；片段結尾後完全無聲時長度就是片段結尾。先寫成目標旁邊的暫存檔，成功才搬到目標檔名，失敗時不留下半個檔案、也不破壞原本的檔案。空專案、取樣率或位元深度不合法時拒絕。輸出不改變專案，所以不是命令。會停止播放；在 UI 執行緒同步完成（還沒有進度視窗）。
 - **錄音**：`startRecording(input)` 在 Edit 最後加一條**暫時的**音軌，把輸入（Tracktion `WaveInputDevice`）接到它並開啟錄音，然後以錄音模式啟動 Transport（既有軌道照常播放）；輸入監聽設為 off。`stopRecording()` 停止（Tracktion 寫完檔案並建立片段）、取得每個錄好的檔案與起點，再把暫時音軌刪掉，Edit 回到錄音前的樣子。`AppController` 接著在一個 CommandBus 交易（「Record」）裡為每個檔案執行 `ImportAudioClipCommand`，所以錄音和匯入一樣經過 Command API、可 Undo/Redo；Tracktion 自己的 Undo 歷史照樣清空。錄音中 `stopIfPastEnd` 不會停止，也不會自動存檔。錄音檔的位置由 Edit 的 `editFileRetriever` 決定（`setRecordingFolder`）：已存檔的專案是 `<專案>/audio/`，未存檔的是「文件/AURORA/Recordings」。
 - **`resolveImportFile`**：匯入命令的 Redo 若原始檔已被刪除，改用上次存檔時複製進專案的檔案（放回快照時也一樣）。
 - **快照與 id（M2a）**：Undo/Redo 不重新建立音軌或片段，而是放回 `EditItemSnapshot`（Tracktion 狀態樹的副本，包含 id），所以 id 經過 Undo/Redo 不變，之後參照它的命令仍然有效。Tracktion 在別處（例如播放圖）仍持有已刪除的音軌或片段物件時，會以 id 重用那個物件，而它仍指向自己原本的狀態樹；所以 `restoreTrack`／`restoreClip` 會放回那棵原本的樹（先套上快照的屬性），最後再確認物件與 Edit 用的是同一棵樹，否則回報失敗。片段要放回另一條音軌時，先確認那條音軌還放得下（Tracktion 每軌片段上限），放不下就直接回報失敗、什麼都不改；插入仍失敗時把片段放回原來的音軌與位置。放回已靜音或獨奏的音軌後呼叫 `Edit::updateMuteSoloStatuses()`（Tracktion 插入時不會自己更新）。
@@ -91,7 +91,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
 
 - 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
-- **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
+- **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾，片段後沒有聲音時不多出尾巴）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
 - **片段編輯**（`ClipEditTests.cpp`，M2b）：移動（含換音軌）後以離線渲染確認聲音跟著走、修剪後剪掉的部分無聲、超出檔案範圍被拒絕、分割後聲音不缺且 Redo 保持 id、刪除與 Undo、拖入到指定音軌、存檔重開後位置與檔案內起點不變、放回已滿的音軌失敗且不改任何東西。
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。
 - **錄音**（`RecordingTests.cpp`）：用 `aurora::engine::testing::HostedAudio`（只給測試用，包裝 Tracktion 的 `HostedAudioDeviceInterface`）取代音效卡，一塊一塊送入正弦波：確認錄出一個檔案、長度正確、在錄音資料夾裡、加入後真的有聲音、Undo/Redo；不存在的輸入會被拒絕且不改任何東西。冒煙測試也用它經由 UI 命令從頭到尾錄一段。

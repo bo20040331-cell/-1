@@ -10,6 +10,7 @@
 #include <juce_core/juce_core.h>
 
 #include <cstdint>
+#include <functional>
 
 #include <memory>
 #include <optional>
@@ -37,6 +38,7 @@ struct AudioTrackInfo
     float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
     bool bus = false;                ///< M4e: a bus: no clips, other tracks can send their sound to it
     TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
+    std::string instrumentPreset;    ///< instrument tracks: id of the synth's sound (M3d), else empty
 };
 
 /** Current output level of a track (or the master), for meters. */
@@ -111,6 +113,13 @@ struct AutomationPoint
 
     /** Same value (within 0.001 units) and time (within a microsecond). */
     bool operator== (const AutomationPoint&) const;
+};
+
+/** One of the built-in synth's sounds (M3d). */
+struct InstrumentPresetInfo
+{
+    std::string id;                  ///< stable, saved in projects, e.g. "saw-lead"
+    std::string name;                ///< shown to the user, e.g. "Saw Lead"
 };
 
 /** One MIDI note. Times are in beats (quarter notes) from the start of the
@@ -354,6 +363,29 @@ public:
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
 
+    /** The built-in synth's sounds (M3d), in menu order. The first one,
+        "sine", is the sound a new instrument track starts with. */
+    static const std::vector<InstrumentPresetInfo>& getInstrumentPresets();
+    static constexpr const char* defaultInstrumentPreset = "sine";
+
+    /** Id of the sound the track's synth plays (projects from before M3d:
+        "sine"). An id that is not in getInstrumentPresets() (a project saved
+        by a newer version) is returned unchanged. Empty if the track is not
+        an instrument track. */
+    std::string getInstrumentPreset (TrackId) const;
+
+    /** Gives the track's synth one of getInstrumentPresets(): every synth
+        setting is set, so the result does not depend on the sound before.
+        Fails, changing nothing, if the track is not an instrument track or
+        the id is unknown. Called by SetInstrumentPresetCommand. */
+    core::Result setInstrumentPreset (TrackId, const std::string& presetId);
+
+    /** All settings of the track's synth as text (for undo); empty if the
+        track is not an instrument track. restoreInstrumentState() puts them
+        back exactly. */
+    std::string getInstrumentState (TrackId) const;
+    core::Result restoreInstrumentState (TrackId, const std::string& state);
+
     //==============================================================================
     // Buses and routing (M4e; changed by AddTrackCommand(bus) and SetTrackOutputCommand only)
     //
@@ -594,8 +626,16 @@ public:
     //==============================================================================
     // Export
 
-    /** Renders the whole project (0 to the end of the last clip) offline, with
-        the master volume, into a WAV file. The file is written next to `target`
+    /** Longest sound kept after the last clip ends (M3d): a synth's release,
+        reverb or delay; the export stops earlier once everything is below
+        exportSilenceLevel. */
+    static constexpr double maxExportTailSeconds = 20.0;
+    static constexpr float exportSilenceLevel = 1.0e-4f;    ///< -80 dBFS
+    static constexpr double exportTailMarginSeconds = 0.01;
+
+    /** Renders the whole project offline, with the master volume, into a WAV
+        file: from 0 to the end of the last clip, plus what still sounds after
+        it (up to maxExportTailSeconds, see above). The file is written next to `target`
         under a temporary name and only then moved over `target`, so a failed
         export never leaves a half-written file or damages an existing one.
         Fails on an empty project or invalid options. Stops playback. Blocks the
@@ -605,6 +645,13 @@ public:
 
 private:
     struct Impl;   // Tracktion Engine reference, the Edit, saved copies (EditSession.cpp)
+
+    /** Runs `change` while the audio thread does not use the Edit: playback
+        (if running) stops, the playback graph is released, `change` runs and
+        playback resumes from the same position. For changes that would
+        otherwise allocate or swap data the audio thread is reading (a delay's
+        buffer, the synth's settings). Not while recording. */
+    void changeWithPlaybackReleased (const std::function<void()>& change);
 
     EngineHost& host;
     std::unique_ptr<Impl> impl;
