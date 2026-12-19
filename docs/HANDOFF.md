@@ -44,6 +44,31 @@ Codex 在 PR18 之後額度用完（到 2027-01-13），其餘工作由 Claude C
 CI 推上去後會產出：`windows.yml` 的 Actions 執行頁最下方「Artifacts」有 **`AURORA-Setup-windows-x64-<commit>`**（安裝程式，CI 已自動測過安裝／啟動／移除）與 **`AURORA-windows-x64-<commit>`**（單獨的 `AURORA.exe`＋`aurora-mcp.exe`），保留 14 天。macOS 有 `.dmg`、iPad 有未簽章 `.ipa`（只在 CI，沒有實機驗證）。
 本分支已把四個 workflow 的 push 觸發加上 `integration/**` 與 `claude/ci-rules-handoff`，所以**直接推送這兩條分支就會跑 CI**，不必先開 PR。
 
+### 0.6 CI 現況（2026-12-20，推送 commit `1a55a98` 後的第一輪）
+
+分支已推送到 `origin/integration/m3-m7`（2026-12-20，用 Git Credential Manager 登入；注意環境預設 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never`，要推送時要先清掉這兩個環境變數，登入視窗才會出現）。四個 workflow 都有自動啟動：
+
+| Workflow | 結果 | 失敗步驟 | 錯誤摘要 |
+|---|---|---|---|
+| Rules check | 成功 | — | — |
+| Windows build（run 50515700157） | **失敗** | `Build` | 結束碼 1；因此沒有 `AURORA.exe`，**沒有試用版產出** |
+| macOS build check（run 50515700122） | **失敗** | `Build` | 結束碼 2 |
+| iPadOS build check（run 50515700146） | **失敗** | `Build` | 結束碼 65（xcodebuild 失敗） |
+
+三個 build 都在**編譯步驟**就失敗，所以單元測試與冒煙測試都還沒跑到。三個平台同時在 Build 失敗，通常代表有一個跨平台的編譯錯誤（很可能來自整合衝突，見 0.3：整合分支從沒編譯過），不是平台特有問題。
+**真正的編譯器錯誤訊息還沒讀到**：未登入的 GitHub API 只給 annotation（「Process completed with exit code N」），不給 log 內容；本機沒有 `gh`。取得方式（擇一）：(1) 請董事長在 Actions 執行頁點進失敗的 job、展開 `Build` 步驟，把 `error C`／`error:` 開頭的行貼出來；(2) 請董事長提供 GitHub 登入後的下載（Actions 頁右上角「⋯ → Download log archive」）；(3) 在 job 頁面用瀏覽器工具讀（內建瀏覽器要先請董事長登入 GitHub）。
+
+- **已經修了什麼**：只有整合本身（8 個合併與衝突解法）。**CI 失敗後還沒有做任何修改。**
+- **還沒提交的變更**：無（`git status` 乾淨；本地 HEAD 與 `origin/integration/m3-m7` 相同，都是 `1a55a98`）。
+- **下一步**：
+  1. 取得 Windows Build 步驟的編譯錯誤（上面三種方式之一）。
+  2. 依錯誤逐一修。最可能出問題的地方（衝突由 Codex 解、沒編譯過）：`AppController.cpp/.h`（Ctrl+C/X/V 分流、`NoteClipboard` 合併、選單與命令 ID）、`EditSession.cpp/.h`（音色、tempo 變化、節拍器／Cycle／count-in、MIDI 鍵盤同時動到播放與時間換算）、`ArrangeView.cpp/.h`（尺規：tempo-aware 換算＋Shift 拖曳 Cycle）、`ProjectFile.cpp`／`ProjectSettings.*`（格式版本 3 統一）、`MidiFileIO.*`、`Main.cpp` 冒煙測試、各測試檔。macOS 與 iPad 若 Windows 修好後仍失敗，再單獨處理。
+  3. Windows Build 過了之後，再依序看 Unit tests（`ctest`）與冒煙測試的失敗，修到全綠；然後 `Artifacts` 就會有 `AURORA-Setup-windows-x64-<commit>` 與 `AURORA-windows-x64-<commit>`（保留 14 天）。
+  4. 修改要小步、每次推送後看 CI；每次修改前先在本機跑 `python tools/check_rules.py`。
+  5. **Codex 使用方式（董事長指示）**：董事長會換一個 Codex 帳號登入，之後 Codex 可用；呼叫時不要開最高推理等級，用 `codex exec -c model_reasoning_effort="medium"`，省額度。agy 約 2026-12-21 下午恢復。額度恢復後，整合 diff 仍需 agy 第一輪、Codex 最後一輪審查（0.3）。
+  6. 不要合併到 main；M5–M7 的 PR 先不合併；合併前先給董事長看。
+- **其他不變的限制**：本機沒有編譯器；推送需要董事長登入（已登入，之後可直接推）；不要安裝新軟體。
+
 ## 1. 已合併到 origin/main 的里程碑
 
 M0a、M0b、M1a–M1d、M2a、M2b、M3a、M3b、M3c、M4a–M4e、M5a、M5b、M6a–M6e。
