@@ -1165,3 +1165,70 @@ TEST_CASE ("A MIDI track that uses several channels is split into one track per 
     REQUIRE (singleTracks[0].notes.size() == 1);
     CHECK (singleTracks[0].notes[0] == note (38, 0.0, 0.5, 100));
 }
+
+TEST_CASE ("MIDI import keeps the channel of each track, so channel 10 can be recognised as drums", "[engine][midi][file]")
+{
+    TempFolder temp;
+    const auto file = temp.folder.getChildFile ("channels.mid");
+
+    // A type 1 file: a lead track on channel 1 and a kit track on channel 10.
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote (480);
+    juce::MidiMessageSequence lead, kit;
+    lead.addEvent (juce::MidiMessage::textMetaEvent (3, "Lead"), 0);
+    lead.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 90), 0);
+    lead.addEvent (juce::MidiMessage::noteOff (1, 60), 480);
+    lead.addEvent (juce::MidiMessage::noteOn (1, 64, (juce::uint8) 70), 480);
+    lead.addEvent (juce::MidiMessage::noteOff (1, 64), 960);
+    kit.addEvent (juce::MidiMessage::textMetaEvent (3, "Kit"), 0);
+    kit.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0);
+    kit.addEvent (juce::MidiMessage::noteOff (10, 36), 240);
+    midi.addTrack (lead);
+    midi.addTrack (kit);
+    {
+        juce::FileOutputStream out (file);
+        REQUIRE (out.openedOk());
+        REQUIRE (midi.writeTo (out, 1));
+    }
+
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (file, tracks).wasOk());
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].name == "Lead");
+    CHECK (tracks[0].channel == 1);
+    CHECK (tracks[0].notes == std::vector { note (60, 0.0, 1.0, 90), note (64, 1.0, 1.0, 70) });
+    CHECK (tracks[1].name == "Kit");
+    CHECK (tracks[1].channel == 10);
+    CHECK (tracks[1].notes == std::vector { note (36, 0.0, 0.5, 110) });
+}
+
+TEST_CASE ("MIDI export writes a Drum Kit track on channel 10 and other instruments on channel 1", "[engine][midi][file]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto piano = addInstrumentTrack (session, bus);   // default preset: Piano
+    const auto drums = addInstrumentTrack (session, bus);
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentCommand> (
+        session, drums, engine::InstrumentPreset::drumKit)).wasOk());
+
+    const auto pianoClip = createClip (session, bus, piano, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, pianoClip,
+                          std::vector { note (60, 0.0, 1.0, 80), note (64, 1.0, 1.0, 70) })).wasOk());
+    const auto drumClip = createClip (session, bus, drums, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, drumClip,
+                          std::vector { note (36, 0.0, 0.25, 100) })).wasOk());
+
+    const auto target = temp.folder.getChildFile ("channels-out.mid");
+    REQUIRE (engine::writeMidiFile (session, target, 120.0, 4, 4).wasOk());
+
+    std::vector<engine::MidiFileTrack> tracks;
+    REQUIRE (engine::readMidiFile (target, tracks).wasOk());
+    REQUIRE (tracks.size() == 2);
+    CHECK (tracks[0].name == "Track 1");
+    CHECK (tracks[0].channel == 1);
+    CHECK (tracks[0].notes == std::vector { note (60, 0.0, 1.0, 80), note (64, 1.0, 1.0, 70) });
+    CHECK (tracks[1].name == "Track 2");
+    CHECK (tracks[1].channel == 10);
+    CHECK (tracks[1].notes == std::vector { note (36, 0.0, 0.25, 100) });
+}
