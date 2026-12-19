@@ -46,6 +46,14 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - File > Audio Settings 開啟 JUCE 的裝置選擇視窗（輸出與輸入）。開啟的每個輸入（或立體聲對）出現在 Transport > Recording Input。
 - Rec 按鈕／Transport > Record（R）開始與停止錄音；錄音中按空白鍵也會停止並保留。錄音中執行其他命令（Ctrl+S、Ctrl+Z、New、Open、關閉）會先停止錄音並加入錄好的片段（一個 Undo 步驟）；所以錄音中按 Ctrl+Z 會移除剛錄的這段，錄音中關閉或 New／Open 會詢問是否存檔（`AppController::needsDiscardConfirmation`）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
+## 節拍器與循環播放（編輯流程 C）
+
+- Transport > Metronome 與 `set_metronome` 控制節拍器。音量以 dB 表示；Tracktion Engine v3.2.0 的 click track 線性音量範圍為 0.2–1.0，因此 AURORA 接受約 -13.98 到 0 dB。超出範圍或非有限值會在套用前拒絕。
+- 節拍器開關、音量和 count-in 是本機使用者偏好，不寫入 `.aurora` 專案，也不加入專案 Undo 歷史。設定存於 AURORA 的應用程式偏好；開啟另一個專案不會改變這些偏好。
+- Count-in 使用 Tracktion 的 click track range，在錄音正式開始前播放一小節預備拍。若使用者關閉節拍器但選擇 count-in，預備拍期間會暫時播放 click，錄音開始時即停止；正常播放不會因此啟用節拍器。
+- Transport > Cycle 使用 Edit 的 loop range 與 loop 開關，範圍隨專案存檔並可 Undo／Redo。Arrange 尺規一般點擊或拖曳移動播放頭；Shift-拖曳建立、移動或調整循環範圍。
+- 新增測試覆蓋 click 的音訊渲染、關閉時靜音、count-in 預備拍期間有聲且正式錄音時靜音、循環播放回跳與專案存檔重開、音量範圍、AI 工具解析及尺規／選單冒煙流程。此分支依任務要求尚未編譯或執行測試；Windows 實機操作仍待開發者驗收。
+
 ## 混音（M4a）
 
 - 每條音軌的音量與聲像用 Tracktion 音軌自帶的 `VolumeAndPanPlugin`：`EditSession::setTrackVolumeDb`（-60 到 +6 dB）、`setTrackPan`（-1 左到 +1 右），只由 `SetTrackVolumeCommand`（`set_track_volume`）與 `SetTrackPanCommand`（`set_track_pan`）呼叫，可 Undo，隨專案存檔（屬於 Edit）。

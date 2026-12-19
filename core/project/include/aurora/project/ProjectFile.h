@@ -21,7 +21,7 @@ namespace aurora::project
 namespace ProjectFile
 {
     inline constexpr std::string_view formatId = "aurora-project";
-    inline constexpr int currentVersion = 2;
+    inline constexpr int currentVersion = 3;
     inline constexpr std::string_view folderExtension = ".aurora";
     inline constexpr std::string_view metadataFileName = "project.json";
 

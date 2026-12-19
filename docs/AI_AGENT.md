@@ -92,6 +92,8 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 | `delete_track` | 軌道 | DeleteTrackCommand |
 | `set_track_mute` | 軌道、`muted` | SetTrackFlagCommand |
 | `set_track_solo` | 軌道、`solo` | SetTrackFlagCommand |
+| `set_metronome` | `enabled`、`gain_db`（-13.98–0）可分別選填，至少提供一項 | 更新本機節拍器偏好，不改專案 Undo 歷史 |
+| `set_loop` | `start_bar`、`end_bar`（需同時提供，1 起算且結束小節包含在範圍內）、`enabled`（選填） | 設定專案 Cycle，透過 CommandBus Undo／Redo |
 
 每個工具的 `ToolSpec::inputSchema()` 會產生 JSON Schema，M6c 的 MCP 伺服器直接用它描述工具。
 
@@ -125,6 +127,8 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 | 把第二軌換成電鋼琴、把第一軌換成鼓組 | `set_instrument`（Piano、Electric Piano、Bass、Pad、Lead、Pluck、Drum Kit；可 Undo） |
 | 給第二軌加混響／延遲／壓縮／EQ | `add_effect`（M4 合併後才有此工具） |
 | 把專案改名為「夏天」、rename the project to Summer | `rename_project` |
+| 開啟節拍器、把節拍器音量設為 -6 dB、set metronome volume to -10 dB | `set_metronome`（音量範圍 -13.98–0 dB；節拍器偏好只存在本機） |
+| 設定循環第 5 到 8 小節、set cycle bars 5-8 | `set_loop`（專案設定，可 Undo／Redo） |
 
 `set_instrument` 的 AI 參數為 `track` 或 `track_name` 加上 `instrument`。穩定值為 `piano`、`electric_piano`、`bass`、`pad`、`lead`、`pluck`、`drum_kit`。規則式解析器接受中文與英文音色名稱；修改只透過 `SetInstrumentCommand` 寫入，並由 CommandBus 管理 Undo／Redo。
 
@@ -255,6 +259,7 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - `tests/engine/CloudUsageLedgerTests.cpp`（`aurora_engine_tests`）：兩個「視窗」與 8 個執行緒同時用，送出次數剛好等於上限；損壞的檔案擋下請求；存不了檔就不送。
 - `tests/engine/CloudModelClientTests.cpp`（`aurora_engine_tests`）：對本機假伺服器的真正 HTTP 來回、錯誤原因、連不上、伺服器一直不回答時按取消在幾秒內結束。
 - `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、`duplicate_clip` 重複後的位置與 Undo、執行中失敗整組回復。
+- 編輯流程 C 新增 `set_metronome` 的設定驗證及 `set_loop` 的解析測試；節拍器工具修改本機偏好，不建立專案 Undo 步驟，循環設定則是專案命令。
 
 ## 目前的限制
 

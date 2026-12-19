@@ -134,6 +134,8 @@ struct EditSession::Impl
     /** The temporary track a recording goes to; 0 when not recording. */
     te::EditItemID recordTrackId;
     te::WaveInputDevice* recordInput = nullptr;
+    MetronomeSettings metronome;
+    bool countInActive = false;
 
     /** Meter clients, one per track's level meter plugin and one for the
         master, registered while the measurer exists (weak references: a
@@ -151,6 +153,14 @@ struct EditSession::Impl
             if (auto* lm = m->measurer.get())
                 lm->removeClient (m->client);
         meters.clear();
+    }
+
+    void applyMetronomeSettings()
+    {
+        edit->clickTrackEnabled = metronome.enabled;
+        edit->clickTrackEmphasiseBars = true;
+        edit->clickTrackRecordingOnly = metronome.recordingOnly;
+        edit->clickTrackGain = std::pow (10.0f, metronome.gainDb / 20.0f);
     }
 
     /** The note being previewed (startNotePreview), to stop it again. */
@@ -415,6 +425,21 @@ namespace
         temp.deleteFile();
         return false;
     }
+
+/** Preferences are application state. Keep them out of project and autosave
+    copies; applySettings() restores the project's cycle on load. */
+void stripApplicationPreferences (juce::ValueTree& state)
+{
+    auto click = state.getChildWithName (te::IDs::CLICKTRACK);
+    if (click.isValid())
+        for (const auto id : { te::IDs::active, te::IDs::level, te::IDs::emphasiseBars, te::IDs::onlyRecording })
+            click.removeProperty (id, nullptr);
+
+    auto transport = state.getChildWithName (te::IDs::TRANSPORT);
+    if (transport.isValid())
+        for (const auto id : { te::IDs::looping, te::IDs::loopPoint1, te::IDs::loopPoint2 })
+            transport.removeProperty (id, nullptr);
+}
 }
 
 //==============================================================================
@@ -422,6 +447,7 @@ EditSession::EditSession (EngineHost& h)
     : host (h), impl (std::make_unique<Impl> (EngineHostAccess::getEngine (h)))
 {
     impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
+    impl->applyMetronomeSettings();
 }
 
 EditSession::~EditSession()
@@ -443,6 +469,8 @@ void EditSession::reset()
     impl->savedCopies.clear();
     impl->liveTrackId = {};
     impl->edit = makeEdit (impl->engine, createEmptyState (impl->engine), impl->recordingFolder);
+    impl->edit->setClickTrackRange ({});
+    impl->applyMetronomeSettings();
 }
 
 //==============================================================================
@@ -459,6 +487,7 @@ Result EditSession::saveContent (const std::filesystem::path& folderPath)
     impl->edit->flushState();
     auto state = impl->edit->state.createCopy();
     removeInputRouting (state);   // live MIDI / recording routing is not part of the project
+    stripApplicationPreferences (state);
 
     std::map<juce::String, juce::File> copies;   // original -> copy, this save
     juce::String failure;
@@ -563,6 +592,7 @@ Result EditSession::writeSnapshot (const std::filesystem::path& folderPath)
     impl->edit->flushState();
     auto state = impl->edit->state.createCopy();
     removeInputRouting (state);   // live MIDI / recording routing is not part of the project
+    stripApplicationPreferences (state);
 
     useSavedCopiesIn (*this, state);
 
@@ -630,6 +660,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     }
 
     removeInputRouting (state);
+    stripApplicationPreferences (state);
     auto loaded = makeEdit (impl->engine, state, impl->recordingFolder);
     if (loaded == nullptr)
         return Result::fail ("Could not load the project's tracks");
@@ -641,6 +672,8 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
     impl->edit = std::move (loaded);
     impl->savedCopies.clear();
     impl->liveTrackId = {};
+    impl->edit->setClickTrackRange ({});
+    impl->applyMetronomeSettings();
     refreshAutomationStreams (*impl->edit);
     return Result::ok();
 }
@@ -677,6 +710,12 @@ void EditSession::stop()
 
 bool EditSession::isPlaying() const                 { return impl->edit->getTransport().isPlaying(); }
 double EditSession::getPositionSeconds() const      { return impl->edit->getTransport().getPosition().inSeconds(); }
+bool EditSession::isLooping() const                  { return impl->edit->getTransport().looping; }
+
+void EditSession::setLoopingForPlayback (bool enabled)
+{
+    impl->edit->getTransport().looping = enabled;
+}
 
 void EditSession::setPositionSeconds (double seconds)
 {
@@ -721,7 +760,45 @@ void EditSession::applySettings (const project::ProjectSettings& settings)
         sig->denominator = settings.timeSignature.denominator;
     }
 
+    auto& transport = impl->edit->getTransport();
+    if (settings.loopRange)
+    {
+        const auto start = beatsToSeconds (settings.loopRange->startBeat);
+        const auto end = beatsToSeconds (settings.loopRange->endBeat);
+        transport.setLoopRange ({ te::TimePosition::fromSeconds (start), te::TimePosition::fromSeconds (end) });
+        transport.looping = settings.loopEnabled;
+    }
+    else
+    {
+        transport.setLoopRange ({});
+        transport.looping = false;
+    }
+
     impl->clearEngineUndoHistory();
+}
+
+Result validateMetronomeSettings (const MetronomeSettings& settings)
+{
+    if (! std::isfinite (settings.gainDb) || settings.gainDb < minimumMetronomeGainDb
+        || settings.gainDb > maximumMetronomeGainDb)
+        return Result::fail ("Metronome level must be between -13.98 and 0 dB (Tracktion click range)");
+
+    return Result::ok();
+}
+
+Result EditSession::setMetronomeSettings (const MetronomeSettings& settings)
+{
+    if (auto result = validateMetronomeSettings (settings); result.failed())
+        return result;
+
+    impl->metronome = settings;
+    impl->applyMetronomeSettings();
+    return Result::ok();
+}
+
+MetronomeSettings EditSession::getMetronomeSettings() const
+{
+    return impl->metronome;
 }
 
 double EditSession::getTempoBpm() const
@@ -2734,7 +2811,18 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     params.useMasterPlugins = true;    // includes the master volume: export what you hear
     params.checkNodesForAudio = false; // a silent project still exports (as silence)
 
-    const auto written = te::Renderer::renderToFile ("AURORA export", params);
+    juce::File written;
+    {
+        const bool clickWasEnabled = edit.clickTrackEnabled;
+        edit.clickTrackEnabled = false; // Click is a monitoring aid, never part of a bounce.
+        struct RestoreClick
+        {
+            te::Edit& edit;
+            bool enabled;
+            ~RestoreClick() { edit.clickTrackEnabled = enabled; }
+        } restore { edit, clickWasEnabled };
+        written = te::Renderer::renderToFile ("AURORA export", params);
+    }
 
     if (written != temp || ! temp.existsAsFile())
     {
@@ -2791,6 +2879,34 @@ Result EditSession::startRecording (int inputIndex)
     transport.stop (false, false);
     transport.ensureContextAllocated();
 
+    const auto finishCountInSetup = [&]
+    {
+        edit.setCountInMode (te::Edit::CountIn::none);
+        impl->countInActive = false;
+        edit.setClickTrackRange ({});
+        impl->applyMetronomeSettings();
+    };
+
+    impl->countInActive = impl->metronome.countInOneBar;
+    edit.setCountInMode (impl->countInActive ? te::Edit::CountIn::oneBar : te::Edit::CountIn::none);
+    edit.setClickTrackRange ({});
+    if (impl->countInActive && ! impl->metronome.enabled)
+    {
+        edit.clickTrackEnabled = true;
+        edit.clickTrackRecordingOnly = false;
+
+        // Restrict the temporary click to the one-bar pre-roll. Tracktion's
+        // CountIn advances through the preceding bar before recording starts;
+        // the end of this audible range is the current record position.
+        const auto signature = getTimeSignature();
+        const auto beatsPerBar = signature.numerator * 4.0 / std::max (1, signature.denominator);
+        const auto bpm = std::max (1.0, getTempoBpm());
+        const auto countInEnd = getPositionSeconds();
+        const auto countInStart = countInEnd - beatsPerBar * 60.0 / bpm;
+        edit.setClickTrackRange ({ te::TimePosition::fromSeconds (countInStart),
+                                   te::TimePosition::fromSeconds (countInEnd) });
+    }
+
     auto* context = transport.getCurrentPlaybackContext();
     te::InputDeviceInstance* instance = nullptr;
     if (context != nullptr)
@@ -2799,11 +2915,17 @@ Result EditSession::startRecording (int inputIndex)
                 instance = i;
 
     if (instance == nullptr)
+    {
+        finishCountInSetup();
         return Result::fail ("The audio input " + input->getName().toStdString() + " is not available");
+    }
 
     auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast()), nullptr);
     if (track == nullptr)
+    {
+        finishCountInSetup();
         return Result::fail ("Could not create a track to record on");
+    }
 
     track->setName ("Recording");
 
@@ -2817,6 +2939,7 @@ Result EditSession::startRecording (int inputIndex)
     if (auto target = instance->setTarget (track->itemID, true, nullptr, 0); ! target)
     {
         cleanUp();
+        finishCountInSetup();
         return Result::fail ("Could not route the input: " + target.error().toStdString());
     }
 
@@ -2830,6 +2953,7 @@ Result EditSession::startRecording (int inputIndex)
     {
         impl->recordTrackId = {};
         impl->recordInput = nullptr;
+        finishCountInSetup();
         cleanUp();
         return Result::fail ("Recording could not start (is the audio device running?)");
     }
@@ -2846,6 +2970,10 @@ std::vector<RecordedTake> EditSession::stopRecording()
 
     auto& edit = *impl->edit;
     edit.getTransport().stop (false, true);   // finishes the files and adds their clips
+    edit.setCountInMode (te::Edit::CountIn::none);
+    impl->countInActive = false;
+    edit.setClickTrackRange ({});
+    impl->applyMetronomeSettings();
 
     const auto trackId = impl->recordTrackId;
     impl->recordTrackId = {};

@@ -46,6 +46,26 @@ Result validateTimeSignature (TimeSignature ts)
     }
 }
 
+Result validateLoopRange (LoopRange range)
+{
+    if (! std::isfinite (range.startBeat) || ! std::isfinite (range.endBeat)
+        || range.startBeat < 0.0 || range.endBeat <= range.startBeat)
+        return Result::fail ("Loop range must have a non-negative start and a later end");
+
+    return Result::ok();
+}
+
+LoopRange defaultLoopRange (std::optional<LoopRange> selectedRange, double beatsPerBar)
+{
+    if (selectedRange && validateLoopRange (*selectedRange).wasOk())
+        return *selectedRange;
+
+    if (! std::isfinite (beatsPerBar) || beatsPerBar <= 0.0)
+        beatsPerBar = 4.0;
+
+    return { 0.0, 4.0 * beatsPerBar };
+}
+
 Result validateSampleRate (int rate)
 {
     if (rate < limits::minSampleRate || rate > limits::maxSampleRate)
@@ -60,6 +80,13 @@ Result validate (const ProjectSettings& s)
                     validateTimeSignature (s.timeSignature), validateSampleRate (s.sampleRate) })
         if (r.failed())
             return r;
+
+    if (s.loopRange)
+        if (auto r = validateLoopRange (*s.loopRange); r.failed())
+            return r;
+
+    if (s.loopEnabled && ! s.loopRange)
+        return Result::fail ("An enabled loop must have a loop range");
 
     return Result::ok();
 }

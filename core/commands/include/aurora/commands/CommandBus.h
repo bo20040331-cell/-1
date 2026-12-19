@@ -86,7 +86,7 @@ private:
 
     void pushStep (Step);
     void notifyListeners();
-    static void revertAll (Step&);
+    static void revertAll (Step&, bool forTransactionRollback = false);
 
     std::size_t maxUndoSteps;
     std::vector<Step> undoStack, redoStack;

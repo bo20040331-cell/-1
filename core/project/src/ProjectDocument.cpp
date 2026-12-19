@@ -22,6 +22,16 @@ ProjectDocument::ProjectDocument()
 
 ProjectDocument::~ProjectDocument() = default;
 
+Result ProjectDocument::setLoopEnabled (bool enabled)
+{
+    if (settings.loopEnabled == enabled)
+        return Result::ok();
+
+    settings.loopEnabled = enabled;
+    notify();
+    return Result::ok();
+}
+
 void ProjectDocument::createNew()
 {
     bus.rollbackTransaction();   // the old project is thrown away anyway
@@ -76,6 +86,7 @@ Result ProjectDocument::save()
         return r;
 
     savedPosition = bus.getHistoryPosition();
+    savedLoopEnabled = settings.loopEnabled;
     recoveredUnsaved = false;
     notify();
     return Result::ok();
@@ -112,6 +123,7 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
 
     folder = newFolder;
     savedPosition = bus.getHistoryPosition();
+    savedLoopEnabled = settings.loopEnabled;
     recoveredUnsaved = false;
     notify();
     return Result::ok();
@@ -119,7 +131,8 @@ Result ProjectDocument::saveAs (const std::filesystem::path& target)
 
 bool ProjectDocument::hasUnsavedChanges() const noexcept
 {
-    return recoveredUnsaved || bus.hasUncommittedChanges() || bus.getHistoryPosition() != savedPosition;
+    return recoveredUnsaved || bus.hasUncommittedChanges() || bus.getHistoryPosition() != savedPosition
+        || settings.loopEnabled != savedLoopEnabled;
 }
 
 Result ProjectDocument::writeSnapshot (const std::filesystem::path& snapshotFolder) const
@@ -164,6 +177,7 @@ void ProjectDocument::resetHistoryAsSaved()
 {
     bus.clearHistory();
     savedPosition = bus.getHistoryPosition();
+    savedLoopEnabled = settings.loopEnabled;
     recoveredUnsaved = false;
 }
 

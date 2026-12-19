@@ -18,6 +18,7 @@ MySong.aurora/
 - `project.json` 由 `core/project` 的 `ProjectFile` 讀寫；`edit.tracktionedit` 與 `audio/` 由 `core/engine` 的 `EditSession` 透過 `ProjectContent` 介面讀寫。`ProjectDocument` 先寫 Edit 再寫 `project.json`；開檔時兩者都讀取成功才取代目前的專案。
 - Tempo 與拍號以 `project.json` 為準，開檔後複製到 Edit。
 - 總音量（M1c）存在 `edit.tracktionedit` 裡（Tracktion 的 master volume），不在 `project.json`；不需要改格式版本。M1c 之前存的專案保留當時的總音量（Tracktion 預設 -3 dB），新專案從 0 dB 開始。
+- Cycle 的啟用狀態與循環範圍由 `ProjectSettings` 存在 `project.json`，開檔時套用到 Tracktion Transport，並透過 CommandBus Undo／Redo。節拍器的開關、音量與 count-in 屬於本機應用程式偏好，不寫入專案，也不隨專案切換。
 - 輸出的 WAV 檔由使用者選擇位置，不放進專案資料夾。
 - 藍圖第 8 節中的 `midi/`、`plugins/`、`cache/`、`exports/` 等資料夾，在對應功能第一次需要時才建立，不預先建立空資料夾。
 
@@ -54,6 +55,8 @@ MySong.aurora/
 | `project.sample_rate` | 整數 | 8000 到 384000 |
 | `project.tempo` | 數字 | 20 到 999 BPM |
 | `project.time_signature` | `[分子, 分母]` | 分子 1 到 32；分母 1、2、4、8、16、32 |
+| `project.loop_enabled` | 布林值 | 循環播放開關；省略時為 `false`，啟用時必須有循環範圍 |
+| `project.loop_range` | `{ "start_beat", "end_beat" }` | 選填；起點不可小於 0，結束拍必須大於起點；以拍數表示 |
 
 不認得的欄位（例如藍圖範例中的 `tracks`）會被忽略。軌道資料不在 `project.json`，而在 `edit.tracktionedit`。
 

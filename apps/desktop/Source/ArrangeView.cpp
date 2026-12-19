@@ -30,6 +30,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
     };
 
     return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
+        && loopRangeSeconds == o.loopRangeSeconds && loopEnabled == o.loopEnabled
         && std::equal (tracks.begin(), tracks.end(), o.tracks.begin(), o.tracks.end(), sameTrack)
         && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip);
 }
@@ -249,7 +250,11 @@ private:
 class ArrangeView::Ruler final : public juce::Component
 {
 public:
-    explicit Ruler (ArrangeView& o) : owner (o) { setWantsKeyboardFocus (false); }
+    explicit Ruler (ArrangeView& o) : owner (o)
+    {
+        setWantsKeyboardFocus (false);
+        setTooltip ("Click or drag to move the playhead. Shift-drag to create, move or resize the Cycle range.");
+    }
 
     void paint (juce::Graphics& g) override
     {
@@ -261,6 +266,21 @@ public:
         const int step = barLabelStep (pixelsPerBar, 56.0);
         const auto beatSeconds = secondsPerBeat (c);
         const bool showBeats = beatSeconds * owner.pixelsPerSecond >= 10.0;
+
+        auto shownRange = c.loopRangeSeconds;
+        if (dragging)
+            shownRange = previewRange;
+        if (shownRange)
+        {
+            const auto x1 = owner.secondsToX ((float) shownRange->first);
+            const auto x2 = owner.secondsToX ((float) shownRange->second);
+            const auto colour = juce::Colour (0xff45c6a0).withAlpha (c.loopEnabled ? 0.24f : 0.10f);
+            g.setColour (colour);
+            g.fillRect (juce::Rectangle<float> (x1, 0.0f, std::max (2.0f, x2 - x1), (float) getHeight()));
+            g.setColour (juce::Colour (0xff45c6a0).withAlpha (c.loopEnabled ? 0.95f : 0.5f));
+            g.drawVerticalLine ((int) x1, 0.0f, (float) getHeight());
+            g.drawVerticalLine ((int) x2, 0.0f, (float) getHeight());
+        }
 
         const auto firstBar = (int) std::floor (owner.viewStartSeconds / barSeconds);
         const auto lastBar = (int) std::ceil (owner.xToSeconds ((float) getWidth()) / barSeconds);
@@ -301,8 +321,103 @@ public:
         g.drawVerticalLine ((int) px, 0.0f, (float) getHeight());
     }
 
-    void mouseDown (const juce::MouseEvent& e) override  { report (e); }
-    void mouseDrag (const juce::MouseEvent& e) override  { report (e); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        downX = e.x;
+        dragging = false;
+        loopGesture = e.mods.isShiftDown();
+        if (! loopGesture)
+        {
+            mode = Mode::create;
+            previewRange = {};
+            return;
+        }
+
+        if (owner.content.loopRangeSeconds)
+        {
+            const auto startX = owner.secondsToX ((float) owner.content.loopRangeSeconds->first);
+            const auto endX = owner.secondsToX ((float) owner.content.loopRangeSeconds->second);
+            if (std::abs (e.x - startX) <= 7)
+                mode = Mode::resizeStart;
+            else if (std::abs (e.x - endX) <= 7)
+                mode = Mode::resizeEnd;
+            else if (e.x > startX && e.x < endX)
+            {
+                mode = Mode::move;
+                originalRange = *owner.content.loopRangeSeconds;
+            }
+            else
+                mode = Mode::create;
+        }
+        else
+            mode = Mode::create;
+
+        const auto time = std::max (0.0, owner.xToSeconds ((float) e.x));
+        previewRange = { time, time };
+    }
+
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! loopGesture)
+        {
+            report (e);
+            return;
+        }
+
+        if (std::abs (e.x - downX) >= 3)
+            dragging = true;
+        if (! dragging)
+            return;
+
+        const auto beat = secondsPerBeat (owner.content);
+        const auto snap = [beat] (double seconds) { return std::max (0.0, std::round (seconds / beat) * beat); };
+        const auto now = snap (owner.xToSeconds ((float) e.x));
+        const auto down = snap (owner.xToSeconds ((float) downX));
+        switch (mode)
+        {
+            case Mode::create: previewRange = { std::min (down, now), std::max (down, now) }; break;
+            case Mode::resizeStart:
+                previewRange = { std::min (now, owner.content.loopRangeSeconds->second - secondsPerBeat (owner.content)),
+                                 owner.content.loopRangeSeconds->second };
+                break;
+            case Mode::resizeEnd:
+                previewRange = { owner.content.loopRangeSeconds->first,
+                                 std::max (now, owner.content.loopRangeSeconds->first + secondsPerBeat (owner.content)) };
+                break;
+            case Mode::move:
+            {
+                const auto delta = now - down;
+                const auto length = originalRange.second - originalRange.first;
+                const auto start = snap (originalRange.first + delta);
+                previewRange = { start, start + length };
+                break;
+            }
+        }
+        repaint();
+    }
+
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! loopGesture)
+        {
+            report (e);
+            return;
+        }
+
+        if (! dragging)
+        {
+            report (e);
+            loopGesture = false;
+            return;
+        }
+        const auto beat = secondsPerBeat (owner.content);
+        if (previewRange.second - previewRange.first < beat)
+            previewRange.second = previewRange.first + beat;
+        if (owner.onSetLoopRange)
+            owner.onSetLoopRange (previewRange.first, previewRange.second);
+        dragging = false;
+        loopGesture = false;
+    }
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
@@ -310,6 +425,8 @@ public:
     }
 
 private:
+    enum class Mode { create, move, resizeStart, resizeEnd };
+
     void report (const juce::MouseEvent& e)
     {
         if (owner.onPositionClicked)
@@ -317,6 +434,10 @@ private:
     }
 
     ArrangeView& owner;
+    Mode mode = Mode::create;
+    bool dragging = false, loopGesture = false;
+    int downX = 0;
+    std::pair<double, double> previewRange { 0.0, 0.0 }, originalRange { 0.0, 0.0 };
 };
 
 //==============================================================================

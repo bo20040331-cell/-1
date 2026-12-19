@@ -5,6 +5,8 @@
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/ProjectDocument.h"
 
+#include <functional>
+
 namespace aurora::agent
 {
 
@@ -21,7 +23,8 @@ namespace aurora::agent
     "track_name" (case-insensitive, must match exactly one track).
 
     The session and document must outlive the registry. Message thread only. */
-core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::ProjectDocument&);
+core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::ProjectDocument&,
+                               std::function<core::Result (const engine::MetronomeSettings&)> onSetMetronomeSettings = {});
 
 /** The track a tool's arguments name, or a user-readable error. */
 core::Result resolveTrack (const engine::EditSession&, const Json& arguments, engine::TrackId& out);

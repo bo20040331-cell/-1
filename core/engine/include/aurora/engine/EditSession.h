@@ -221,6 +221,22 @@ struct ExportOptions
     int bitDepth = 24;             ///< 16, 24 or 32 (float)
 };
 
+/** User-level click settings. They are kept outside .aurora projects. */
+struct MetronomeSettings
+{
+    bool enabled = false;
+    float gainDb = -6.0f;
+    bool recordingOnly = false;
+    bool countInOneBar = false;
+
+    friend bool operator== (const MetronomeSettings&, const MetronomeSettings&) = default;
+};
+
+/** Tracktion v3.2.0 clamps click gain to linear 0.2..1.0 (about -13.98..0 dB). */
+inline constexpr float minimumMetronomeGainDb = -13.98f;
+inline constexpr float maximumMetronomeGainDb = 0.0f;
+core::Result validateMetronomeSettings (const MetronomeSettings&);
+
 /** Wraps the Tracktion Edit of the open project (AGENTS.md §12).
 
     - The Edit is the engine-side model: audio tracks, clips, tempo and the
@@ -300,10 +316,15 @@ public:
     /** If playing and the position has reached the end of the last clip, stops
         and returns true. Called by the UI timer so playback does not run on in silence. */
     bool stopIfPastEnd();
+    bool isLooping() const;
+    /** Temporary transport override used while recording into a cycle project. */
+    void setLoopingForPlayback (bool);
 
     //==============================================================================
     // Project settings -> Edit
     void applySettings (const project::ProjectSettings&);
+    core::Result setMetronomeSettings (const MetronomeSettings&);
+    MetronomeSettings getMetronomeSettings() const;
     double getTempoBpm() const;
     project::TimeSignature getTimeSignature() const;
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/commands/CommandBus.h"
 #include "aurora/project/ProjectCommands.h"
+#include "aurora/project/ProjectDocument.h"
 #include "aurora/project/ProjectSettings.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -48,6 +49,16 @@ TEST_CASE ("Tempo and time signature formatting", "[project]")
     CHECK (formatTimeSignature ({ 6, 8 }) == "6/8");
 }
 
+TEST_CASE ("Loop range validation and defaulting", "[project][cycle]")
+{
+    CHECK (validateLoopRange ({ 0.0, 16.0 }));
+    CHECK (validateLoopRange ({ -1.0, 16.0 }).failed());
+    CHECK (validateLoopRange ({ 4.0, 4.0 }).failed());
+    CHECK (validateLoopRange ({ 0.0, std::numeric_limits<double>::infinity() }).failed());
+    CHECK (defaultLoopRange (std::nullopt, 3.0) == LoopRange { 0.0, 12.0 });
+    CHECK (defaultLoopRange (LoopRange { 2.0, 5.0 }, 4.0) == LoopRange { 2.0, 5.0 });
+}
+
 TEST_CASE ("Project commands change settings through the CommandBus with undo", "[project][commands]")
 {
     ProjectSettings s;
@@ -68,4 +79,27 @@ TEST_CASE ("Project commands change settings through the CommandBus with undo", 
     REQUIRE (bus.undo());
     REQUIRE (bus.undo());
     CHECK (s == ProjectSettings {});
+}
+
+TEST_CASE ("Set loop range and enabled state are undoable project changes", "[project][commands][cycle]")
+{
+    ProjectDocument document;
+    auto& settings = document.getSettingsForCommands();
+    auto& bus = document.getCommandBus();
+    REQUIRE (bus.execute (std::make_unique<SetLoopRangeCommand> (settings, LoopRange { 4.0, 12.0 })));
+    CHECK (bus.getNumUndoSteps() == 1);
+    REQUIRE (bus.execute (std::make_unique<SetLoopEnabledCommand> (document, true)));
+    CHECK (bus.getNumUndoSteps() == 2);
+    CHECK (settings.loopEnabled);
+
+    REQUIRE (bus.undo());
+    CHECK (settings.loopRange == LoopRange { 4.0, 12.0 });
+    CHECK_FALSE (settings.loopEnabled);
+    REQUIRE (bus.undo());
+    CHECK_FALSE (settings.loopRange.has_value());
+    CHECK_FALSE (settings.loopEnabled);
+    REQUIRE (bus.redo());
+    CHECK (settings.loopRange == LoopRange { 4.0, 12.0 });
+    REQUIRE (bus.redo());
+    CHECK (settings.loopEnabled);
 }

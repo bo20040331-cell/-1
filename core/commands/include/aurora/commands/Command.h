@@ -35,6 +35,13 @@ public:
     virtual core::Result validate() const = 0;
     virtual core::Result apply() = 0;
     virtual void revert() = 0;
+
+    /** Non-project state changes (for example an application preference) may
+        run through approval and a transaction without becoming an undo step. */
+    virtual bool shouldAddToHistory() const noexcept { return true; }
+
+    /** A transaction rollback restores even non-undoable side effects. */
+    virtual void revertForRollback() { revert(); }
 };
 
 } // namespace aurora::commands

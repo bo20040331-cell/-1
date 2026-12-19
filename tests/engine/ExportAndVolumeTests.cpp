@@ -7,6 +7,7 @@
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/MixerCommands.h"
+#include "aurora/engine/testing/HostedAudio.h"
 #include "aurora/project/ProjectFile.h"
 #include "EngineTestHost.h"
 
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace aurora;
 using Catch::Approx;
@@ -198,6 +200,131 @@ TEST_CASE ("Export WAV writes the whole project with the master volume", "[engin
     // Exporting changes nothing in the project.
     CHECK (bus.getNumUndoSteps() == 2);
     CHECK (session.getAudioClips().size() == 1);
+}
+
+TEST_CASE ("Export WAV excludes the application metronome", "[engine][export][metronome]")
+{
+    TempFolder temp;
+    const auto silent = writeSineWav (temp.folder.getChildFile ("silence.wav"), 1.0, 0.0f);
+    const auto target = temp.folder.getChildFile ("click-free.wav");
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, silent)).wasOk());
+    REQUIRE (session.setMetronomeSettings ({ true, -6.0f, false, false }).wasOk());
+    REQUIRE (session.exportWav (target).wasOk());
+    CHECK (readWav (target).peak < 0.005f);
+    CHECK (session.getMetronomeSettings().enabled); // export restores the monitoring preference
+}
+
+TEST_CASE ("Metronome gain respects Tracktion's reachable range", "[engine][metronome][commands]")
+{
+    engine::EditSession session (getHost());
+    const auto initial = session.getMetronomeSettings();
+
+    CHECK (engine::validateMetronomeSettings ({ true, engine::minimumMetronomeGainDb, false, false }).wasOk());
+    CHECK (engine::validateMetronomeSettings ({ true, engine::maximumMetronomeGainDb, false, false }).wasOk());
+    CHECK (engine::validateMetronomeSettings ({ true, engine::minimumMetronomeGainDb - 0.01f, false, false }).failed());
+    CHECK (engine::validateMetronomeSettings ({ true, 0.01f, false, false }).failed());
+    CHECK (engine::validateMetronomeSettings ({ true, std::nanf (""), false, false }).failed());
+
+    CHECK (session.setMetronomeSettings ({ true, engine::minimumMetronomeGainDb, false, false }).wasOk());
+    CHECK (session.setMetronomeSettings ({ true, -60.0f, false, false }).failed());
+    CHECK (session.getMetronomeSettings().gainDb == engine::minimumMetronomeGainDb);
+    REQUIRE (session.setMetronomeSettings (initial).wasOk());
+}
+
+TEST_CASE ("Metronome renders one click per beat and stays silent when disabled", "[engine][render][metronome]")
+{
+    constexpr double sampleRate = 44100.0;
+    constexpr int blockSize = 512;
+    engine::testing::HostedAudio audio (getHost(), sampleRate, blockSize, 2);
+    TempFolder temp;
+    const auto silent = writeSineWav (temp.folder.getChildFile ("silence.wav"), 3.5, 0.0f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, silent, 0.0)).wasOk());
+    REQUIRE (session.setMetronomeSettings ({ true, -6.0f, false, false }).wasOk());
+
+    const auto capture = [&] (double seconds)
+    {
+        std::vector<float> peaks;
+        juce::AudioBuffer<float> buffer (2, blockSize);
+        const auto blocks = (int) std::ceil (seconds * sampleRate / blockSize);
+        peaks.reserve ((size_t) blocks);
+        for (int i = 0; i < blocks; ++i)
+        {
+            buffer.clear();
+            audio.process (buffer);
+            peaks.push_back (std::max (buffer.getMagnitude (0, blockSize), buffer.getMagnitude (1, blockSize)));
+        }
+        return peaks;
+    };
+    const auto peakIn = [&] (const std::vector<float>& peaks, double begin, double end)
+    {
+        const auto first = std::max (0, (int) std::floor (begin * sampleRate / blockSize));
+        const auto last = std::min ((int) peaks.size(), (int) std::ceil (end * sampleRate / blockSize));
+        float peak = 0.0f;
+        for (int i = first; i < last; ++i)
+            peak = std::max (peak, peaks[(size_t) i]);
+        return peak;
+    };
+
+    session.play();
+    REQUIRE (session.isPlaying());
+    const auto rendered = capture (3.1);
+    for (int beat = 0; beat < 6; ++beat)
+    {
+        const auto start = beat * 0.5;
+        CHECK (peakIn (rendered, start, start + 0.08) > 0.005f);
+        CHECK (peakIn (rendered, start + 0.18, start + 0.42) < 0.001f);
+    }
+
+    session.stop();
+    auto settings = session.getMetronomeSettings();
+    settings.enabled = false;
+    REQUIRE (session.setMetronomeSettings (settings).wasOk());
+    session.setPositionSeconds (0.0);
+    session.play();
+    const auto disabled = capture (0.8);
+    CHECK (peakIn (disabled, 0.0, 0.8) < 0.001f);
+    session.stop();
+}
+
+TEST_CASE ("Cycle playback wraps the transport to its saved range", "[engine][render][cycle]")
+{
+    constexpr double sampleRate = 44100.0;
+    constexpr int blockSize = 512;
+    engine::testing::HostedAudio audio (getHost(), sampleRate, blockSize, 2);
+    TempFolder temp;
+    const auto silent = writeSineWav (temp.folder.getChildFile ("silence.wav"), 4.0, 0.0f);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, silent, 0.0)).wasOk());
+
+    project::ProjectSettings settings;
+    settings.tempoBpm = 120.0;
+    settings.loopRange = project::LoopRange { 2.0, 4.0 }; // seconds 1 through 2 at 120 BPM
+    settings.loopEnabled = true;
+    session.applySettings (settings);
+    session.setPositionSeconds (1.0);
+    session.play();
+    REQUIRE (session.isPlaying());
+
+    juce::AudioBuffer<float> buffer (2, blockSize);
+    auto previous = session.getPositionSeconds();
+    bool wrapped = false;
+    const auto blocks = (int) std::ceil (2.5 * sampleRate / blockSize);
+    for (int i = 0; i < blocks; ++i)
+    {
+        buffer.clear();
+        audio.process (buffer);
+        const auto position = session.getPositionSeconds();
+        if (previous > 1.85 && position < 1.2)
+            wrapped = true;
+        previous = position;
+    }
+    CHECK (wrapped);
+    session.stop();
 }
 
 TEST_CASE ("Export refuses an empty project and bad options without touching the target", "[engine][export]")

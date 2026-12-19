@@ -54,6 +54,8 @@ struct TimelineContent
     std::vector<Clip> clips;
     double tempoBpm = 120.0;
     int beatsPerBar = 4, beatUnit = 4;
+    std::optional<std::pair<double, double>> loopRangeSeconds;
+    bool loopEnabled = false;
 
     bool operator== (const TimelineContent&) const;
 };
@@ -120,6 +122,8 @@ public:
     std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
+    /** Shift-drag on the ruler creates, moves or resizes the cycle range. */
+    std::function<void (double startSeconds, double endSeconds)> onSetLoopRange;
     /** A clip was dragged to another time and/or track. */
     std::function<void (juce::uint64 clipId, juce::uint64 trackId, double startSeconds)> onMoveClip;
     /** Several clips were dragged together; the controller commits them as one undo step. */
@@ -159,6 +163,8 @@ public:
 
     /** The clip lanes for the desktop smoke test's synthetic mouse gestures. */
     juce::Component& getLaneComponentForTesting() noexcept { return *lanes; }
+    /** The ruler for the desktop smoke test's synthetic mouse gestures. */
+    juce::Component& getRulerComponentForTesting() noexcept { return *ruler; }
 
     /** The automation editor below the lanes (M4c); shown while its content has a track. */
     void setAutomationContent (const AutomationContent&);

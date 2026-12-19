@@ -100,6 +100,22 @@ TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent
     CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
 }
 
+TEST_CASE ("DAW tools: metronome level validates Tracktion's audible range", "[engine][agent][metronome]")
+{
+    Project p;
+    const auto undoSteps = p.document.getCommandBus().getNumUndoSteps();
+    REQUIRE (p.run ("set metronome level to -13.98 dB").succeeded);
+    CHECK (p.session.getMetronomeSettings().gainDb == Approx (engine::minimumMetronomeGainDb));
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == undoSteps); // computer preference, outside project Undo
+
+    const auto* tool = p.tools.find ("set_metronome");
+    REQUIRE (tool != nullptr);
+    std::unique_ptr<commands::Command> unreachableLevel;
+    REQUIRE (tool->makeCommand ({ { "gain_db", -60.0 } }, unreachableLevel).wasOk());
+    CHECK (p.document.getCommandBus().execute (std::move (unreachableLevel)).failed());
+    CHECK (p.session.getMetronomeSettings().gainDb == Approx (engine::minimumMetronomeGainDb));
+}
+
 TEST_CASE ("DAW tools: duplicate_clip repeats a clip in one undoable change", "[engine][agent][clips]")
 {
     Project p;

@@ -26,6 +26,7 @@
 | **M4e** | Bus 路由：總線、音軌輸出選擇 | 完成，已合併（PR #24）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M5** | AI Integration（MVP 只做本機 BPM／Key 分析）：M5a 分析核心、M5b 接進介面 | 完成，已合併（M5a PR #11、M5b PR #25，皆經 Codex 審查並修正）；尚未在開發者的 Windows 電腦上實機試用 |
 | M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 已合併（PR #12）；M6b 已合併（PR #26）；M6c 已合併（PR #27）；M6d 已合併（PR #28）；M6e 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| 編輯流程 C：節拍器與循環播放 | Count-in 預備拍、Cycle 循環播放與尺規手勢 | 已實作，待 CI 編譯與測試，尚未在 Windows 實機驗證 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
@@ -36,6 +37,11 @@
 - 音訊副本引用同一個來源檔，MIDI 音符副本使用現有的 `add_notes`／`delete_notes`／`change_notes` 命令。剪貼簿是單一 AURORA 專案工作階段內的程式記憶體資料，換專案時清除。
 - AI 工具 `duplicate_clip` 可依片段 id 或音軌及片段序號重複音訊／MIDI 片段；內建解析器理解指定的中文與英文說法。
 - 本地提交不編譯、不執行測試；雲端編譯、測試、審查及 PR 由後續流程負責。Windows 實機操作尚未驗證。
+
+## 編輯流程 C：節拍器與循環播放交付紀錄
+
+- 已實作：Transport 的節拍器與 Cycle 控制、Tracktion click 音量可用範圍的驗證、count-in 預備拍、尺規點擊／拖曳移動播放頭與 Shift-拖曳調整循環範圍；Cycle 透過專案命令支援 Undo／Redo，並隨 Edit 存檔。節拍器與 count-in 偏好只存在本機。
+- 驗證狀態：已新增離線 click 渲染、count-in 後錄音靜音、Cycle 回跳與存檔重開、工具解析和 UI 冒煙檢查；本分支尚未編譯或執行測試。待 CI 編譯與測試，尚未在 Windows 實機驗證。
 
 ## M0a 交付紀錄
 

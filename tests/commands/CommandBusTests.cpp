@@ -34,6 +34,22 @@ namespace
         bool failOnApply;
     };
 
+    class PreferenceCommand final : public commands::Command
+    {
+    public:
+        PreferenceCommand (bool& value, bool next) : target (value), enabled (next) {}
+        std::string getName() const override { return "preference"; }
+        std::string getDescription() const override { return "Preference"; }
+        Result validate() const override { return Result::ok(); }
+        Result apply() override { old = target; target = enabled; return Result::ok(); }
+        void revert() override {}
+        void revertForRollback() override { target = old; }
+        bool shouldAddToHistory() const noexcept override { return false; }
+    private:
+        bool& target;
+        bool enabled, old = false;
+    };
+
     std::unique_ptr<commands::Command> add (int& t, int a, bool failApply = false)
     {
         return std::make_unique<AddCommand> (t, a, failApply);
@@ -228,4 +244,29 @@ TEST_CASE ("Listeners are told about changes", "[commands]")
     bus.removeListener (id);
     REQUIRE (bus.redo());
     CHECK (calls == 3);
+}
+
+TEST_CASE ("Application preferences do not enter Undo but roll back with a failed transaction", "[commands][transaction]")
+{
+    int value = 0;
+    bool preference = false;
+    CommandBus bus;
+
+    REQUIRE (bus.execute (std::make_unique<PreferenceCommand> (preference, true)));
+    CHECK (preference);
+    CHECK (bus.getNumUndoSteps() == 0);
+    REQUIRE (bus.beginTransaction ("Mixed change"));
+    REQUIRE (bus.execute (add (value, 1)));
+    REQUIRE (bus.execute (std::make_unique<PreferenceCommand> (preference, false)));
+    REQUIRE (bus.commitTransaction());
+    CHECK (preference == false);
+    CHECK (bus.getNumUndoSteps() == 1);
+    REQUIRE (bus.undo());
+    CHECK (value == 0);
+    CHECK_FALSE (preference); // the committed preference is deliberately outside Undo
+
+    REQUIRE (bus.beginTransaction ("Rollback"));
+    REQUIRE (bus.execute (std::make_unique<PreferenceCommand> (preference, true)));
+    bus.rollbackTransaction();
+    CHECK_FALSE (preference);
 }

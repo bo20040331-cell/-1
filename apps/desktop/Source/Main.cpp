@@ -264,6 +264,62 @@ private:
                 arrange.onPositionClicked (0.5);
                 check (std::abs (editSession->getPositionSeconds() - 0.5) < 0.01, "click on the timeline moves the position");
 
+                // The ruler's normal drag moves the playhead; Shift-drag sets Cycle.
+                // Restore the transport and selection after the gesture so later checks
+                // continue with the exact state they started from.
+                {
+                    const auto positionBeforeRuler = editSession->getPositionSeconds();
+                    const auto selectionBeforeRuler = arrange.getSelectedClipIds();
+                    auto& ruler = arrange.getRulerComponentForTesting();
+                    auto gesture = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to, bool shift)
+                    {
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        const bool moved = from.getDistanceFrom (to) >= 1.0f;
+                        const auto rawModifiers = juce::ModifierKeys::leftButtonModifier
+                                                | (shift ? juce::ModifierKeys::shiftModifier : 0);
+                        auto event = [&] (juce::Point<float> p, bool dragged)
+                        {
+                            return juce::MouseEvent (source, p, juce::ModifierKeys (rawModifiers),
+                                                     juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                     juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                     juce::MouseInputSource::defaultTiltY, &c, &c, now, from, now, 1, dragged);
+                        };
+                        c.mouseDown (event (from, false));
+                        if (moved)
+                            for (int i = 1; i <= 8; ++i)
+                                c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
+                        c.mouseUp (event (to, moved));
+                    };
+
+                    const auto rulerClick = juce::Point<float> { arrange.secondsToX (0.4), 12.0f };
+                    gesture (ruler, rulerClick, rulerClick, false);
+                    check (std::abs (editSession->getPositionSeconds() - 0.4) < 0.02,
+                           "ruler click moves the playhead");
+                    gesture (ruler, { arrange.secondsToX (0.25), 12.0f }, { arrange.secondsToX (0.75), 12.0f }, false);
+                    check (std::abs (editSession->getPositionSeconds() - 0.75) < 0.02,
+                           "ruler drag still moves the playhead");
+                    gesture (ruler, { arrange.secondsToX (1.0), 12.0f }, { arrange.secondsToX (2.0), 12.0f }, true);
+                    const auto smokeLoopRange = document->getSettings().loopRange;
+                    check (smokeLoopRange && std::abs (smokeLoopRange->startBeat - 2.0) < 0.01
+                             && std::abs (smokeLoopRange->endBeat - 4.0) < 0.01,
+                           "Shift-drag creates a one-bar cycle range");
+                    view.getTransportBar().onCycleClicked();
+                    check (document->getSettings().loopEnabled, "Cycle button enables the range");
+                    view.getTransportBar().onCycleClicked();
+                    check (! document->getSettings().loopEnabled, "Cycle button disables playback");
+                    check (commands.invokeDirectly (AppController::undo, false) && document->getSettings().loopEnabled,
+                           "undo Cycle off");
+                    check (commands.invokeDirectly (AppController::undo, false)
+                             && ! document->getSettings().loopEnabled
+                             && ! document->getSettings().loopRange.has_value(),
+                           "undo Cycle on and clears the smoke-test range");
+
+                    editSession->setPositionSeconds (positionBeforeRuler);
+                    arrange.setSelectedClipIds (selectionBeforeRuler);
+                    controller->updateTransport();
+                }
+
                 // Paint the timeline once (waveforms may still be loading), so drawing runs in the test.
                 const auto image = arrange.createComponentSnapshot (arrange.getLocalBounds());
                 check (image.isValid() && arrange.getWidth() > 300 && arrange.getHeight() > 200, "timeline painted");
@@ -672,9 +728,15 @@ private:
                     check (editSession->getLiveMidiTrack() == track, "the keyboard plays the open clip's instrument track");
                     const auto transportMenu = controller->getMenuForIndex (3, "Transport");
                     bool hasKeyboardMenu = false;
+                    bool hasMetronomeCommand = false, hasCycleCommand = false;
                     for (juce::PopupMenu::MenuItemIterator it (transportMenu); it.next();)
+                    {
                         hasKeyboardMenu = hasKeyboardMenu || it.getItem().text == "MIDI Keyboard";
-                    check (hasKeyboardMenu, "Transport menu has MIDI Keyboard");
+                        hasMetronomeCommand = hasMetronomeCommand || it.getItem().text == "Metronome";
+                        hasCycleCommand = hasCycleCommand || it.getItem().text == "Cycle";
+                    }
+                    check (hasKeyboardMenu && hasMetronomeCommand && hasCycleCommand,
+                           "Transport menu index 3 has MIDI Keyboard, Metronome and Cycle");
                     const auto stepsBeforeKeyboard = document->getCommandBus().getNumUndoSteps();
                     controller->menuItemSelected (AppController::midiInputMenuBase, 0);
                     check (controller->getMidiKeyboardInput().empty(), "MIDI Keyboard > Off");
@@ -1425,6 +1487,20 @@ private:
                 engine::testing::HostedAudio audio (*engineHost, 44100.0, 512, 2);
                 check (! editSession->getAudioInputs().empty(), "virtual inputs");
 
+                const auto metronomeBeforeSmoke = editSession->getMetronomeSettings();
+                controller->toggleMetronome();
+                check (editSession->getMetronomeSettings().enabled != metronomeBeforeSmoke.enabled,
+                       "toggle the metronome preference");
+                controller->toggleMetronome();
+
+                auto countInSettings = metronomeBeforeSmoke;
+                countInSettings.enabled = false;
+                countInSettings.countInOneBar = true;
+                check (controller->setMetronomeSettings (countInSettings).wasOk()
+                         && ! editSession->getMetronomeSettings().enabled
+                         && editSession->getMetronomeSettings().countInOneBar,
+                       "set one-bar count-in while the metronome is off");
+
                 juce::AudioBuffer<float> block (2, audio.getBlockSize());
                 double phase = 0.0;
                 auto feed = [&] (double seconds)
@@ -1438,19 +1514,26 @@ private:
                     }
                 };
 
+                const auto positionBeforeCountInRecording = editSession->getPositionSeconds();
+                editSession->setPositionSeconds (0.0);
                 feed (0.2);
                 const auto stepsBefore = document->getCommandBus().getNumUndoSteps();
                 check (commands.invokeDirectly (AppController::recordToggle, false) && controller->isRecording()
                          && view.getTransportBar().isShowingRecording(), "start recording (R)");
-                feed (1.0);
+                feed (3.0);   // one 2 s count-in at 120 BPM, followed by one second of recording
                 controller->updateTransport();   // the timer must not stop a recording at the end of the content
                 check (controller->isRecording(), "recording continues past the end");
                 check (commands.invokeDirectly (AppController::recordToggle, false) && ! controller->isRecording()
                          && editSession->getAudioClips().size() == 1
                          && document->getCommandBus().getNumUndoSteps() == stepsBefore + 1, "stop recording adds one undoable clip");
+                check (controller->setMetronomeSettings (metronomeBeforeSmoke).wasOk(), "restore metronome preferences after count-in smoke test");
+                editSession->setPositionSeconds (positionBeforeCountInRecording);
+                controller->updateTransport();
                 const auto clips = editSession->getAudioClips();
                 check (! clips.empty() && engine::fileFromUtf8 (clips[0].sourceFileUtf8).isAChildOf (recProject.getChildFile ("audio")),
                        "take recorded into the project's audio folder");
+                check (! clips.empty() && clips[0].lengthSeconds > 0.5 && clips[0].lengthSeconds < 1.5,
+                       "one-bar count-in completes before the recorded take begins");
                 check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "undo recording");
                 check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 1, "redo recording");
 

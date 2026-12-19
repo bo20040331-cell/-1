@@ -409,6 +409,8 @@ namespace
 
         Result parse (std::vector<PlanStep>& steps)
         {
+            if (isMetronome())       return metronome (steps);
+            if (isLoop())            return loop (steps);
             if (isRename())         return rename (steps);
             if (isTimeSignature())  return timeSignature (steps);
             if (isTempo())          return tempo (steps);
@@ -584,6 +586,103 @@ namespace
             if (containsAny (s, downZh) || containsAnyWord (s, downEn)) return Direction::down;
             if (containsAny (s, upZh)   || containsAnyWord (s, upEn))   return Direction::up;
             return Direction::none;
+        }
+
+        bool isMetronome() const
+        {
+            return s.find ("metronome") != std::string::npos || s.find ("節拍器") != std::string::npos
+                || s.find ("节拍器") != std::string::npos;
+        }
+
+        Result metronome (std::vector<PlanStep>& steps) const
+        {
+            if (auto r = needsTool ("set_metronome", "開關節拍器", "toggle the metronome"); r.failed())
+                return r;
+
+            const bool off = containsAny (s, { "關掉", "关掉", "关闭", "關閉" })
+                          || containsAnyWord (s, { "off", "disable", "stop" });
+            const bool on = containsAny (s, { "打開", "打开", "開啟", "开启" })
+                         || containsAnyWord (s, { "on", "enable", "start" });
+
+            const bool levelRequest = s.find ("db") != std::string::npos
+                                   || containsAny (s, { "音量", "响度", "音量設", "音量设" })
+                                   || containsAnyWord (s, { "volume", "level" });
+            if (levelRequest)
+            {
+                const auto level = findNumber (s);
+                if (! level)
+                    return Result::fail (say ("請說出節拍器音量的 dB 數值。", "Give a metronome level in dB."));
+
+                Json args { { "gain_db", level->value } };
+                if (off != on)
+                    args["enabled"] = ! off;
+                const auto value = std::to_string (level->value);
+                steps.push_back ({ "set_metronome", std::move (args),
+                                   say ("設定節拍器音量為 " + value + " dB", "Set metronome level to " + value + " dB") });
+                return Result::ok();
+            }
+
+            if (off == on)
+                return Result::fail (say ("請說打開或關掉節拍器。", "Say whether to turn the metronome on or off."));
+
+            steps.push_back ({ "set_metronome", { { "enabled", on } },
+                               say (on ? "打開節拍器" : "關掉節拍器", on ? "Turn the metronome on" : "Turn the metronome off") });
+            return Result::ok();
+        }
+
+        bool isLoop() const
+        {
+            return s.find ("loop") != std::string::npos || s.find ("cycle") != std::string::npos
+                || s.find ("循環") != std::string::npos || s.find ("循环") != std::string::npos;
+        }
+
+        Result loop (std::vector<PlanStep>& steps) const
+        {
+            if (auto r = needsTool ("set_loop", "設定循環", "set cycle playback"); r.failed())
+                return r;
+
+            std::vector<int> numbers;
+            for (std::size_t i = 0; i < s.size();)
+            {
+                if (s[i] < '0' || s[i] > '9')
+                {
+                    ++i;
+                    continue;
+                }
+                const auto begin = i;
+                while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+                    ++i;
+                if (i - begin > 6)
+                    return Result::fail (say ("小節數字太大。", "The bar number is too large."));
+                numbers.push_back (std::atoi (s.substr (begin, i - begin).c_str()));
+            }
+
+            const bool off = containsAny (s, { "關閉", "關掉", "关闭", "关掉" })
+                          || containsAnyWord (s, { "off", "disable", "stop" });
+            const bool on = containsAny (s, { "打開", "打开", "開啟", "开启" })
+                         || containsAnyWord (s, { "on", "enable", "start" });
+            if (numbers.size() >= 2)
+            {
+                const auto first = numbers[0], last = numbers[1];
+                if (first < 1 || last < first)
+                    return Result::fail (say ("循環小節必須是正數，且結束小節不可早於開始小節。",
+                                              "Cycle bars must be positive and the end bar must not precede the start bar."));
+                Json args { { "start_bar", first }, { "end_bar", last } };
+                if (off != on)
+                    args["enabled"] = ! off;
+                steps.push_back ({ "set_loop", std::move (args),
+                                   say ("循環第 " + std::to_string (first) + " 到 " + std::to_string (last) + " 小節",
+                                        "Cycle bars " + std::to_string (first) + " to " + std::to_string (last)) });
+                return Result::ok();
+            }
+            if (off != on)
+            {
+                steps.push_back ({ "set_loop", { { "enabled", ! off } },
+                                   say (off ? "關閉循環" : "打開循環", off ? "Turn cycle off" : "Turn cycle on") });
+                return Result::ok();
+            }
+            return Result::fail (say ("請指定循環小節範圍，或說打開／關閉循環。",
+                                      "Give a bar range, or say whether to turn cycle on or off."));
         }
 
         bool saysAbsolute() const

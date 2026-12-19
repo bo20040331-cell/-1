@@ -7,6 +7,8 @@
 namespace aurora::project
 {
 
+class ProjectDocument;
+
 /** Changes the project tempo. Command name: "set_tempo". */
 class SetTempoCommand final : public commands::Command
 {
@@ -56,6 +58,40 @@ public:
 private:
     ProjectSettings& settings;
     std::string newName, oldName;
+};
+
+/** Changes the cycle in project beats. Command name: "set_loop_range". */
+class SetLoopRangeCommand final : public commands::Command
+{
+public:
+    SetLoopRangeCommand (ProjectSettings& target, LoopRange newRange);
+
+    std::string getName() const override        { return "set_loop_range"; }
+    std::string getDescription() const override { return "Set Loop Range"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    ProjectSettings& settings;
+    LoopRange newRange, oldRange;
+    bool hadOldRange = false;
+};
+
+/** Changes the saved cycle switch through CommandBus so it can be undone. */
+class SetLoopEnabledCommand final : public commands::Command
+{
+public:
+    SetLoopEnabledCommand (ProjectDocument&, bool enabled);
+
+    std::string getName() const override        { return "set_loop_enabled"; }
+    std::string getDescription() const override { return enabled ? "Enable Loop" : "Disable Loop"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+private:
+    ProjectDocument& document;
+    bool enabled = false, oldEnabled = false;
 };
 
 } // namespace aurora::project

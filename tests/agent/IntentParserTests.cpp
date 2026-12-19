@@ -30,7 +30,8 @@ namespace
         // Keep this list in sync with registerDawTools() in DawTools.cpp.
         static const auto r = registryWith ({ "get_project", "set_tempo", "set_time_signature", "rename_project",
                                               "set_master_volume", "add_track", "set_instrument", "delete_track",
-                                              "duplicate_clip", "set_track_mute", "set_track_solo" });
+                                              "duplicate_clip", "set_track_mute", "set_track_solo",
+                                              "set_metronome", "set_loop" });
         return r;
     }
 
@@ -40,7 +41,7 @@ namespace
         static const auto r = registryWith ({ "get_project", "set_tempo", "set_time_signature", "rename_project",
                                               "set_master_volume", "add_track", "set_instrument", "delete_track",
                                               "duplicate_clip", "set_track_mute", "set_track_solo",
-                                              "set_track_volume", "add_effect" });
+                                              "set_track_volume", "add_effect", "set_metronome", "set_loop" });
         return r;
     }
 
@@ -80,6 +81,22 @@ TEST_CASE ("Parser: tempo", "[agent][parser]")
     requireStep (parse ("速度放慢 10"), 0, "set_tempo", { { "change_bpm", -10.0 } });
     requireStep (parse ("速度提高到 130"), 0, "set_tempo", { { "bpm", 130.0 } });
     requireStep (parse ("a bit faster tempo"), 0, "set_tempo", { { "change_bpm", 5.0 } });
+}
+
+TEST_CASE ("Parser: metronome and cycle", "[agent][parser]")
+{
+    requireStep (parse ("metronome on"), 0, "set_metronome", { { "enabled", true } });
+    requireStep (parse ("metronome off"), 0, "set_metronome", { { "enabled", false } });
+    requireStep (parse ("关掉节拍器"), 0, "set_metronome", { { "enabled", false } });
+    requireStep (parse ("set metronome level to -13.98 dB"), 0, "set_metronome", { { "gain_db", -13.98 } });
+    requireStep (parse ("设置节拍器音量为 -6 dB"), 0, "set_metronome", { { "gain_db", -6.0 } });
+    requireStep (parse ("打開節拍器"), 0, "set_metronome", { { "enabled", true } });
+    requireStep (parse ("關掉節拍器"), 0, "set_metronome", { { "enabled", false } });
+    requireStep (parse ("打开节拍器"), 0, "set_metronome", { { "enabled", true } });
+    requireStep (parse ("loop bars 5-8"), 0, "set_loop", { { "start_bar", 5 }, { "end_bar", 8 } });
+    requireStep (parse ("循環第 5 到 8 小節"), 0, "set_loop", { { "start_bar", 5 }, { "end_bar", 8 } });
+    requireStep (parse ("关闭循环"), 0, "set_loop", { { "enabled", false } });
+    requireStep (parse ("loop on"), 0, "set_loop", { { "enabled", true } });
 }
 
 TEST_CASE ("Parser: time signature", "[agent][parser]")

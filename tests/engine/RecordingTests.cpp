@@ -16,6 +16,7 @@
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace aurora;
@@ -120,6 +121,49 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     INFO (redone.getError());
     REQUIRE (redone.wasOk());
     CHECK (session.getAudioClips().size() == 1);
+}
+
+TEST_CASE ("A disabled metronome clicks during count-in but stays silent while recording", "[engine][record][metronome]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    REQUIRE_FALSE (session.getAudioInputs().empty());
+    REQUIRE (session.setMetronomeSettings ({ false, -6.0f, false, true }).wasOk());
+
+    double phase = 0.0;
+    feedSine (audio, 2, 0.2, phase);   // let the hosted device start before recording
+    session.setPositionSeconds (0.0);
+    REQUIRE (session.startRecording (0).wasOk());
+
+    const auto renderPeak = [&] (double seconds)
+    {
+        juce::AudioBuffer<float> buffer (2, audio.getBlockSize());
+        const auto blocks = (int) std::ceil (seconds * audio.getSampleRate() / audio.getBlockSize());
+        float peak = 0.0f;
+        const auto step = juce::MathConstants<double>::twoPi * 440.0 / audio.getSampleRate();
+        for (int b = 0; b < blocks; ++b)
+        {
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const auto value = 0.5f * (float) std::sin (phase);
+                phase += step;
+                for (int c = 0; c < buffer.getNumChannels(); ++c)
+                    buffer.setSample (c, i, value);
+            }
+            audio.process (buffer);
+            peak = std::max (peak, std::max (buffer.getMagnitude (0, buffer.getNumSamples()),
+                                             buffer.getMagnitude (1, buffer.getNumSamples())));
+        }
+        return peak;
+    };
+
+    CHECK (renderPeak (2.1) > 0.005f);   // one bar of pre-roll, then the first recording blocks
+    CHECK (renderPeak (0.9) < 0.001f);   // the count-in range has ended; input monitoring is off
+    const auto takes = session.stopRecording();
+    REQUIRE (takes.size() == 1);
+    CHECK (fileSeconds (takes.front().file) == Approx (1.0).margin (0.4));
 }
 
 TEST_CASE ("Track and clip commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
