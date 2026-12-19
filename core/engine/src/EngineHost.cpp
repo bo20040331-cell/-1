@@ -98,6 +98,7 @@ namespace
         const bool scanOutOfProcess;
     };
 
+#if JUCE_PLUGINHOST_VST3
     juce::AudioPluginFormat* findVST3Format (tracktion::Engine& engine)
     {
         for (auto* format : engine.getPluginManager().pluginFormatManager.getFormats())
@@ -105,6 +106,7 @@ namespace
                 return format;
         return nullptr;
     }
+#endif
 
     PluginInfo toPluginInfo (const juce::PluginDescription& d)
     {
@@ -165,7 +167,12 @@ juce::String EngineHost::describeAudioDevice() const
 //==============================================================================
 bool EngineHost::runPluginScanProcess (const juce::String& commandLine)
 {
+#if JUCE_PLUGINHOST_VST3
     return tracktion::PluginManager::startChildProcessPluginScan (commandLine);
+#else
+    juce::ignoreUnused (commandLine);
+    return false;
+#endif
 }
 
 std::vector<juce::File> EngineHost::getDefaultPluginFolders()
@@ -195,6 +202,7 @@ std::vector<PluginInfo> EngineHost::getKnownPlugins() const
 
 namespace
 {
+#if JUCE_PLUGINHOST_VST3
     /** Starts the separate scanning process once and stops it again. Tracktion
         falls back to scanning inside AURORA when it cannot start that process
         (e.g. blocked by a virus checker), where a crashing plug-in would take
@@ -212,12 +220,19 @@ namespace
         probe.killWorkerProcess();
         return launched;
     }
+#endif
 }
 
 PluginScanResult EngineHost::scanForPlugins (const std::vector<juce::File>& folders,
                                              std::function<bool (float, const juce::String&)> keepGoing)
 {
     PluginScanResult result;
+#if ! JUCE_PLUGINHOST_VST3
+    juce::ignoreUnused (folders, keepGoing);
+    result.numPlugins = (int) getKnownPlugins().size();
+    result.error = "VST3 plug-ins are not available on this platform";
+    return result;
+#else
     impl->scanCancelled = false;
     auto& engine = *impl->engine;
     auto& list = engine.getPluginManager().knownPluginList;
@@ -269,6 +284,7 @@ PluginScanResult EngineHost::scanForPlugins (const std::vector<juce::File>& fold
     result.numPlugins = (int) getKnownPlugins().size();
     result.numNew = juce::jmax (0, list.getNumTypes() - before);
     return result;
+#endif
 }
 
 void EngineHost::cancelPluginScan()

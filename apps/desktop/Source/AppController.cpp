@@ -2492,6 +2492,9 @@ void AppController::capturePluginWindowEdits()
 
 void AppController::startPluginScan()
 {
+#if ! JUCE_PLUGINHOST_VST3
+    view.showStatusMessage ("Plug-ins are not available on this device");
+#else
     if (pluginScan != nullptr)
     {
         view.showStatusMessage ("Already scanning for plug-ins...");
@@ -2510,6 +2513,7 @@ void AppController::startPluginScan()
         });
     });
     pluginScan->startThread();
+#endif
 }
 
 engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::File>& folders)

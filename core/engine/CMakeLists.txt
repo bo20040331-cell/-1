@@ -40,6 +40,12 @@ target_include_directories(aurora_engine
     PUBLIC include
     INTERFACE $<TARGET_PROPERTY:aurora_engine,INCLUDE_DIRECTORIES>)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(aurora_plugin_host_definition JUCE_PLUGINHOST_VST3=0)
+else()
+    set(aurora_plugin_host_definition JUCE_PLUGINHOST_VST3=1)
+endif()
+
 target_compile_definitions(aurora_engine
     PUBLIC
         JUCE_WEB_BROWSER=0
@@ -48,7 +54,7 @@ target_compile_definitions(aurora_engine
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_MODAL_LOOPS_PERMITTED=0
         JUCE_STANDALONE_APPLICATION=1   # AURORA and the tests are standalone programs, not plugins
-        JUCE_PLUGINHOST_VST3=1          # M4d: host VST3 plug-ins (VST3 SDK bundled with JUCE, GPLv3 option)
+        ${aurora_plugin_host_definition} # M4d: VST3 is available on desktop platforms only
         JUCE_USE_MP3AUDIOFORMAT=1       # Decode MP3 with JUCE's built-in MP3 audio format
     INTERFACE
         $<TARGET_PROPERTY:aurora_engine,COMPILE_DEFINITIONS>)
