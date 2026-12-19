@@ -19,7 +19,8 @@ import re
 import sys
 from pathlib import Path
 
-TRACKTION_EXTS = {".h", ".hpp", ".cpp", ".mm"}
+TRACKTION_EXTS = {".h", ".hpp", ".hh", ".cpp", ".cc", ".cxx", ".mm"}
+TRACKTION_HEADER_EXTS = {".h", ".hpp", ".hh"}
 TRACKTION_SOURCE_DIRS = ("core", "apps", "tests")
 
 FULL_HASH_RE = re.compile(r"^[0-9a-fA-F]{40}$")
@@ -37,8 +38,14 @@ HONESTY_POSITIVE = (
         r"(實機|實體|驗證|測試)"
     ),
     re.compile(r"(實機|實體)(驗證|測試)(通過|完成|成功)"),
+    re.compile(
+        r"(Windows|macOS|Mac|iPad|iPadOS)[^。；;，,]{0,8}(實機|實體)(驗證|測試)"
+        r"[^。；;，,]{0,4}(已|完成|通過|成功)"
+    ),
 )
 
+# A qualifier only excuses the clause (text between punctuation) it stands in.
+HONESTY_CLAUSE_SPLIT = re.compile(r"[。；;，,]|(?<=[.!?])\s+")
 HONESTY_QUALIFIER = re.compile(
     r"\b(never|not|no|unless|only)\b|尚未|未|不|沒|僅|若",
     re.IGNORECASE,
@@ -184,7 +191,9 @@ def check_tracktion(root):
     root = Path(root)
     violations = []
     include_re = re.compile(r"^\s*#\s*include\b")
-    identifier_re = re.compile(r"\b(?:tracktion|te)::")
+    identifier_re = re.compile(
+        r"\b(?:tracktion|te)::|\busing\s+namespace\s+(?:tracktion|te)\b"
+    )
 
     for path in _iter_tracktion_sources(root):
         rel = _relative(root, path)
@@ -192,7 +201,7 @@ def check_tracktion(root):
 
         if rel.startswith("core/engine/src/"):
             continue
-        if rel.startswith("core/engine/") and suffix == ".cpp":
+        if rel.startswith("core/engine/") and suffix not in TRACKTION_HEADER_EXTS:
             continue
 
         text = _read_text(path)
@@ -345,9 +354,10 @@ def _iter_markdown_files(root):
 def check_honesty(root):
     """Docs must not claim testing on hardware that was never used.
 
-    A line is a violation when it contains a positive claim ("verified on
-    Windows", "device-tested", "已在 iPad 實機驗證", ...) and none of the
-    qualifiers that make the claim negative or conditional. AGENTS.md and
+    A clause (a line split at punctuation) is a violation when it contains a
+    positive claim ("verified on Windows", "device-tested", "已在 iPad 實機驗證",
+    "Windows 實機測試已完成", ...) and none of the qualifiers that make the
+    claim negative or conditional in that same clause. AGENTS.md and
     CLAUDE.md are skipped because they quote the forbidden wording.
     """
     root = Path(root)
@@ -357,14 +367,16 @@ def check_honesty(root):
         rel = _relative(root, path)
         text = _read_text(path)
         for lineno, line in enumerate(text.split("\n"), start=1):
-            if not any(p.search(line) for p in HONESTY_POSITIVE):
-                continue
-            if HONESTY_QUALIFIER.search(line):
-                continue
-            violations.append(
-                "[HONESTY] {}:{}: claims hardware testing that was not done "
-                "without saying it was not".format(rel, lineno)
-            )
+            for clause in HONESTY_CLAUSE_SPLIT.split(line):
+                if not any(p.search(clause) for p in HONESTY_POSITIVE):
+                    continue
+                if HONESTY_QUALIFIER.search(clause):
+                    continue
+                violations.append(
+                    "[HONESTY] {}:{}: claims hardware testing that was not done "
+                    "without saying it was not".format(rel, lineno)
+                )
+                break
 
     return violations
 

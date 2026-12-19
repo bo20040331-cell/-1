@@ -82,6 +82,10 @@ class TracktionRuleTests(TempRepoTestCase):
         )
         self.assertTrue(check_rules.check_tracktion(self.root))
 
+    def test_using_namespace_te_and_cxx_files_are_caught(self):
+        self.write("apps/desktop/Source/Thing.cxx", "using namespace te;\n")
+        self.assertTrue(check_rules.check_tracktion(self.root))
+
     def test_header_with_utf8_bom_still_catches_include(self):
         path = self.root / "core/agent/Bom.h"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +169,20 @@ class HonestyRuleTests(TempRepoTestCase):
 
     def test_not_yet_tested_on_ipad_passes(self):
         self.write("docs/BUILD_IPADOS.md", "尚未在 iPad 實機驗證\n")
+        self.assertEqual(check_rules.check_honesty(self.root), [])
+
+    def test_unrelated_negation_elsewhere_in_the_line_does_not_excuse_a_claim(self):
+        self.write("README.md", "尚未完成其他驗收；Verified on Windows\n")
+        self.assertTrue(check_rules.check_honesty(self.root))
+        self.write("README.md", "No bugs found, verified on Windows.\n")
+        self.assertTrue(check_rules.check_honesty(self.root))
+
+    def test_windows_hardware_test_done_word_order_is_a_violation(self):
+        self.write("README.md", "Windows 實機測試已完成\n")
+        self.assertTrue(check_rules.check_honesty(self.root))
+
+    def test_qualifier_in_the_same_clause_still_passes(self):
+        self.write("README.md", "目前只有 CI 編譯，尚未在 Windows 實機測試完成\n")
         self.assertEqual(check_rules.check_honesty(self.root), [])
 
     def test_agents_md_is_not_checked(self):

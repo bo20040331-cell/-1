@@ -71,6 +71,7 @@ M3 在 main 上只有 a、b、c。其餘 M3d–M3g 與周邊功能分成兩條�
   3. `HONESTY`：文件不得宣稱「已在 Windows／macOS／iPad 實機驗證」而沒有否定或限定詞（AGENTS.md §14）。
   檢查程式本身也有單元測試，證明違規時真的會失敗。
 - 補測試：見第 6 節。
+- 審查紀錄：這個分支算大改動（7 個檔案）。第一輪：agy 額度用完（約 32 小時後重置），依規則退回由 Claude Code 審；寫的是 OpenCode（檢查程式、測試）與 Claude Code（本文件、AGENTS.md、審查後修正），所以第一輪審查者與其中一部分作者重疊，請董事長知悉。最後一輪：Codex（唯讀沙箱）。Codex 提出 1 個 P1（HONESTY 的否定詞應只放過同一子句，已修並補 3 個測試）、2 個 P2（Tracktion 掃描補 `.cc/.cxx/.hh` 與 `using namespace te`，已修；DEPS 以「整份授權文件有出現名稱與版本」判定登記，較寬鬆，**未修**，屬已知限制：新依賴若只在說明文字提到也會過關）。Codex 的沙箱跑不了 Python，檢查程式與其單元測試由 Claude Code 在本機跑過（23 個測試通過、對現況 repo 印 `rules OK`）；兩個 C++ 測試**沒有編譯過**（本機沒有編譯器），只經過 Codex 與 Claude Code 對照原始碼的靜態核對，要靠 CI。
 
 ## 6. 舊的「9 個值得補的測試」在 origin/main 上的核對結果
 
