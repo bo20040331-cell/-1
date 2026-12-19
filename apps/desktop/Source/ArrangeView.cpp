@@ -250,7 +250,7 @@ private:
 
 //==============================================================================
 /** Bar numbers; click or drag to move the playback position. */
-class ArrangeView::Ruler final : public juce::Component
+class ArrangeView::Ruler final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit Ruler (ArrangeView& o) : owner (o)
@@ -1230,6 +1230,8 @@ void ArrangeView::filesDropped (const juce::StringArray& files, int x, int y)
 double ArrangeView::xToSeconds (float x) const       { return viewStartSeconds + x / pixelsPerSecond; }
 float ArrangeView::secondsToX (double seconds) const { return (float) ((seconds - viewStartSeconds) * pixelsPerSecond); }
 
+juce::Component& ArrangeView::getLaneComponentForTesting() noexcept  { return *lanes; }
+juce::Component& ArrangeView::getRulerComponentForTesting() noexcept { return *ruler; }
 int ArrangeView::getLaneWidth() const        { return lanes->getWidth(); }
 int ArrangeView::getContentHeight() const    { return (int) content.tracks.size() * trackHeight; }
 double ArrangeView::getVisibleSeconds() const { return getLaneWidth() / pixelsPerSecond; }

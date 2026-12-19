@@ -403,8 +403,8 @@ TEST_CASE ("Built-in instruments sound different and SetInstrumentCommand restor
 
     for (std::size_t i = 0; i < envelopes.size(); ++i)
         for (std::size_t j = i + 1; j < envelopes.size(); ++j)
-            CHECK (std::abs (envelopes[i].first - envelopes[j].first) > 0.001
-                   || std::abs (envelopes[i].second - envelopes[j].second) > 0.001);
+            CHECK ((std::abs (envelopes[i].first - envelopes[j].first) > 0.001
+                    || std::abs (envelopes[i].second - envelopes[j].second) > 0.001));
     CHECK (centroids[4] > pianoCentroid * 1.4);   // Saw-based Lead has more upper harmonics than the Piano patch.
 
     // The final preset is Pluck; undoing every switch restores the original
@@ -486,7 +486,7 @@ TEST_CASE ("Drum Kit maps all built-in GM keys and keeps its samples portable ac
     const auto bundledSamples = audioFolder.findChildFiles (juce::File::findFiles, false, "*.wav");
     REQUIRE (bundledSamples.size() == 5);
     const auto editState = projectFolder.getChildFile ("edit.tracktionedit").loadFileAsString();
-    CHECK (editState.contains ("audio/36.wav") || editState.contains ("audio\\36.wav"));
+    CHECK ((editState.contains ("audio/36.wav") || editState.contains ("audio\\36.wav")));
     CHECK_FALSE (editState.contains ("BuiltInDrums-v1"));
 
     document.createNew();
