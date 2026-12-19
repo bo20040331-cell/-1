@@ -1458,7 +1458,6 @@ namespace
         synth.reverbOnValue = useReverb;
         synth.chorusOnValue = useChorus;
         synth.delayOnValue = useDelay;
-        synth.flushPluginStateToValueTree();
     }
 
     Result prepareSampler (te::Edit& edit, te::Plugin::Ptr& plugin)
@@ -1482,7 +1481,6 @@ namespace
             sampler->setSoundParams (soundIndex, sample.midiNote, sample.midiNote, sample.midiNote);
             sampler->setSoundOpenEnded (soundIndex, true);  // drum hits ring out after MIDI note-off
         }
-        sampler->flushPendingUpdates();
         return Result::ok();
     }
 
@@ -1789,8 +1787,7 @@ Result EditSession::setInstrumentPreset (TrackId id, InstrumentPreset preset)
             auto* sampler = dynamic_cast<te::SamplerPlugin*> (samplerPlugin.get());
             if (sampler == nullptr)
                 return Result::fail ("Could not create the built-in Drum Kit sampler");
-            if (track->pluginList.insertPlugin (samplerPlugin, 0, nullptr) == nullptr)
-                return Result::fail ("Could not add the built-in Drum Kit sampler");
+            track->pluginList.insertPlugin (samplerPlugin, 0, nullptr);
             current->deleteFromParent();
         }
     }
@@ -1801,12 +1798,11 @@ Result EditSession::setInstrumentPreset (TrackId id, InstrumentPreset preset)
     else
     {
         auto synth = edit.getPluginCache().createNewPlugin (te::FourOscPlugin::xmlTypeName, {});
-        auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get());
-        if (fourOsc == nullptr)
+        auto* newFourOsc = dynamic_cast<te::FourOscPlugin*> (synth.get());
+        if (newFourOsc == nullptr)
             return Result::fail ("Could not create the built-in 4OSC instrument");
-        applyFourOscPreset (*fourOsc, preset);
-        if (track->pluginList.insertPlugin (synth, 0, nullptr) == nullptr)
-            return Result::fail ("Could not add the built-in 4OSC instrument");
+        applyFourOscPreset (*newFourOsc, preset);
+        track->pluginList.insertPlugin (synth, 0, nullptr);
         current->deleteFromParent();
     }
 
