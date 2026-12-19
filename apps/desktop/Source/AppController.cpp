@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace aurora::desktop
@@ -164,6 +165,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
+    arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::uint64 track, double start) { (void) importFiles (files, track, start); };
     arrange.onPositionClicked = [this] (double seconds)
@@ -1247,7 +1249,6 @@ core::Result AppController::deleteSelectedNotes()
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
         return r;
     }
-    pianoRoll.setSelectedNotes ({});
     return deleteNotes (pianoRoll.getContent().clipId, selected);
 }
 
@@ -1270,6 +1271,8 @@ core::Result AppController::copySelectedNotes()
     }
 
     noteClipboard = engine::NoteClipboard::copy (pianoRoll.getContent().clipId, toEngine (selected));
+    clipClipboard.clear();
+    editClipboardKind = EditClipboardKind::notes;
     commandManager.commandStatusChanged();
     view.showStatusMessage (juce::String ((int) selected.size()) + (selected.size() == 1 ? " note copied" : " notes copied"));
     return core::Result::ok();
@@ -1277,14 +1280,18 @@ core::Result AppController::copySelectedNotes()
 
 core::Result AppController::cutSelectedNotes()
 {
-    auto previous = noteClipboard;
+    const auto previousNotes = noteClipboard;
+    const auto previousClips = clipClipboard;
+    const auto previousKind = editClipboardKind;
     if (const auto r = copySelectedNotes(); r.failed())
         return r;
     const auto result = deleteSelectedNotes();
     if (result.failed())
     {
         // Nothing was cut (e.g. while recording): keep what was copied before.
-        noteClipboard = std::move (previous);
+        noteClipboard = previousNotes;
+        clipClipboard = previousClips;
+        editClipboardKind = previousKind;
         commandManager.commandStatusChanged();
     }
     return result;
@@ -1369,14 +1376,313 @@ core::Result AppController::trimClip (engine::ClipId clip, double start, double 
 
 core::Result AppController::deleteSelectedClip()
 {
-    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
-    if (selected == 0)
+    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipIds();
+    if (selected.empty())
     {
         const auto r = core::Result::fail ("Click a clip first to select it");
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
         return r;
     }
-    return executeTrackCommand (std::make_unique<engine::DeleteClipCommand> (session, selected), "Clip deleted (Ctrl+Z brings it back)");
+
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    for (const auto id : selected)
+        edits.push_back (std::make_unique<engine::DeleteClipCommand> (session, id));
+
+    return transactClipCommands (selected.size() == 1 ? "Delete Clip" : "Delete Clips", std::move (edits),
+                                 selected.size() == 1 ? "Clip deleted (Ctrl+Z brings it back)"
+                                                     : juce::String ((int) selected.size()) + " clips deleted (Ctrl+Z brings them back)");
+}
+
+core::Result AppController::transactClipCommands (const std::string& description,
+                                                   std::vector<std::unique_ptr<commands::Command>> edits,
+                                                   const juce::String& successMessage)
+{
+    if (session.isRecording())
+    {
+        const auto result = core::Result::fail ("Stop recording first (R or Space)");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    capturePluginWindowEdits();
+    endMasterVolumeDrag();
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction (description);
+    for (auto& command : edits)
+        if (result.wasOk())
+            result = document.execute (std::move (command));
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    refreshViews();
+    reportResult (result, successMessage);
+    return result;
+}
+
+core::Result AppController::moveClips (std::vector<ClipMoveRequest> moves)
+{
+    if (moves.empty())
+        return core::Result::ok();
+
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    edits.reserve (moves.size());
+    for (const auto& move : moves)
+        edits.push_back (std::make_unique<engine::MoveClipCommand> (session, move.clipId, move.trackId, move.startSeconds));
+    return transactClipCommands (moves.size() == 1 ? "Move Clip" : "Move Clips", std::move (edits),
+                                 moves.size() == 1 ? "Clip moved" : juce::String ((int) moves.size()) + " clips moved");
+}
+
+core::Result AppController::copySelection()
+{
+    const auto workspace = view.getWorkspaces().getCurrentWorkspace();
+    if (workspace == Workspace::compose)
+    {
+        return copySelectedNotes();
+    }
+
+    if (workspace != Workspace::arrange)
+        return core::Result::fail ("Select notes in Compose or clips in Arrange first");
+
+    const auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto& selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> copied;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (snapshot.isEmpty())
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        if (const auto audio = session.findAudioClip (id))
+            copied.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            copied.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+    }
+
+    if (copied.size() != selected.size())
+    {
+        const auto result = core::Result::fail ("A selected clip is not supported by the clipboard");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    clipClipboard = std::move (copied);
+    noteClipboard = {};
+    editClipboardKind = EditClipboardKind::clips;
+    commandManager.commandStatusChanged();
+    view.showStatusMessage ("Copied " + juce::String ((int) clipClipboard.size()) + " clips");
+    return core::Result::ok();
+}
+
+core::Result AppController::cutSelection()
+{
+    const auto workspace = view.getWorkspaces().getCurrentWorkspace();
+    if (workspace == Workspace::compose)
+    {
+        return cutSelectedNotes();
+    }
+
+    if (workspace != Workspace::arrange)
+        return core::Result::fail ("Select notes in Compose or clips in Arrange first");
+
+    const auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> clipboard;
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (snapshot.isEmpty())
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        if (const auto audio = session.findAudioClip (id))
+            clipboard.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            clipboard.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+        edits.push_back (std::make_unique<engine::DeleteClipCommand> (session, id));
+    }
+
+    const auto result = transactClipCommands (selected.size() == 1 ? "Cut Clip" : "Cut Clips", std::move (edits),
+                                              selected.size() == 1 ? "Clip cut" : juce::String ((int) selected.size()) + " clips cut");
+    if (result.wasOk())
+    {
+        clipClipboard = std::move (clipboard);
+        noteClipboard = {};
+        editClipboardKind = EditClipboardKind::clips;
+        commandManager.commandStatusChanged();
+    }
+    return result;
+}
+
+core::Result AppController::pasteClipboard()
+{
+    if (editClipboardKind == EditClipboardKind::empty)
+    {
+        const auto result = core::Result::fail ("The AURORA clipboard is empty");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    if (editClipboardKind == EditClipboardKind::notes)
+    {
+        if (view.getWorkspaces().getCurrentWorkspace() != Workspace::compose)
+        {
+            const auto result = core::Result::fail ("The clipboard contains notes; switch to Compose to paste them");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        return pasteNotes();
+    }
+
+    if (view.getWorkspaces().getCurrentWorkspace() != Workspace::arrange)
+    {
+        const auto result = core::Result::fail ("The clipboard contains clips; switch to Arrange to paste them");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    if (clipClipboard.empty())
+        return core::Result::fail ("The AURORA clipboard is empty");
+
+    const auto first = std::min_element (clipClipboard.begin(), clipClipboard.end(),
+                                         [] (const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; })->startSeconds;
+    const auto playhead = session.getPositionSeconds();
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    std::vector<engine::DuplicateClipCommand*> duplicateCommands;
+    for (const auto& item : clipClipboard)
+    {
+        auto command = std::make_unique<engine::DuplicateClipCommand> (session, item.snapshot, item.trackId,
+                                                                       playhead + item.startSeconds - first, "Paste Clip");
+        duplicateCommands.push_back (command.get());
+        edits.push_back (std::move (command));
+    }
+
+    const auto result = transactClipCommands (clipClipboard.size() == 1 ? "Paste Clip" : "Paste Clips",
+                                              std::move (edits), "Pasted " + juce::String ((int) clipClipboard.size()) + " clips");
+    if (result.wasOk())
+    {
+        std::vector<juce::uint64> selected;
+        for (const auto* command : duplicateCommands)
+            selected.push_back (command->getCreatedClipId());
+        view.getWorkspaces().getArrangeView().setSelectedClipIds (std::move (selected));
+    }
+    return result;
+}
+
+core::Result AppController::duplicateSelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+    {
+        auto& roll = view.getWorkspaces().getPianoRoll();
+        const auto clipId = roll.getContent().clipId;
+        const auto selected = roll.getSelectedNotes();
+        if (clipId == 0 || selected.empty())
+        {
+            const auto result = core::Result::fail ("Select one or more notes first");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        const auto first = std::min_element (selected.begin(), selected.end(),
+                                             [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; })->startBeat;
+        double end = first;
+        for (const auto& note : selected)
+            end = std::max (end, note.startBeat + note.lengthBeats);
+        const auto shift = end - first;
+        auto repeated = selected;
+        for (auto& note : repeated)
+            note.startBeat += shift;
+
+        const auto result = executeTrackCommand (std::make_unique<engine::AddNotesCommand> (session, clipId, toEngine (repeated)),
+                                                 "Duplicated " + juce::String ((int) repeated.size()) + " notes");
+        if (result.wasOk())
+            roll.setSelectedNotes (std::move (repeated));
+        return result;
+    }
+
+    if (view.getWorkspaces().getCurrentWorkspace() != Workspace::arrange)
+        return core::Result::fail ("Select notes in Compose or clips in Arrange first");
+
+    auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> originals;
+    double first = std::numeric_limits<double>::max(), end = 0.0;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (const auto audio = session.findAudioClip (id))
+            originals.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            originals.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+        else
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        first = std::min (first, originals.back().startSeconds);
+        end = std::max (end, originals.back().startSeconds + originals.back().lengthSeconds);
+    }
+
+    const auto shift = end - first;
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    std::vector<engine::DuplicateClipCommand*> duplicateCommands;
+    for (const auto& item : originals)
+    {
+        auto command = std::make_unique<engine::DuplicateClipCommand> (session, item.snapshot, item.trackId,
+                                                                       item.startSeconds + shift, "Duplicate Clip");
+        duplicateCommands.push_back (command.get());
+        edits.push_back (std::move (command));
+    }
+
+    const auto result = transactClipCommands (selected.size() == 1 ? "Duplicate Clip" : "Duplicate Clips",
+                                              std::move (edits), "Duplicated " + juce::String ((int) originals.size()) + " clips");
+    if (result.wasOk())
+    {
+        std::vector<juce::uint64> copies;
+        for (const auto* command : duplicateCommands)
+            copies.push_back (command->getCreatedClipId());
+        arrange.setSelectedClipIds (std::move (copies));
+    }
+    return result;
+}
+
+void AppController::clearSelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+        view.getWorkspaces().getPianoRoll().setSelectedNotes ({});
+    else if (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange)
+        view.getWorkspaces().getArrangeView().clearSelection();
 }
 
 core::Result AppController::splitAtPlayhead()
@@ -2454,6 +2760,11 @@ void AppController::afterProjectReplaced()
     session.applySettings (document.getSettings());
     updateRecordingFolder();
     openMidiClipId = 0;   // ids of another project mean nothing here
+    editClipboardKind = EditClipboardKind::empty;
+    clipClipboard.clear();
+    noteClipboard = {};
+    view.getWorkspaces().getArrangeView().clearSelection();
+    view.getWorkspaces().getPianoRoll().setSelectedNotes ({});
     automationTrackId = 0;
     analyser->cancelAll();   // clip ids of another project mean nothing here either
     analysisStore.clear();
@@ -2670,8 +2981,10 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
-                         quantizeNotesCommand, selectAllNotesCommand, copyNotesCommand, cutNotesCommand, pasteNotesCommand,
-                         importMidiCommand, exportMidiCommand, analyseClipsCommand });
+                         quantizeNotesCommand, copyNotesCommand, cutNotesCommand, pasteNotesCommand,
+                         selectAllNotesCommand, copySelectionCommand, cutSelectionCommand, pasteClipboardCommand,
+                         duplicateSelectionCommand, clearSelectionCommand, importMidiCommand, exportMidiCommand,
+                         analyseClipsCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -2777,20 +3090,78 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
                           copy ? "Copy the selected notes of the piano roll" : "Copy the selected notes, then delete them", "Edit", 0);
             info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
                             && ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty());
-            info.addDefaultKeypress (copy ? 'c' : 'x', cmd);
             break;
         }
         case pasteNotesCommand:
             info.setInfo ("Paste Notes", "Paste the copied notes at the playback position (or after the copied notes)", "Edit", 0);
-            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && ! noteClipboard.empty()
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                            && editClipboardKind == EditClipboardKind::notes && ! noteClipboard.empty()
                             && view.getWorkspaces().getPianoRoll().getContent().clipId != 0);
-            info.addDefaultKeypress ('v', cmd);
             break;
         case selectAllNotesCommand:
-            info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
-            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
-                            && ! view.getWorkspaces().getPianoRoll().getContent().notes.empty());
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+            {
+                info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
+                info.setActive (! view.getWorkspaces().getPianoRoll().getContent().notes.empty());
+            }
+            else if (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange)
+            {
+                info.setInfo ("Select All Clips", "Select every clip in Arrange", "Edit", 0);
+                info.setActive (! view.getWorkspaces().getArrangeView().getContent().clips.empty());
+            }
+            else
+            {
+                info.setInfo ("Select All", "Select all notes or clips in the active workspace", "Edit", 0);
+                info.setActive (false);
+            }
             info.addDefaultKeypress ('a', cmd);
+            break;
+        case copySelectionCommand:
+        case cutSelectionCommand:
+        {
+            const auto workspace = view.getWorkspaces().getCurrentWorkspace();
+            const bool notes = workspace == Workspace::compose;
+            const bool clips = workspace == Workspace::arrange;
+            const bool hasSelection = notes ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                            : clips && ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty();
+            const bool copy = id == copySelectionCommand;
+            info.setInfo (copy ? (notes ? "Copy Notes" : "Copy Clips") : (notes ? "Cut Notes" : "Cut Clips"),
+                          copy ? "Copy the current selection into AURORA's clipboard"
+                               : "Cut the current selection into AURORA's clipboard", "Edit", 0);
+            info.setActive (hasSelection);
+            info.addDefaultKeypress (copy ? 'c' : 'x', cmd);
+            break;
+        }
+        case pasteClipboardCommand:
+        {
+            const auto workspace = view.getWorkspaces().getCurrentWorkspace();
+            const bool notes = workspace == Workspace::compose;
+            const bool clips = workspace == Workspace::arrange;
+            info.setInfo (notes ? "Paste Notes" : (clips ? "Paste Clips" : "Paste"),
+                          "Paste AURORA clipboard contents at the playback position", "Edit", 0);
+            const bool canPasteNotes = notes && editClipboardKind == EditClipboardKind::notes
+                                       && ! noteClipboard.empty()
+                                       && view.getWorkspaces().getPianoRoll().getContent().clipId != 0;
+            const bool canPasteClips = clips && editClipboardKind == EditClipboardKind::clips && ! clipClipboard.empty();
+            info.setActive (canPasteNotes || canPasteClips);
+            info.addDefaultKeypress ('v', cmd);
+            break;
+        }
+        case duplicateSelectionCommand:
+            info.setInfo ("Duplicate", "Repeat the selected notes or clips", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                                ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                : view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange
+                                    && ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
+            info.addDefaultKeypress ('d', cmd);
+            break;
+        case clearSelectionCommand:
+            info.setInfo ("Clear Selection", "Clear the current selection", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                                ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                : view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange
+                                    && ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
+            info.addDefaultKeypress (juce::KeyPress::escapeKey, 0);
             break;
         case splitAtPlayheadCommand:
             info.setInfo ("Split at Playhead", "Cut the selected clip (or every clip) at the playback position", "Edit", 0);
@@ -2805,7 +3176,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             else
             {
                 info.setInfo ("Delete Clip", "Delete the selected clip", "Edit", 0);
-                info.setActive (view.getWorkspaces().getArrangeView().getSelectedClipId() != 0);
+                info.setActive (! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
             }
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
@@ -2896,7 +3267,17 @@ bool AppController::perform (const InvocationInfo& info)
         case copyNotesCommand:   (void) copySelectedNotes(); return true;
         case cutNotesCommand:    (void) cutSelectedNotes(); return true;
         case pasteNotesCommand:  (void) pasteNotes(); return true;
-        case selectAllNotesCommand: view.getWorkspaces().getPianoRoll().selectAll(); return true;
+        case selectAllNotesCommand:
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+                view.getWorkspaces().getPianoRoll().selectAll();
+            else if (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange)
+                view.getWorkspaces().getArrangeView().selectAllClips();
+            return true;
+        case copySelectionCommand: (void) copySelection(); return true;
+        case cutSelectionCommand: (void) cutSelection(); return true;
+        case pasteClipboardCommand: (void) pasteClipboard(); return true;
+        case duplicateSelectionCommand: (void) duplicateSelection(); return true;
+        case clearSelectionCommand: clearSelection(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
@@ -2959,9 +3340,12 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
             menu.addCommandItem (&commandManager, deleteClipCommand);
             menu.addSeparator();
-            menu.addCommandItem (&commandManager, cutNotesCommand);
-            menu.addCommandItem (&commandManager, copyNotesCommand);
-            menu.addCommandItem (&commandManager, pasteNotesCommand);
+            menu.addCommandItem (&commandManager, copySelectionCommand);
+            menu.addCommandItem (&commandManager, cutSelectionCommand);
+            menu.addCommandItem (&commandManager, pasteClipboardCommand);
+            menu.addCommandItem (&commandManager, duplicateSelectionCommand);
+            menu.addCommandItem (&commandManager, clearSelectionCommand);
+            menu.addSeparator();
             menu.addCommandItem (&commandManager, selectAllNotesCommand);
             menu.addCommandItem (&commandManager, quantizeNotesCommand);
             menu.addSeparator();

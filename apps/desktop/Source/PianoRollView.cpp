@@ -293,7 +293,8 @@ public:
                 return;
 
             // Add a note on release, or select with a rectangle if the mouse is dragged.
-            emptyClick = EmptyClick { e.position, e.mods.isAltDown(), e.mods.isShiftDown() ? owner.selected : std::vector<PianoRollNote>{}, false };
+            const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
+            emptyClick = EmptyClick { e.position, e.mods.isAltDown(), extend ? owner.selected : std::vector<PianoRollNote>{}, false };
             const auto pitch = juce::jlimit (0, 127, owner.yToPitch (e.position.y));
             previewPitch (pitch, 100);
             return;
@@ -306,7 +307,7 @@ public:
             return;
         }
 
-        if (e.mods.isShiftDown())
+        if (e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown())
         {
             if (containsNote (owner.selected, hit))
                 owner.selected.erase (std::remove_if (owner.selected.begin(), owner.selected.end(),

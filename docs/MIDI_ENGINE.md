@@ -48,10 +48,18 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 ## 介面（apps/desktop）
 
-- Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭的選單可選 Piano、Electric Piano、Bass、Pad、Lead、Pluck 或 Drum Kit。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
-- Compose：`PianoRollView`。沒有開啟片段時顯示使用提示；點或按住左側琴鍵可以試聽，按住拖過多個琴鍵時會切換音高，放開停止，按下的琴鍵會高亮。點空白處加音符（長度同上一次拉的長度，預設一拍），點音符選取（Shift 加選），拖動移動、拖右邊緣改長度，對齊格線（1/4–1/32，按住 Alt 不對齊），雙擊或右鍵刪除，Delete 刪除選取的音符，Ctrl+滾輪縮放。拖動中只顯示預覽，放開才送出一個命令（一個 Undo 步驟）。
-- M3e：Edit > Cut／Copy／Paste Notes（Ctrl+X／C／V，只在 Compose）。貼上的位置：播放位置在打開的片段內時，最早的音符放在播放位置（往前對齊格線）；否則同一個片段貼在複製的音符後面，別的片段貼在片段開頭。貼上的音符變成選取。剪貼簿在程式執行期間保留，可以貼到別的片段。工具列的 Quantize 按鈕旁有強度選單（100%／75%／50%／25%）與「Lengths」切換。
-- M3b：在空白處拖曳框選（Shift 加選），Edit > Select All Notes（Ctrl+A）；下方力度條，拖動長條改力度（選取中的音符一起改，一個 Undo 步驟「Change Velocity」）；Quantize 按鈕或 Q 鍵把選取的音符（沒選就是全部）對齊目前格線；按住音符或點空白處加音符時會聽到那個音，拖到別的音高時跟著變。
+- Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭顯示「SYNTH」，其選單可選 Piano、Electric Piano、Bass、Pad、Lead、Pluck 或 Drum Kit。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
+- Compose：`PianoRollView`。沒有開啟片段時顯示使用提示；點或按住左側琴鍵可以試聽，拖過多個琴鍵時會切換音高，放開停止，按下的琴鍵會高亮。點空白處加音符（長度同上一次拉的長度，預設一拍），點音符選取，Shift／Ctrl 加選或取消；拖動移動、拖右邊緣改長度，對齊格線（1/4–1/32，按住 Alt 不對齊），雙擊或右鍵刪除，Delete 刪除選取的音符，Ctrl+滾輪縮放。拖動中只顯示預覽，放開才送出一個命令（一個 Undo 步驟）。
+- M3b：在空白處拖曳框選（Shift／Ctrl 保留既有選取），Edit > Select All Notes（Ctrl+A）；下方力度條，拖動長條改力度（選取中的音符一起改，一個 Undo 步驟「Change Velocity」）；Quantize 按鈕或 Q 鍵把選取的音符（沒選就是全部）對齊目前格線；按住音符或點空白處加音符時會聽到那個音，拖到別的音高時跟著變。
+- M3e：Edit > Cut／Copy／Paste Notes（Ctrl+X／C／V，只在 Compose）。播放位置在打開的片段內時，最早的音符放在播放位置（往前對齊格線）；否則同一個片段貼在複製的音符後面，別的片段貼在片段開頭。貼上的音符變成選取，程式剪貼簿在執行期間保留，可貼到別的片段。Quantize 按鈕旁有強度選單（100%／75%／50%／25%）與「Lengths」切換。
+
+## 音符與片段多選、複製貼上
+
+- Ctrl+C／Ctrl+X／Ctrl+V 依工作區分流：Compose 操作選取音符，Arrange 操作選取片段。每次複製或剪下會以新選取覆蓋 AURORA 程式內剪貼簿；貼上需要在相應工作區，貼上的項目會成為選取。
+- 音符貼上會把最早的音符放在片段內播放頭位置（往前對齊格線）；播放頭不在片段內時，同片段貼在已複製音符後方，其他片段貼在內容起點。Ctrl+D 將選取音符複製到選取範圍尾端；已存在相同音高與起點時整筆拒絕，不修改片段。
+- Arrange 的片段貼上會把最早的片段對齊播放頭，保留片段間相對位置。音訊副本引用相同來源檔，MIDI 副本保留音符；`duplicate_clip` AI 工具依片段 id 或音軌與片段序號重複音訊／MIDI 片段。
+- 新增音符用一個 `AddNotesCommand`，剪下／Delete 用一個 `DeleteNotesCommand`，拖動多個音符用一個 `ChangeNotesCommand`，片段批次修改透過 CommandBus 交易成為一步 Undo。`PianoRollView` 保持選取值而非音符索引；CommandBus 更新後只留下仍存在的音符。New、Open 或復原另一個專案時，剪貼簿與音符選取一併清空。
+- `MidiTests.cpp` 覆蓋 MIDI 音符副本與離線聲音、Undo／Redo id；`AgentDawToolsTests.cpp` 與 `IntentParserTests.cpp` 覆蓋 `duplicate_clip` 工具與中英文解析。
 
 ## 測試
 
@@ -59,4 +67,4 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 ## 尚未做
 
-MIDI 鍵盤輸入與錄音、專案 Tempo 自動化（目前整個專案使用單一 Tempo）、內建音色編輯器與 VST3/AU 樂器、量化音符長度與「強度」。
+MIDI 鍵盤輸入與錄音、專案 Tempo 自動化（目前整個專案使用單一 Tempo）、內建音色編輯器與 VST3/AU 樂器。
