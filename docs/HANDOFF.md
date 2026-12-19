@@ -6,6 +6,44 @@
 
 > 誠實聲明（AGENTS.md §14）：以下「已完成」只代表 CI 編譯並通過測試；沒有一項是在開發者的 Windows 電腦上實機驗收過的，除非 ROADMAP 明寫「開發者已在 Windows 試用」。本文件的 PR 狀態來自 `git ls-remote` 與舊對話紀錄；本機沒有 `gh`，讀不到 PR 的開閉狀態、CI 結果與審查留言，**以 GitHub 頁面為準**。
 
+## 0. 整合分支現況（2026-12-20，取代下面第 2、3、7 節中已過時的部分）
+
+分支 `integration/m3-m7`（本機，從 origin/main `e1d23e5` 切出，**尚未推送、尚未合併、尚未編譯**）已把 M3 到 M7 全部併在一起。本機沒有編譯器，**這個分支從沒有被編譯過**；第一次編譯會在 CI。
+
+### 0.1 三個「選哪一份」的決定（董事長授權 CEO 判斷）
+
+| 功能 | 候選 | 選擇 | 理由 |
+|---|---|---|---|
+| 匯入音訊與 MIDI 修正 | PR #29（雲端）／`codex/fix-import-midi` | **PR #29** | 雲端已編譯、測試過、有 Codex 審查修正；本機版基底舊、沒編譯過，且 `codex/midi-keyboard` 疊在它上面所以更大（51 檔）。 |
+| MIDI 鍵盤 | PR #17（雲端）／`codex/midi-keyboard` | **PR #17** | 同上：11 個檔案、已編譯測試、已隨 main 合併過一次；Codex 版帶著另一份匯入修正、且審查前有 2 個編譯錯誤。 |
+| 音色選擇 | PR #15（雲端）／`codex/instruments` | **`codex/instruments`** | 基底就是最新 main（零合併成本）；範圍較大：取樣鼓組（GM 36/38/42/46/49，樣本隨專案存進 `audio/`）、`set_instrument` 命令與 AI 工具、解析器句型、MIDI 第 10 通道匯入／匯出，也已按 Gemini 15 條審查修過。代價：沒編譯過。PR #15 只有音色選單與引擎部分，沒有鼓組與 AI。 |
+
+PR #29 自己另有一套「第 10 通道＝噪聲 4OSC 鼓」，與 `codex/instruments` 的取樣鼓組互相衝突，**整合時拿掉 #29 的鼓、留取樣鼓組**，其餘 #29 修正都保留。
+互補、全部保留：PR #16（鋼琴卷簾音符複製貼上、量化強度）＋ `codex/copy-paste`（片段複製貼上、`duplicate_clip`；Ctrl+C/X/V 依工作區分流：Compose＝音符、Arrange＝片段）、`codex/metronome-loop`（已由 Codex 補完，見下）、PR #18（Tempo 變化）、PR #13（M7）。`codex/m7d-ipad-sideload` 是 #13 的子集（重複），沒另外處理。
+
+### 0.2 整合順序與誰做的
+
+PR29 → `codex/instruments`（衝突由 Codex 解）→ PR16 → `codex/copy-paste`（Codex 解）→ PR17 → `codex/metronome-loop`（Codex 解並補完：節拍音量改成 Tracktion 實際範圍約 -13.98～0 dB、預備拍只在預備小節發聲、尺規一般拖曳＝移動播放位置而 Shift 拖曳＝循環區間、補測試與文件）→ PR18（Codex 解；**專案格式版本統一為單一版本 3**，同時含 `tempo_changes` 與 Cycle 欄位，舊版 1、2 檔都遷移到 3）→ PR13（M7，我自己解）→ `claude/ci-rules-handoff`。另外 OpenCode 加了 2 個 MIDI 通道測試。
+Codex 在 PR18 之後額度用完（到 2027-01-13），其餘工作由 Claude Code 完成。agy 額度也用完（約 2026-12-21 下午重置）。
+
+### 0.3 審查狀況（誠實說明）
+
+- 這是大改動（遠超 3 個檔案、改專案格式、動到公開介面）。規則要求 agy 第一輪、Codex 最後一輪。**兩者額度都用完，所以這個整合分支還沒有經過 agy 與 Codex 的審查。** 只做了：規則檢查（`tools/check_rules.py` 通過）、機械式一致性檢查（沒有重複的測試名稱、命令 ID、選單索引一致）、Claude Code 對衝突解法的抽查。
+- 各來源分支本來的審查：PR #15–#18、#29、#13 在雲端各經過一輪 Codex；`codex/instruments` 經過 Gemini 初審並已修；其餘（copy-paste、metronome-loop 補完部分）**沒有獨立審查**。
+- 額度恢復後的建議：先請 agy 看整合 diff（`git diff origin/main integration/m3-m7`，很大，建議分模組），Codex 做最後一輪。
+
+### 0.4 音色功能的 6 個測試（董事長指定為 M3d 合併前條件）
+
+原清單第 1、3、4、5、6、7、8、9 項在整合分支上的狀況：
+- 已有測試：#1 鼓組樣本隨專案存進 `audio/` 且重開後還在（`MidiTests.cpp`「Drum Kit maps all built-in GM keys…」，含取樣檔搬走後 `getMissingAudioFiles` 變 1，#9 也涵蓋）、#4 鼓組 36/38/42/46/49 都有聲且音色不同、#5 非預設音色存檔重開不變（「Built-in instruments sound different…」）、#6 軌名叫 Bass/Piano/Drums 仍能以名稱找到（防護測試）、#3／#8 第 10 通道匯入保留通道與匯出寫成第 10 通道（OpenCode 新增）。
+- **仍缺：#7 播放中撤銷換音色**（`restoreTrack` 沒有重綁既有外掛）。這項不穩定、難靜態寫，**列為合併前條件**：CI 綠燈後，要補這個測試或實機確認。
+- 以上測試**全部沒有編譯過**；它們是否通過，以 CI 為準。
+
+### 0.5 試用版
+
+CI 推上去後會產出：`windows.yml` 的 Actions 執行頁最下方「Artifacts」有 **`AURORA-Setup-windows-x64-<commit>`**（安裝程式，CI 已自動測過安裝／啟動／移除）與 **`AURORA-windows-x64-<commit>`**（單獨的 `AURORA.exe`＋`aurora-mcp.exe`），保留 14 天。macOS 有 `.dmg`、iPad 有未簽章 `.ipa`（只在 CI，沒有實機驗證）。
+本分支已把四個 workflow 的 push 觸發加上 `integration/**` 與 `claude/ci-rules-handoff`，所以**直接推送這兩條分支就會跑 CI**，不必先開 PR。
+
 ## 1. 已合併到 origin/main 的里程碑
 
 M0a、M0b、M1a–M1d、M2a、M2b、M3a、M3b、M3c、M4a–M4e、M5a、M5b、M6a–M6e。

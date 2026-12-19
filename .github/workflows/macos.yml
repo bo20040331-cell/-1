@@ -6,7 +6,7 @@ name: macOS build check
 
 on:
   push:
-    branches: [main]
+    branches: [main, "integration/**", claude/ci-rules-handoff]
   pull_request:
   workflow_dispatch:
 
