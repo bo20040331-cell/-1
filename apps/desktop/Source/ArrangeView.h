@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/project/ProjectSettings.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -52,9 +54,10 @@ struct TimelineContent
 
     std::vector<Track> tracks;
     std::vector<Clip> clips;
-    double tempoBpm = 120.0;
+    double tempoBpm = 120.0;                               ///< at the start
+    std::vector<aurora::project::TempoChange> tempoChanges;   ///< later steps (M3g); beats as in TempoChange
     int beatsPerBar = 4, beatUnit = 4;
-    std::optional<std::pair<double, double>> loopRangeSeconds;
+    std::optional<std::pair<double, double>> loopRangeBeats; ///< Cycle positions are quarter-note beats, as in ProjectSettings.
     bool loopEnabled = false;
 
     bool operator== (const TimelineContent&) const;
@@ -122,8 +125,22 @@ public:
     std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
-    /** Shift-drag on the ruler creates, moves or resizes the cycle range. */
-    std::function<void (double startSeconds, double endSeconds)> onSetLoopRange;
+    /** Shift-drag reports a quarter-note beat range for the Cycle command. */
+    std::function<void (double startBeat, double endBeat)> onSetLoopRange;
+    /** Right-click on the ruler (M3g): add a tempo change at the start of a
+        bar (beat), or change / delete content.tempoChanges[index]. */
+    std::function<void (double beat)> onAddTempoChange;
+    std::function<void (int index)> onEditTempoChange;
+    std::function<void (int index)> onDeleteTempoChange;
+
+    /** The ruler's right-click menu at `seconds` (public for the smoke test);
+        item ids: tempoMenuAdd, tempoMenuEdit, tempoMenuDelete. */
+    enum { tempoMenuAdd = 1, tempoMenuEdit, tempoMenuDelete };
+    juce::PopupMenu makeTempoMenu (double seconds) const;
+    void handleTempoMenuResult (int itemId, double seconds);
+
+    /** Beats <-> seconds as the timeline draws them (the content's tempo map). */
+    const aurora::project::TempoMap& getTempoMap() const noexcept   { return tempoMap; }
     /** A clip was dragged to another time and/or track. */
     std::function<void (juce::uint64 clipId, juce::uint64 trackId, double startSeconds)> onMoveClip;
     /** Several clips were dragged together; the controller commits them as one undo step. */
@@ -219,6 +236,8 @@ private:
     void handleWheel (const juce::MouseEvent&, const juce::MouseWheelDetails&, bool overLanes);
 
     TimelineContent content;
+
+    aurora::project::TempoMap tempoMap;   ///< built from content in setContent
     WaveformCache waveforms { *this };
 
     double pixelsPerSecond = 40.0;

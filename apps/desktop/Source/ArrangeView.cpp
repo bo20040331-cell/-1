@@ -29,8 +29,9 @@ bool TimelineContent::operator== (const TimelineContent& o) const
             && a.midi == b.midi && juce::exactlyEqual (a.contentStartBeat, b.contentStartBeat) && a.notes == b.notes;
     };
 
-    return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
-        && loopRangeSeconds == o.loopRangeSeconds && loopEnabled == o.loopEnabled
+    return juce::exactlyEqual (tempoBpm, o.tempoBpm) && tempoChanges == o.tempoChanges
+        && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
+        && loopRangeBeats == o.loopRangeBeats && loopEnabled == o.loopEnabled
         && std::equal (tracks.begin(), tracks.end(), o.tracks.begin(), o.tracks.end(), sameTrack)
         && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip);
 }
@@ -89,15 +90,17 @@ namespace
     const juce::Colour laneAltColour { 0xff1b1e25 };
     const juce::Colour playheadColour { 0xffffd166 };
 
-    double secondsPerBeat (const TimelineContent& c)
+    /** The shortest beat anywhere in the tempo map (the fastest tempo), so
+        bar labels and beat lines never crowd, whatever the tempo changes. */
+    double shortestBeatSeconds (const TimelineContent& c)
     {
-        return (60.0 / std::max (1.0, c.tempoBpm)) * (4.0 / std::max (1, c.beatUnit));
+        auto fastest = c.tempoBpm;
+        for (const auto& t : c.tempoChanges)
+            fastest = std::max (fastest, t.bpm);
+        return (60.0 / std::max (1.0, fastest)) * (4.0 / std::max (1, c.beatUnit));
     }
 
-    double secondsPerBar (const TimelineContent& c)
-    {
-        return secondsPerBeat (c) * std::max (1, c.beatsPerBar);
-    }
+    int beatsPerBar (const TimelineContent& c)   { return std::max (1, c.beatsPerBar); }
 
     /** Bars between labels so that labels are at least minPixels apart. */
     int barLabelStep (double pixelsPerBar, double minPixels)
@@ -261,19 +264,19 @@ public:
         g.fillAll (theme::panelRaised);
 
         const auto& c = owner.content;
-        const auto barSeconds = secondsPerBar (c);
-        const auto pixelsPerBar = barSeconds * owner.pixelsPerSecond;
-        const int step = barLabelStep (pixelsPerBar, 56.0);
-        const auto beatSeconds = secondsPerBeat (c);
+        const auto& map = owner.tempoMap;
+        const auto bpb = beatsPerBar (c);
+        const auto beatSeconds = shortestBeatSeconds (c);
+        const int step = barLabelStep (beatSeconds * bpb * owner.pixelsPerSecond, 56.0);
         const bool showBeats = beatSeconds * owner.pixelsPerSecond >= 10.0;
 
-        auto shownRange = c.loopRangeSeconds;
+        auto shownRange = c.loopRangeBeats;
         if (dragging)
             shownRange = previewRange;
         if (shownRange)
         {
-            const auto x1 = owner.secondsToX ((float) shownRange->first);
-            const auto x2 = owner.secondsToX ((float) shownRange->second);
+            const auto x1 = owner.secondsToX ((float) map.quarterNotesToSeconds (shownRange->first));
+            const auto x2 = owner.secondsToX ((float) map.quarterNotesToSeconds (shownRange->second));
             const auto colour = juce::Colour (0xff45c6a0).withAlpha (c.loopEnabled ? 0.24f : 0.10f);
             g.setColour (colour);
             g.fillRect (juce::Rectangle<float> (x1, 0.0f, std::max (2.0f, x2 - x1), (float) getHeight()));
@@ -282,13 +285,13 @@ public:
             g.drawVerticalLine ((int) x2, 0.0f, (float) getHeight());
         }
 
-        const auto firstBar = (int) std::floor (owner.viewStartSeconds / barSeconds);
-        const auto lastBar = (int) std::ceil (owner.xToSeconds ((float) getWidth()) / barSeconds);
+        const auto firstBar = (int) std::floor (map.secondsToBeats (std::max (0.0, owner.viewStartSeconds)) / bpb);
+        const auto lastBar = (int) std::ceil (map.secondsToBeats (owner.xToSeconds ((float) getWidth())) / bpb);
 
         g.setFont (juce::FontOptions (12.0f));
         for (int bar = std::max (0, firstBar); bar <= lastBar; ++bar)
         {
-            const auto x = owner.secondsToX (bar * barSeconds);
+            const auto x = owner.secondsToX (map.beatsToSeconds (bar * bpb));
             if (bar % step == 0)
             {
                 g.setColour (theme::dimText);
@@ -305,9 +308,22 @@ public:
             if (showBeats)
             {
                 g.setColour (theme::outline);
-                for (int beat = 1; beat < c.beatsPerBar; ++beat)
-                    g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds + beat * beatSeconds), 22.0f, (float) getHeight());
+                for (int beat = 1; beat < bpb; ++beat)
+                    g.drawVerticalLine ((int) owner.secondsToX (map.beatsToSeconds (bar * bpb + beat)), 22.0f, (float) getHeight());
             }
+        }
+
+        // Tempo changes: a marker and the new tempo under the bar number.
+        g.setFont (juce::FontOptions (11.0f));
+        for (const auto& t : c.tempoChanges)
+        {
+            const auto x = owner.secondsToX (map.beatsToSeconds (t.beat));
+            if (x < -60.0f || x > (float) getWidth())
+                continue;
+            g.setColour (theme::accent);
+            g.drawVerticalLine ((int) x, 14.0f, (float) getHeight());
+            g.drawText (juce::String (aurora::project::formatTempo (t.bpm)) + " BPM", (int) x + 3, 14, 60, 13,
+                        juce::Justification::centredLeft, false);
         }
 
         g.setColour (theme::outline);
@@ -323,6 +339,20 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu())
+        {
+            const auto seconds = std::max (0.0, owner.xToSeconds ((float) e.x));
+            juce::Component::SafePointer<ArrangeView> safe (&owner);
+            owner.makeTempoMenu (seconds).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                                                                                    .withMousePosition(),
+                                                         [safe, seconds] (int result)
+                                                         {
+                                                             if (safe != nullptr)
+                                                                 safe->handleTempoMenuResult (result, seconds);
+                                                         });
+            return;
+        }
+
         downX = e.x;
         dragging = false;
         loopGesture = e.mods.isShiftDown();
@@ -333,10 +363,10 @@ public:
             return;
         }
 
-        if (owner.content.loopRangeSeconds)
+        if (owner.content.loopRangeBeats)
         {
-            const auto startX = owner.secondsToX ((float) owner.content.loopRangeSeconds->first);
-            const auto endX = owner.secondsToX ((float) owner.content.loopRangeSeconds->second);
+            const auto startX = owner.secondsToX ((float) owner.tempoMap.quarterNotesToSeconds (owner.content.loopRangeBeats->first));
+            const auto endX = owner.secondsToX ((float) owner.tempoMap.quarterNotesToSeconds (owner.content.loopRangeBeats->second));
             if (std::abs (e.x - startX) <= 7)
                 mode = Mode::resizeStart;
             else if (std::abs (e.x - endX) <= 7)
@@ -344,7 +374,7 @@ public:
             else if (e.x > startX && e.x < endX)
             {
                 mode = Mode::move;
-                originalRange = *owner.content.loopRangeSeconds;
+                originalRange = *owner.content.loopRangeBeats;
             }
             else
                 mode = Mode::create;
@@ -352,15 +382,17 @@ public:
         else
             mode = Mode::create;
 
-        const auto time = std::max (0.0, owner.xToSeconds ((float) e.x));
-        previewRange = { time, time };
+        const auto beat = std::max (0.0, owner.tempoMap.secondsToQuarterNotes (
+                                          std::max (0.0, owner.xToSeconds ((float) e.x))));
+        previewRange = { beat, beat };
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (! loopGesture)
         {
-            report (e);
+            if (! e.mods.isPopupMenu())
+                report (e);
             return;
         }
 
@@ -369,20 +401,19 @@ public:
         if (! dragging)
             return;
 
-        const auto beat = secondsPerBeat (owner.content);
-        const auto snap = [beat] (double seconds) { return std::max (0.0, std::round (seconds / beat) * beat); };
-        const auto now = snap (owner.xToSeconds ((float) e.x));
-        const auto down = snap (owner.xToSeconds ((float) downX));
+        const auto snap = [] (double beat) { return std::max (0.0, std::round (beat)); };
+        const auto now = snap (owner.tempoMap.secondsToQuarterNotes (owner.xToSeconds ((float) e.x)));
+        const auto down = snap (owner.tempoMap.secondsToQuarterNotes (owner.xToSeconds ((float) downX)));
         switch (mode)
         {
             case Mode::create: previewRange = { std::min (down, now), std::max (down, now) }; break;
             case Mode::resizeStart:
-                previewRange = { std::min (now, owner.content.loopRangeSeconds->second - secondsPerBeat (owner.content)),
-                                 owner.content.loopRangeSeconds->second };
+                previewRange = { std::min (now, owner.content.loopRangeBeats->second - 1.0),
+                                 owner.content.loopRangeBeats->second };
                 break;
             case Mode::resizeEnd:
-                previewRange = { owner.content.loopRangeSeconds->first,
-                                 std::max (now, owner.content.loopRangeSeconds->first + secondsPerBeat (owner.content)) };
+                previewRange = { owner.content.loopRangeBeats->first,
+                                 std::max (now, owner.content.loopRangeBeats->first + 1.0) };
                 break;
             case Mode::move:
             {
@@ -400,7 +431,8 @@ public:
     {
         if (! loopGesture)
         {
-            report (e);
+            if (! e.mods.isPopupMenu())
+                report (e);
             return;
         }
 
@@ -410,9 +442,8 @@ public:
             loopGesture = false;
             return;
         }
-        const auto beat = secondsPerBeat (owner.content);
-        if (previewRange.second - previewRange.first < beat)
-            previewRange.second = previewRange.first + beat;
+        if (previewRange.second - previewRange.first < 1.0)
+            previewRange.second = previewRange.first + 1.0;
         if (owner.onSetLoopRange)
             owner.onSetLoopRange (previewRange.first, previewRange.second);
         dragging = false;
@@ -736,9 +767,9 @@ public:
             return;
 
         // A one-bar clip starting at the bar under the mouse.
-        const auto barSeconds = secondsPerBar (owner.content);
-        const auto bar = std::floor (std::max (0.0, owner.xToSeconds ((float) e.x)) / barSeconds);
-        owner.onCreateMidiClip (owner.content.tracks[(size_t) index].trackId, bar * barSeconds);
+        const auto bpb = beatsPerBar (owner.content);
+        const auto bar = std::floor (owner.tempoMap.secondsToBeats (std::max (0.0, owner.xToSeconds ((float) e.x))) / bpb);
+        owner.onCreateMidiClip (owner.content.tracks[(size_t) index].trackId, owner.tempoMap.beatsToSeconds (bar * bpb));
     }
 
     bool isDragging() const noexcept   { return drag.has_value() && drag->moved; }
@@ -832,19 +863,20 @@ private:
     void paintGrid (juce::Graphics& g)
     {
         const auto& c = owner.content;
-        const auto barSeconds = secondsPerBar (c);
-        const int step = barLabelStep (barSeconds * owner.pixelsPerSecond, 56.0);
+        const auto& map = owner.tempoMap;
+        const auto bpb = beatsPerBar (c);
+        const int step = barLabelStep (shortestBeatSeconds (c) * bpb * owner.pixelsPerSecond, 56.0);
         const auto bottom = (float) std::min (getHeight(), (int) c.tracks.size() * trackHeight - owner.scrollY);
 
-        const auto firstBar = std::max (0, (int) std::floor (owner.viewStartSeconds / barSeconds));
-        const auto lastBar = (int) std::ceil (owner.xToSeconds ((float) getWidth()) / barSeconds);
+        const auto firstBar = std::max (0, (int) std::floor (map.secondsToBeats (std::max (0.0, owner.viewStartSeconds)) / bpb));
+        const auto lastBar = (int) std::ceil (map.secondsToBeats (owner.xToSeconds ((float) getWidth())) / bpb);
 
         for (int bar = firstBar; bar <= lastBar; ++bar)
         {
             if (bar % step != 0 && step > 4)
                 continue;
             g.setColour (bar % step == 0 ? theme::outline : theme::outline.withAlpha (0.35f));
-            g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds), 0.0f, bottom);
+            g.drawVerticalLine ((int) owner.secondsToX (map.beatsToSeconds (bar * bpb)), 0.0f, bottom);
         }
     }
 
@@ -910,16 +942,17 @@ private:
         low = std::max (0, low - 2);
         high = std::min (127, high + 2);
         const auto rowH = area.getHeight() / (float) (high - low + 1);
-        const auto spb = secondsPerBeat (owner.content);
+        const auto& map = owner.tempoMap;
+        const auto clipStartBeat = map.secondsToQuarterNotes (clip.startSeconds);
 
         g.saveState();
         g.reduceClipRegion (area.toNearestInt());
         g.setColour (midiNoteColour.withMultipliedAlpha (alpha));
         for (const auto& n : clip.notes)
         {
-            const auto start = clip.startSeconds + (n.startBeat - clip.contentStartBeat) * spb;
-            const auto x1 = owner.secondsToX (start);
-            const auto x2 = owner.secondsToX (start + n.lengthBeats * spb);
+            const auto beat = clipStartBeat + (n.startBeat - clip.contentStartBeat);
+            const auto x1 = owner.secondsToX (map.quarterNotesToSeconds (beat));
+            const auto x2 = owner.secondsToX (map.quarterNotesToSeconds (beat + n.lengthBeats));
             const auto y = area.getBottom() - (float) (n.pitch - low + 1) * rowH;
             g.fillRect (x1, y, std::max (1.5f, x2 - x1 - 1.0f), std::max (1.5f, rowH - 0.5f));
         }
@@ -992,6 +1025,7 @@ void ArrangeView::setContent (const TimelineContent& newContent)
         return;
 
     content = newContent;
+    tempoMap = aurora::project::TempoMap (content.tempoBpm, content.tempoChanges, content.beatUnit);
 
     selectedClipIds.erase (std::remove_if (selectedClipIds.begin(), selectedClipIds.end(), [this] (auto id)
     {
@@ -1075,9 +1109,62 @@ void ArrangeView::selectAllClips()
 
 double ArrangeView::snapToBeat (double seconds) const
 {
-    const auto beat = secondsPerBeat (content);
-    const auto nearest = std::max (0.0, std::round (seconds / beat) * beat);
+    const auto nearest = tempoMap.quarterNotesToSeconds (
+        std::max (0.0, std::round (tempoMap.secondsToQuarterNotes (std::max (0.0, seconds)))));
     return std::abs (nearest - seconds) * pixelsPerSecond <= snapPixels ? nearest : seconds;
+}
+
+juce::PopupMenu ArrangeView::makeTempoMenu (double seconds) const
+{
+    const auto bpb = beatsPerBar (content);
+    const auto bar = std::max (0.0, std::floor (tempoMap.secondsToBeats (std::max (0.0, seconds)) / bpb));
+    const auto beat = bar * bpb;
+    const auto barText = " at Bar " + juce::String ((int) bar + 1);
+
+    // A marker within a few pixels of the click.
+    int near = -1;
+    for (size_t i = 0; i < content.tempoChanges.size(); ++i)
+        if (std::abs (tempoMap.beatsToSeconds (content.tempoChanges[i].beat) - seconds) * pixelsPerSecond <= 6.0)
+            near = (int) i;
+
+    const bool taken = std::any_of (content.tempoChanges.begin(), content.tempoChanges.end(),
+                                    [beat] (const aurora::project::TempoChange& t) { return std::abs (t.beat - beat) < 1.0e-9; });
+
+    juce::PopupMenu menu;
+    menu.addItem (tempoMenuAdd, bar < 1.0 ? juce::String ("Add Tempo Change (bar 1 uses the BPM in the transport bar)")
+                                          : "Add Tempo Change" + barText + "...",
+                  bar >= 1.0 && ! taken && onAddTempoChange != nullptr);
+    if (near >= 0)
+    {
+        const auto nearBar = " at Bar " + juce::String ((int) std::floor (content.tempoChanges[(size_t) near].beat / bpb) + 1);
+        menu.addItem (tempoMenuEdit, "Change Tempo" + nearBar + "...", onEditTempoChange != nullptr);
+        menu.addItem (tempoMenuDelete, "Delete Tempo Change" + nearBar, onDeleteTempoChange != nullptr);
+    }
+    return menu;
+}
+
+void ArrangeView::handleTempoMenuResult (int itemId, double seconds)
+{
+    const auto bpb = beatsPerBar (content);
+    if (itemId == tempoMenuAdd)
+    {
+        const auto bar = std::floor (tempoMap.secondsToBeats (std::max (0.0, seconds)) / bpb);
+        if (bar >= 1.0 && onAddTempoChange)
+            onAddTempoChange (bar * bpb);
+        return;
+    }
+
+    int near = -1;
+    for (size_t i = 0; i < content.tempoChanges.size(); ++i)
+        if (std::abs (tempoMap.beatsToSeconds (content.tempoChanges[i].beat) - seconds) * pixelsPerSecond <= 6.0)
+            near = (int) i;
+    if (near < 0)
+        return;
+
+    if (itemId == tempoMenuEdit && onEditTempoChange)
+        onEditTempoChange (near);
+    else if (itemId == tempoMenuDelete && onDeleteTempoChange)
+        onDeleteTempoChange (near);
 }
 
 int ArrangeView::trackIndexAtLaneY (int y) const

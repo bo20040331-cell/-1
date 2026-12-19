@@ -27,6 +27,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - **內容變更只經由 Command。** `insertAudioClip`／`removeAudioClip` 只由命令呼叫，因此匯入可 Undo/Redo，之後 AI 也只能送命令。
 - **Undo 只用 AURORA 的 `CommandBus`。** Edit 建立時只保留 1 層 Tracktion Undo，每次變更後清空，避免兩套 Undo 互相干擾。
 - **Tempo、拍號以 `ProjectSettings` 為準。** `AppController` 在專案每次變更（含 Undo/Redo）後呼叫 `applySettings`，把值複製到 Edit。
+- **Tempo 變化（M3g）。** `applySettings` 把開頭 Tempo 與 `tempoChanges` 寫成 Tracktion 的 Tempo 序列：每一段是跳變（Tracktion 的 curve = 1），不是漸變。專案 Tempo 變化的位置以拍號分母音符表示；套用時換成 Tracktion 使用的四分音符拍。只有和目前序列不同時才重建；重建前後用 Tracktion 的 `EditTimecodeRemapperSnapshot`，讓每個片段留在原本的拍上（音訊片段只移動，不變速）；Tracktion 的 remapper 只移動音量與聲像的曲線，所以 `applySettings` 自己把其他 Automation 曲線（內建效果器與 VST3 插件參數）的點也換成引擎拍、重建後換回時間，再立刻更新 Automation 串流。Undo 把 Tempo 改回去，片段也回到原來的時間。`project::TempoMap`（純 C++）同時提供分母拍與引擎四分音符拍的換算；測試會對照 Tempo map 和 EditSession 的時間。Tracktion 播放 20–300 BPM，專案中更快的 Tempo 以 300 播放（M3g 之前就是如此）。
 - **開著的 Edit 一律使用絕對路徑；只有寫出去的 `edit.tracktionedit` 使用相對路徑。** 細節見 PROJECT_FORMAT.md。
 - **存檔與開檔（`ProjectContent`）**：`saveContent` 在 Edit 狀態的**副本**上改寫路徑、複製聲音（相同內容沿用）、原子寫入 `edit.tracktionedit`，開著的 Edit 完全不變，所以存檔不需要經過 CommandBus；`loadContent` 先讀成新的 Edit（相對路徑轉成絕對路徑），成功才停止並換掉舊的，失敗時舊的照常播放；`writeSnapshot` 寫自動存檔用的副本（絕對路徑、不複製、不改目前的 Edit）。
 - **總音量**：Tracktion Edit 的 master volume 外掛。新 Edit 從 0 dB 開始（`defaultMasterVolumedB = 0`）。值存在 `edit.tracktionedit` 裡，所以隨專案存檔、開檔。只由 `SetMasterVolumeCommand` 修改。
@@ -50,7 +51,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 - Transport > Metronome 與 `set_metronome` 控制節拍器。音量以 dB 表示；Tracktion Engine v3.2.0 的 click track 線性音量範圍為 0.2–1.0，因此 AURORA 接受約 -13.98 到 0 dB。超出範圍或非有限值會在套用前拒絕。
 - 節拍器開關、音量和 count-in 是本機使用者偏好，不寫入 `.aurora` 專案，也不加入專案 Undo 歷史。設定存於 AURORA 的應用程式偏好；開啟另一個專案不會改變這些偏好。
-- Count-in 使用 Tracktion 的 click track range，在錄音正式開始前播放一小節預備拍。若使用者關閉節拍器但選擇 count-in，預備拍期間會暫時播放 click，錄音開始時即停止；正常播放不會因此啟用節拍器。
+- Count-in 使用 Tracktion 的 click track range，在錄音正式開始前播放一小節預備拍；開始時間由當前 Tempo 序列把播放位置換成拍、往前一小節，再換回秒，因此會跨過中途 Tempo 變化。若使用者關閉節拍器但選擇 count-in，預備拍期間會暫時播放 click，錄音開始時即停止；正常播放不會因此啟用節拍器。
 - Transport > Cycle 使用 Edit 的 loop range 與 loop 開關，範圍隨專案存檔並可 Undo／Redo。Arrange 尺規一般點擊或拖曳移動播放頭；Shift-拖曳建立、移動或調整循環範圍。
 - 新增測試覆蓋 click 的音訊渲染、關閉時靜音、count-in 預備拍期間有聲且正式錄音時靜音、循環播放回跳與專案存檔重開、音量範圍、AI 工具解析及尺規／選單冒煙流程。此分支依任務要求尚未編譯或執行測試；Windows 實機操作仍待開發者驗收。
 
@@ -104,7 +105,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 
 `tests/engine/`（`aurora_engine_tests`，自己的 `main()` 先建立 JUCE 與唯一的 EngineHost，測試結束後依序關閉）：
 
-- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
+- 空 Edit、匯入、Undo/Redo、每次匯入一條新音軌、拒絕不存在／非音訊檔／負起點、Tempo 與拍號同步（M3g：`tests/engine/TempoTests.cpp` 另外對照 Tempo map 的分母拍／四分音符拍換算與 EditSession；確認 Tempo 變化時 MIDI 與音訊片段留在原本的引擎拍並在新時間發聲、存檔重開後 Tempo 變化還在、版本 2 專案開啟後沒有 Tempo 變化、MIDI 匯出依拍號把 Tempo 變化換成四分音符 tick、音量與效果器的 Automation 點跟著拍移動並可 Undo）、`reset()`、移動播放位置、播到結尾自動停止、從結尾按 Play 從頭開始。
 - **總音量與輸出**（`ExportAndVolumeTests.cpp`）：新專案 0 dB、Undo/Redo、超出範圍拒絕、交易中多次設定只算一步、存檔重開後保留；輸出 WAV 後讀回檔案，確認長度（0 到片段結尾）、取樣率、位元深度、峰值，總音量 -6 dB 時峰值減半；空專案與錯誤設定拒絕且不動到原本的檔案。
 - **片段編輯**（`ClipEditTests.cpp`，M2b）：移動（含換音軌）後以離線渲染確認聲音跟著走、修剪後剪掉的部分無聲、超出檔案範圍被拒絕、分割後聲音不缺且 Redo 保持 id、刪除與 Undo、拖入到指定音軌、存檔重開後位置與檔案內起點不變、放回已滿的音軌失敗且不改任何東西。
 - **音軌**（`TrackTests.cpp`，M2a）：新增與插入位置、刪除後 Undo 回到原位並保留片段與靜音、靜音以離線渲染確認變成無聲、獨奏只聽到獨奏的軌、匯入→靜音→Undo 兩次→Redo 兩次後 id 不變、片段快照放回同一個 id、靜音與獨奏存檔重開後保留。

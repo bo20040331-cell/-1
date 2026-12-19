@@ -1,4 +1,4 @@
-# MIDI 引擎（M3d＋M3e＋M3f 現況）
+# MIDI 引擎（M3d＋M3e＋M3f＋M3g 現況）
 
 MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURORA 只在 `core/engine` 包一層，介面不出現 Tracktion 型別（AGENTS.md §12）。
 
@@ -42,9 +42,17 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 ## MIDI 檔（M3c）
 
 `MidiFileIO.h`（只用 JUCE，不改專案）：
-- `readMidiFile`：讀 Standard MIDI File（type 0／1）。每個有音符的軌（type 0 的檔案則每個 MIDI 通道）變成一個 `MidiFileTrack`，並保留 `channel`；從所有軌收集 Tempo 事件，按 tick 建立速度表，再先把音符起止時間換成秒，最後依檔案第一個 Tempo 換成拍。沒有 Tempo 事件時使用 MIDI 預設 120 BPM；沒有拍號時使用 4/4。支援不同 PPQ（例如 96、480、960）及中途變速。SMPTE 時間格式、type 2（各軌是獨立的樂句，不是同時播放）、不是 MIDI 的檔案、沒有音符的檔案都會被拒絕。音符開與關由 AURORA 自己配對：同一通道同一音高的 note-off 結束最早還開著的那個音（先進先出），所以同音高重疊的音符各自保有長度；力度 0 的 note-on 當作 note-off；沒有 note-off 的音符延續到該軌結尾。限制：檔案某一軌中途損壞時，JUCE 會保留損壞前讀到的事件，AURORA 會匯入那一部分（沒有辦法分辨）。
-- `writeMidiFile`：輸出 type 1 檔：第一軌是 Tempo 與拍號，之後每個有音符的樂器音軌一軌（軌名＝音軌名）；Drum Kit 寫入 MIDI channel 10，其餘音色寫入 channel 1。只輸出片段實際播放的部分（在片段內容起點之前開始、延伸進來的音符從片段起點開始輸出，跟播放一致；超過片段結尾的部分被裁掉），位置是專案拍子。同一 tick 上 note-off 排在 note-on 前面，所以首尾相接的同音高音符不會互相截斷。先寫暫存檔；取代既有檔案時先把舊檔移到旁邊，新檔放不進去就把舊檔放回（`SafeFileReplace.h`，WAV 輸出與專案存檔也用它）。
-- 匯入走一般命令：File > Import MIDI（Ctrl+Shift+I）或把一個 .mid 拖進時間軸，每一軌變成新的樂器音軌加一個 MIDI 片段（從放開的小節開始，長度取整到小節）。第 10 通道透過 `SetInstrumentCommand` 改用 Drum Kit。整次匯入是一個 Undo 步驟「Import MIDI」；空專案在同一交易內採用檔案第一個 Tempo 與拍號；已有音訊或 MIDI 內容時保留專案 Tempo，並依「專案 Tempo／檔案第一個 Tempo」比例換算音符拍數。若檔案中途變速，音符位置依原曲秒數計算。中途失敗時只撤回這次匯入自己開的交易，什麼都不留下。File > Export MIDI 輸出。
+- `readMidiFile`：讀 Standard MIDI File（type 0／1）。每個有音符的軌（type 0 的檔案則每個 MIDI 通道）變成一個 `MidiFileTrack`，並保留 `channel`；從所有軌收集 Tempo 事件，按 tick 建立速度表，再把音符起止位置先換成秒，再依檔案第一個 Tempo 換成四分音符拍。沒有 Tempo 事件時使用 MIDI 預設 120 BPM；沒有拍號時使用 4/4。支援不同 PPQ（例如 96、480、960）及中途變速。SMPTE 時間格式、type 2、不是 MIDI 的檔案、沒有音符的檔案都會被拒絕。音符開與關由 AURORA 自己配對：同一通道同一音高的 note-off 結束最早還開著的那個音（先進先出）；力度 0 的 note-on 當作 note-off；沒有 note-off 的音符延續到該軌結尾。檔案某一軌中途損壞時，JUCE 可能保留損壞前讀到的事件，AURORA 會匯入那一部分。
+- `writeMidiFile`：輸出 type 1 檔。第一軌是起始 Tempo、拍號與每個 Tempo 變化；專案 Tempo 變化的分母拍位置會換成 MIDI 四分音符 tick。之後每個有音符的樂器音軌一軌；Drum Kit 寫入 MIDI channel 10，其餘音色使用 channel 1。只輸出片段實際播放的部分，位置是 MIDI 四分音符拍。同一 tick 上 note-off 排在 note-on 前面。先寫暫存檔；取代既有檔案時先把舊檔移到旁邊，新檔放不進去就把舊檔放回（`SafeFileReplace.h`）。
+- 匯入走一般命令：File > Import MIDI（Ctrl+Shift+I）或把一個 .mid 拖進時間軸，每一軌變成新的樂器音軌加一個 MIDI 片段（從放開的小節開始，長度取整到小節）。第 10 通道透過 `SetInstrumentCommand` 改用 Drum Kit。整次匯入是一個 Undo 步驟「Import MIDI」；空專案採用檔案第一個 Tempo 與拍號；已有內容時保留專案 Tempo，並按起始 Tempo 比例縮放音符拍數。若來源檔中途變速，`readMidiFile` 先按檔案 Tempo map 換算音符的實際時間，所以匯入後仍保留原有秒數；這些 Tempo 變化不會另外寫入專案 Tempo map。中途失敗時只撤回這次匯入自己開的交易。
+
+## Tempo 變化（M3g）
+
+- `ProjectSettings::tempoChanges` 存放逐段跳變的 Tempo；每項的位置以拍號分母音符表示（6/8 的拍位置以八分音符為單位），Tempo 數值仍是每分鐘四分音符數。MIDI 音符、Automation 與 Cycle 用引擎四分音符拍，在引擎邊界透過拍號分母換算。
+- `SetTempoChangesCommand` 讓新增、修改、刪除各自成為一個可 Undo 的步驟；Tempo map 與 Cycle 都透過 ProjectSettings／CommandBus 更新。
+- `project::TempoMap` 提供分母拍與秒的雙向換算，另提供引擎四分音符拍與秒的換算。Arrange 尺規、格線、拍位、Tempo 標記、MIDI 音符縮圖與 Cycle 區域使用同一張 map；尺規 Shift 拖曳以四分音符拍送到 Cycle 命令。
+- `EditSession::applySettings` 把 Tempo 變化套用到 Tracktion 的 Tempo 序列；音訊片段與 MIDI 片段留在原本的引擎拍位。Automation 點在換 Tempo 後也留在原本的引擎拍位。
+- MIDI 匯出會將 Tempo 變化放入第一軌；Automation（音量、聲像、效果器與插件參數）仍由 Tracktion 的 Edit 保存。
 
 ## MIDI 鍵盤（M3f）
 
@@ -56,12 +64,13 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 - 路由走 Tracktion 自己的 MIDI 輸入路徑（`InputDeviceInstance::setTarget`，不給 UndoManager）。MIDI 訊息由 Tracktion 交給音訊執行緒，AURORA 不在音訊執行緒做任何事。路由改變後立刻用 Tracktion 的 `TransportControl::editHasChanged()` 重建播放圖（它在被禁止重建時會延後），下一個音訊區塊就聽得到。
 - 不是命令，也不是專案內容：不進 Undo 歷史，不讓專案變成「未存檔」。Tracktion 把路由記在 Edit 的 `INPUTDEVICES` 裡，所以存檔、自動備份都會把它拿掉，開專案時也會拿掉（裝置是這台電腦的，不屬於專案）。
 - 刪除正在彈奏的音軌：鍵盤立刻停止發聲（並重建播放圖，舊圖不再播放那條音軌）。
-- App（`AppController`）：預設用「All MIDI Ins」（沒有就用第一個輸入），所以插上鍵盤就能彈；Transport > MIDI Keyboard 可改輸入或選 Off。這個選擇目前不會記住，下次開 App 又是預設值。彈奏的音軌是鋼琴卷簾打開的片段所在的音軌；沒有打開的片段時是第一條樂器音軌。每次內容改變（編輯、Undo、Redo、開專案）都會重新決定。
+- App（`AppController`）：預設用「All MIDI Ins」（沒有就用第一個輸入），所以插上鍵盤就能彈；Transport > MIDI Keyboard 可改輸入或選 Off。彈奏的音軌是鋼琴卷簾打開的片段所在音軌；沒有打開片段時是第一條樂器音軌。每次內容改變（編輯、Undo、Redo、開專案）都會重新決定。
 
 ## 介面（apps/desktop）
 
 - Arrange：「+ Synth」按鈕或 Edit > Add Instrument Track（Ctrl+Shift+T）。樂器音軌標頭顯示「SYNTH」，其選單可選 Piano、Electric Piano、Bass、Pad、Lead、Pluck 或 Drum Kit。在樂器音軌的空白處雙擊，在該小節建立一小節長的 MIDI 片段；雙擊 MIDI 片段在 Compose 打開。MIDI 片段以紫色顯示，裡面畫出音符縮圖。
 - Compose：`PianoRollView`。沒有開啟片段時顯示使用提示；點或按住左側琴鍵可以試聽，拖過多個琴鍵時會切換音高，放開停止，按下的琴鍵會高亮。點空白處加音符（長度同上一次拉的長度，預設一拍），點音符選取，Shift／Ctrl 加選或取消；拖動移動、拖右邊緣改長度，對齊格線（1/4–1/32，按住 Alt 不對齊），雙擊或右鍵刪除，Delete 刪除選取的音符，Ctrl+滾輪縮放。拖動中只顯示預覽，放開才送出一個命令（一個 Undo 步驟）。
+- M3g：右鍵尺規可在小節起點新增 Tempo 變化，或修改／刪除既有變化；Shift 拖曳尺規建立、移動或調整 Cycle 範圍。兩種變更都經 CommandBus，且可 Undo。
 - M3b：在空白處拖曳框選（Shift／Ctrl 保留既有選取），Edit > Select All Notes（Ctrl+A）；下方力度條，拖動長條改力度（選取中的音符一起改，一個 Undo 步驟「Change Velocity」）；Quantize 按鈕或 Q 鍵把選取的音符（沒選就是全部）對齊目前格線；按住音符或點空白處加音符時會聽到那個音，拖到別的音高時跟著變。
 - M3e：Edit > Cut／Copy／Paste Notes（Ctrl+X／C／V，只在 Compose）。播放位置在打開的片段內時，最早的音符放在播放位置（往前對齊格線）；否則同一個片段貼在複製的音符後面，別的片段貼在片段開頭。貼上的音符變成選取，程式剪貼簿在執行期間保留，可貼到別的片段。Quantize 按鈕旁有強度選單（100%／75%／50%／25%）與「Lengths」切換。
 
@@ -81,4 +90,4 @@ MIDI 由 Tracktion Engine 處理（`MidiClip`、`MidiList`、外掛鏈）。AURO
 
 ## 尚未做
 
-MIDI 錄音、專案 Tempo 自動化（目前整個專案使用單一 Tempo）、內建音色編輯器與 VST3/AU 樂器。MIDI 鍵盤輸入（M3f）已做，見上。
+MIDI 錄音、Tempo 漸變、拍號變化、MIDI 控制器（如踏板）、內建音色編輯器與 VST3/AU 樂器。專案 Tempo 跳變與 MIDI 鍵盤輸入已完成，見上。

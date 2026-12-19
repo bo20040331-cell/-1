@@ -41,6 +41,7 @@ namespace
         s.tempoBpm = 96.5;
         s.timeSignature = { 6, 8 };
         s.sampleRate = 44100;
+        s.tempoChanges = { { 12.0, 140.0 }, { 30.5, 72.25 } };
         return s;
     }
 }
@@ -54,6 +55,8 @@ TEST_CASE ("project.json has the documented shape", "[project][format]")
     const auto text = ProjectFile::toJson (ProjectSettings {});
     CHECK (text.find ("\"format\": \"aurora-project\"") != std::string::npos);
     CHECK (text.find ("\"version\": 3") != std::string::npos);
+    CHECK (text.find ("\"tempo_changes\": []") != std::string::npos);
+    CHECK (text.find ("\"loop_enabled\": false") != std::string::npos);
     CHECK (text.find ("\"time_signature\"") != std::string::npos);
 }
 
@@ -69,6 +72,9 @@ TEST_CASE ("The plan's example project.json loads", "[project][format]")
     REQUIRE (r);
     CHECK (r.settings->name == "MySong");
     CHECK (r.settings->tempoBpm == 120.0);
+    CHECK (r.settings->tempoChanges.empty());
+    CHECK_FALSE (r.settings->loopEnabled);
+    CHECK_FALSE (r.settings->loopRange.has_value());
 }
 
 TEST_CASE ("Invalid project.json is rejected with a reason", "[project][format]")
@@ -95,6 +101,7 @@ TEST_CASE ("Cycle range is serialized and version 2 projects migrate with cyclin
     REQUIRE (loaded);
     CHECK (*loaded.settings == settings);
     CHECK (ProjectFile::toJson (settings).find ("\"start_beat\": 16") != std::string::npos);
+    CHECK (ProjectFile::toJson (settings).find ("\"tempo_changes\"") != std::string::npos);
 
     const auto old = ProjectFile::fromJson (R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":120,"time_signature":[4,4]}})");
     REQUIRE (old);
@@ -116,6 +123,71 @@ TEST_CASE ("ProjectDocument saves and reloads cycle range and enabled state", "[
     CHECK (reopened.getSettings().loopRange == LoopRange { 8.0, 24.0 });
     CHECK (reopened.getSettings().loopEnabled);
     CHECK_FALSE (reopened.hasUnsavedChanges());
+}
+
+TEST_CASE ("Format version 2 projects migrate to 3 with no tempo changes", "[project][format]")
+{
+    const auto parsed = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[3,4]}})");
+    REQUIRE (parsed);
+    CHECK (parsed.fileVersion == 2);   // what the file said, before migration
+    CHECK (parsed.settings->tempoBpm == 99.0);
+    CHECK (parsed.settings->tempoChanges.empty());
+    CHECK_FALSE (parsed.settings->loopEnabled);
+    CHECK_FALSE (parsed.settings->loopRange.has_value());
+
+    // A version 2 file with a stray "tempo_changes" is still treated as having none.
+    const auto stray = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[3,4],"tempo_changes":[{"beat":4,"bpm":100}]}})");
+    REQUIRE (stray);
+    CHECK (stray.settings->tempoChanges.empty());
+
+    // Cycle fields were added on the integration side before the version bump;
+    // keep them while migrating and still seed a single-tempo map.
+    const auto cycle = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":2,"project":{"name":"Old","sample_rate":48000,"tempo":99,"time_signature":[4,4],"loop_enabled":true,"loop_range":{"start_beat":8,"end_beat":24},"tempo_changes":[{"beat":4,"bpm":100}]}})");
+    REQUIRE (cycle);
+    CHECK (cycle.settings->loopEnabled);
+    CHECK (cycle.settings->loopRange == LoopRange { 8.0, 24.0 });
+    CHECK (cycle.settings->tempoChanges.empty());
+
+    // Saved again, it is version 3.
+    CHECK (ProjectFile::toJson (*parsed.settings).find ("\"version\": 3") != std::string::npos);
+}
+
+TEST_CASE ("Version 3 without Cycle fields uses the Cycle defaults", "[project][format][cycle]")
+{
+    const auto parsed = ProjectFile::fromJson (
+        R"({"format":"aurora-project","version":3,"project":{"name":"PR18","sample_rate":48000,"tempo":120,"time_signature":[4,4],"tempo_changes":[{"beat":8,"bpm":90}]}})");
+    REQUIRE (parsed);
+    CHECK (parsed.fileVersion == 3);
+    CHECK (parsed.settings->tempoChanges == std::vector<TempoChange> { { 8.0, 90.0 } });
+    CHECK_FALSE (parsed.settings->loopEnabled);
+    CHECK_FALSE (parsed.settings->loopRange.has_value());
+}
+
+TEST_CASE ("Tempo changes in project.json are checked", "[project][format]")
+{
+    auto errorFor = [] (const std::string& changes)
+    {
+        const auto r = ProjectFile::fromJson (R"({"format":"aurora-project","version":3,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4,4],"tempo_changes":)"
+                                              + changes + "}}");
+        return r ? std::string() : r.error;
+    };
+
+    CHECK (errorFor (R"([])").empty());
+    CHECK (errorFor (R"([{"beat":8,"bpm":90},{"beat":16,"bpm":150}])").empty());
+    CHECK (errorFor (R"({})").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([[8,90]])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8}])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":"8","bpm":90}])").find ("tempo_changes") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":0,"bpm":90}])").find ("Tempo changes must") != std::string::npos);    // the start has "tempo"
+    CHECK (errorFor (R"([{"beat":16,"bpm":90},{"beat":8,"bpm":90}])").find ("Tempo changes must") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8,"bpm":90},{"beat":8,"bpm":100}])").find ("Tempo changes must") != std::string::npos);
+    CHECK (errorFor (R"([{"beat":8,"bpm":5}])").find ("Tempo must be") != std::string::npos);
+
+    // A version 3 file must have the tempo map (it is always written).
+    CHECK_FALSE (ProjectFile::fromJson (R"({"format":"aurora-project","version":3,"project":{"name":"a","sample_rate":48000,"tempo":120,"time_signature":[4,4]}})"));
 }
 
 TEST_CASE ("Saving and loading a project folder", "[project][format][file]")

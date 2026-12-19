@@ -749,8 +749,65 @@ void EditSession::applySettings (const project::ProjectSettings& settings)
 {
     auto& tempos = impl->edit->tempoSequence;
 
-    if (auto* tempo = tempos.getTempo (0); tempo != nullptr && ! juce::exactlyEqual (tempo->getBpm(), settings.tempoBpm))
-        tempo->setBpm (settings.tempoBpm);
+    // The tempo map: the start tempo, then a step to each change. Rebuilt only
+    // when it differs, keeping every clip and automation point on its beat
+    // (Tracktion's remapper), as a tempo change in any DAW keeps clips on their bars.
+    // Tracktion plays 20-300 BPM; faster project tempos play at 300 (as before M3g).
+    auto playable = [] (double bpm) { return juce::jlimit (te::TempoSetting::minBPM, te::TempoSetting::maxBPM, bpm); };
+    std::vector<project::TempoChange> wanted { { 0.0, playable (settings.tempoBpm) } };
+    const auto quarterNotesPerBeatUnit = project::quarterNotesPerDenominatorBeat (settings.timeSignature.denominator);
+    for (const auto& c : settings.tempoChanges)
+        wanted.push_back ({ c.beat * quarterNotesPerBeatUnit, playable (c.bpm) });
+
+    bool same = tempos.getNumTempos() == (int) wanted.size();
+    for (int i = 0; same && i < tempos.getNumTempos(); ++i)
+    {
+        auto* t = tempos.getTempo (i);
+        same = juce::exactlyEqual (t->getStartBeat().inBeats(), wanted[(size_t) i].beat)
+            && juce::exactlyEqual (t->getBpm(), wanted[(size_t) i].bpm)
+            && (i == tempos.getNumTempos() - 1 || juce::exactlyEqual (t->getCurve(), 1.0f));   // 1 = step to the next
+    }
+
+    if (! same)
+    {
+        te::EditTimecodeRemapperSnapshot remapper;
+        remapper.savePreChangeState (*impl->edit);
+
+        // Tracktion's remapper moves only curves marked remapOnTempoChange,
+        // which track and effect parameters are not by default; so the
+        // automation points (M4c) are kept on their beats here, like the clips.
+        struct CurveBeats { te::AutomatableParameter::Ptr param; std::vector<te::BeatPosition> beats; };
+        std::vector<CurveBeats> curves;
+        for (auto* item : te::getAllAutomatableEditItems (*impl->edit))
+            if (item != nullptr)
+                for (auto* param : item->getAutomatableParameters())
+                    if (auto& curve = param->getCurve(); curve.getNumPoints() > 0)
+                    {
+                        CurveBeats entry { param, {} };
+                        for (int p = 0; p < curve.getNumPoints(); ++p)
+                            entry.beats.push_back (tempos.toBeats (curve.getPoint (p).time));
+                        curves.push_back (std::move (entry));
+                    }
+
+        for (int i = tempos.getNumTempos(); --i >= 1;)
+            tempos.removeTempo (i, false);
+        tempos.getTempo (0)->set (te::BeatPosition(), wanted[0].bpm, 1.0f, false);
+        for (size_t i = 1; i < wanted.size(); ++i)
+            tempos.insertTempo (te::BeatPosition::fromBeats (wanted[i].beat), wanted[i].bpm, 1.0f);
+
+        remapper.remapEdit (*impl->edit);
+
+        {
+            const te::ParameterChangeHandler::Disabler disabler (impl->edit->getParameterChangeHandler());
+            for (auto& c : curves)
+            {
+                auto& curve = c.param->getCurve();
+                for (int p = std::min (curve.getNumPoints(), (int) c.beats.size()); --p >= 0;)   // last first, as Tracktion does
+                    curve.setPointTime (p, tempos.toTime (c.beats[(size_t) p]));
+            }
+        }
+        refreshAutomationStreams (*impl->edit);
+    }
 
     if (auto* sig = tempos.getTimeSig (0); sig != nullptr
          && (sig->numerator.get() != settings.timeSignature.numerator
@@ -2900,9 +2957,10 @@ Result EditSession::startRecording (int inputIndex)
         // the end of this audible range is the current record position.
         const auto signature = getTimeSignature();
         const auto beatsPerBar = signature.numerator * 4.0 / std::max (1, signature.denominator);
-        const auto bpm = std::max (1.0, getTempoBpm());
         const auto countInEnd = getPositionSeconds();
-        const auto countInStart = countInEnd - beatsPerBar * 60.0 / bpm;
+        const auto countInEndBeat = edit.tempoSequence.toBeats (te::TimePosition::fromSeconds (countInEnd)).inBeats();
+        const auto countInStart = edit.tempoSequence.toTime (
+            te::BeatPosition::fromBeats (countInEndBeat - beatsPerBar)).inSeconds();
         edit.setClickTrackRange ({ te::TimePosition::fromSeconds (countInStart),
                                    te::TimePosition::fromSeconds (countInEnd) });
     }

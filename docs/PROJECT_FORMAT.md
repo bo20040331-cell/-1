@@ -2,7 +2,7 @@
 
 實作：`core/project`（`ProjectFile`、`ProjectSettings`）。測試：`tests/project/ProjectFileTests.cpp`。
 
-## 結構（格式版本 2，M1b 起）
+## 結構（格式版本 3，M3g 起；資料夾結構自 M1b 的版本 2 起沒變）
 
 專案是一個以 `.aurora` 結尾的資料夾：
 
@@ -16,7 +16,7 @@ MySong.aurora/
 ```
 
 - `project.json` 由 `core/project` 的 `ProjectFile` 讀寫；`edit.tracktionedit` 與 `audio/` 由 `core/engine` 的 `EditSession` 透過 `ProjectContent` 介面讀寫。`ProjectDocument` 先寫 Edit 再寫 `project.json`；開檔時兩者都讀取成功才取代目前的專案。
-- Tempo 與拍號以 `project.json` 為準，開檔後複製到 Edit。
+- Tempo、Tempo 變化與拍號以 `project.json` 為準，開檔後複製到 Edit（Edit 裡的 Tempo 只是副本）。
 - 總音量（M1c）存在 `edit.tracktionedit` 裡（Tracktion 的 master volume），不在 `project.json`；不需要改格式版本。M1c 之前存的專案保留當時的總音量（Tracktion 預設 -3 dB），新專案從 0 dB 開始。
 - Cycle 的啟用狀態與循環範圍由 `ProjectSettings` 存在 `project.json`，開檔時套用到 Tracktion Transport，並透過 CommandBus Undo／Redo。節拍器的開關、音量與 count-in 屬於本機應用程式偏好，不寫入專案，也不隨專案切換。
 - 輸出的 WAV 檔由使用者選擇位置，不放進專案資料夾。
@@ -37,12 +37,18 @@ MySong.aurora/
 ```json
 {
   "format": "aurora-project",
-  "version": 2,
+  "version": 3,
   "project": {
     "name": "MySong",
     "sample_rate": 48000,
     "tempo": 120.0,
-    "time_signature": [4, 4]
+    "tempo_changes": [
+      { "beat": 16.0, "bpm": 90.0 },
+      { "beat": 48.0, "bpm": 140.0 }
+    ],
+    "time_signature": [4, 4],
+    "loop_enabled": true,
+    "loop_range": { "start_beat": 16.0, "end_beat": 32.0 }
   }
 }
 ```
@@ -53,10 +59,11 @@ MySong.aurora/
 | `version` | 整數 | 1 以上；比程式支援的版本新時拒絕開啟並提示更新 AURORA |
 | `project.name` | 字串（UTF-8） | 不可空白、最多 200 字元、不可含控制字元 |
 | `project.sample_rate` | 整數 | 8000 到 384000 |
-| `project.tempo` | 數字 | 20 到 999 BPM |
+| `project.tempo` | 數字 | 開頭的 Tempo，20 到 999 BPM（引擎最快播放 300 BPM，更快的值以 300 播放） |
+| `project.tempo_changes` | 陣列（版本 3 必有，可為空） | 之後的 Tempo 變化，每項 `{"beat": 拍, "bpm": Tempo}`：從那一拍起是那個 Tempo，直到下一個變化（跳變，不是漸變）。拍從專案開頭算起，單位是拍號分母的音符（4/4 是四分音符、6/8 是八分音符）；Tempo 一律是每分鐘四分音符數。引擎以四分音符拍記錄 MIDI 音符與 Cycle，會在套用 Tempo map 時轉換這兩種拍值。拍數大於 0、小於 1,000,000、嚴格遞增；每個 Tempo 20 到 999；最多 1000 個。 |
 | `project.time_signature` | `[分子, 分母]` | 分子 1 到 32；分母 1、2、4、8、16、32 |
-| `project.loop_enabled` | 布林值 | 循環播放開關；省略時為 `false`，啟用時必須有循環範圍 |
-| `project.loop_range` | `{ "start_beat", "end_beat" }` | 選填；起點不可小於 0，結束拍必須大於起點；以拍數表示 |
+| `project.loop_enabled` | 布林值 | 循環播放開關；寫檔時總是輸出；讀檔時可省略（預設 `false`），啟用時必須有循環範圍 |
+| `project.loop_range` | `{ "start_beat", "end_beat" }` | 選填；起點不可小於 0，結束拍必須大於起點；使用引擎的四分音符拍，和 MIDI 片段位置一致 |
 
 不認得的欄位（例如藍圖範例中的 `tracks`）會被忽略。軌道資料不在 `project.json`，而在 `edit.tracktionedit`。
 
@@ -64,7 +71,7 @@ MySong.aurora/
 
 - 可以開啟 `.aurora` 資料夾，或直接指定其中的 `project.json`。
 - 整數欄位超出範圍（例如超過 32 位元）一律拒絕，不會被截斷成看似合法的值。
-- 任何錯誤（不是 JSON、不是 AURORA 專案、版本太新、欄位缺少或超出範圍）都會回報明確原因，且不會改動目前已開啟的專案。
+- 任何錯誤（不是 JSON、不是 AURORA 專案、版本太新、必填欄位缺少或值超出範圍）都會回報明確原因，且不會改動目前已開啟的專案。
 
 ## 寫入規則
 
@@ -80,6 +87,8 @@ MySong.aurora/
 `ProjectFile.cpp` 的 `migrateToCurrent()` 是遷移入口。
 
 - **1 → 2**：`project.json` 內容不變；版本 1 的資料夾沒有 `edit.tracktionedit`，開啟後沒有軌道。下次存檔即寫成版本 2。
+- **2 → 3**（M3g）：加上 `project.tempo_changes`，內容是空的（舊專案只有一個 Tempo）；版本 2 檔案裡即使有這個欄位也不採用。舊檔若已有 `loop_enabled`／`loop_range` 就保留；若沒有，讀取預設為關閉／空範圍。下次存檔即寫成包含 Tempo map 與 Cycle 欄位的版本 3。舊版 AURORA（只認得版本 2）開啟版本 3 的專案會拒絕並提示更新，而不是默默丟掉 Tempo 變化。
+- **版本 3 欄位相容性**：`tempo_changes` 必須存在（空陣列代表單一 Tempo）；`loop_enabled` 與 `loop_range` 可省略。這可讀取只含 Tempo map、尚未存 Cycle 欄位的 M3g 專案，Cycle 會預設關閉且沒有範圍。
 - 讀檔時依 `project.json` 裡**原本寫的版本**判斷：版本 1 沒有 `edit.tracktionedit` 是正常的；版本 2 以上缺少它表示專案不完整，**拒絕開啟**（目前的專案不變），避免之後存檔用空內容蓋掉原本的軌道。
 
 新增格式版本時：

@@ -70,10 +70,13 @@ namespace
             fileVersion = 2;
         }
 
-        // 2 -> 3: adds an optional cycle range and its enabled state. Existing
-        // projects have no loop range and start with cycling disabled.
+        // 2 -> 3: adds tempo changes. Existing projects have one tempo. Any
+        // Cycle fields already present are preserved; missing fields default
+        // to disabled with no range when parsed below.
         if (fileVersion == 2)
         {
+            if (auto project = document.find ("project"); project != document.end() && project->is_object())
+                (*project)["tempo_changes"] = json::array();
             document["version"] = 3;
             fileVersion = 3;
         }
@@ -99,6 +102,11 @@ std::string toJson (const ProjectSettings& s)
     if (s.loopRange)
         project["loop_range"] = { { "start_beat", s.loopRange->startBeat },
                                   { "end_beat", s.loopRange->endBeat } };
+
+    auto tempoChanges = json::array();
+    for (const auto& c : s.tempoChanges)
+        tempoChanges.push_back ({ { "beat", c.beat }, { "bpm", c.bpm } });
+    project["tempo_changes"] = std::move (tempoChanges);
 
     const json document {
         { "format", formatId },
@@ -159,6 +167,18 @@ LoadResult fromJson (std::string_view text)
     }
     if (! numerator || ! denominator)
         return failure ("Missing or invalid \"project.time_signature\" (expected [numerator, denominator])");
+
+    const auto changesIt = p.find ("tempo_changes");
+    if (changesIt == p.end() || ! changesIt->is_array())
+        return failure ("Missing or invalid \"project.tempo_changes\" (expected a list)");
+    for (const auto& c : *changesIt)
+    {
+        const auto beat = c.is_object() ? getField<double> (c, "beat") : std::nullopt;
+        const auto bpm = c.is_object() ? getField<double> (c, "bpm") : std::nullopt;
+        if (! beat || ! bpm)
+            return failure ("Invalid entry in \"project.tempo_changes\" (expected {\"beat\": ..., \"bpm\": ...})");
+        s.tempoChanges.push_back ({ *beat, *bpm });
+    }
 
     s.name = *name;
     s.sampleRate = *sampleRate;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/project/ProjectSettings.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -29,6 +30,23 @@ Result validateTempo (double bpm)
     if (! std::isfinite (bpm) || bpm < limits::minTempoBpm || bpm > limits::maxTempoBpm)
         return Result::fail ("Tempo must be between " + formatTempo (limits::minTempoBpm)
                              + " and " + formatTempo (limits::maxTempoBpm) + " BPM");
+    return Result::ok();
+}
+
+Result validateTempoChanges (const std::vector<TempoChange>& changes)
+{
+    if (changes.size() > limits::maxTempoChanges)
+        return Result::fail ("At most " + std::to_string (limits::maxTempoChanges) + " tempo changes");
+
+    double previous = 0.0;
+    for (const auto& c : changes)
+    {
+        if (! std::isfinite (c.beat) || c.beat <= previous || c.beat >= limits::maxTempoChangeBeat)
+            return Result::fail ("Tempo changes must come after the start, in order, one per position");
+        if (auto r = validateTempo (c.bpm); r.failed())
+            return r;
+        previous = c.beat;
+    }
     return Result::ok();
 }
 
@@ -76,7 +94,7 @@ Result validateSampleRate (int rate)
 
 Result validate (const ProjectSettings& s)
 {
-    for (auto r : { validateName (s.name), validateTempo (s.tempoBpm),
+    for (auto r : { validateName (s.name), validateTempo (s.tempoBpm), validateTempoChanges (s.tempoChanges),
                     validateTimeSignature (s.timeSignature), validateSampleRate (s.sampleRate) })
         if (r.failed())
             return r;
@@ -110,6 +128,58 @@ std::string formatTempo (double bpm)
 std::string formatTimeSignature (TimeSignature ts)
 {
     return std::to_string (ts.numerator) + "/" + std::to_string (ts.denominator);
+}
+
+//==============================================================================
+TempoMap::TempoMap (double startBpm, const std::vector<TempoChange>& changes, int denominator)
+    : quarterNotesPerBeatUnit (quarterNotesPerDenominatorBeat (denominator))
+{
+    segments.push_back ({ 0.0, startBpm, 0.0 });
+    for (const auto& c : changes)
+    {
+        const auto& last = segments.back();
+        segments.push_back ({ c.beat, c.bpm, last.seconds + (c.beat - last.beat) * secondsPerBeat (last.bpm) });
+    }
+}
+
+double TempoMap::beatsToSeconds (double beats) const
+{
+    auto it = segments.begin();
+    for (auto next = it + 1; next != segments.end() && next->beat <= beats; ++next)
+        it = next;
+    return it->seconds + (beats - it->beat) * secondsPerBeat (it->bpm);
+}
+
+double TempoMap::secondsToBeats (double seconds) const
+{
+    auto it = segments.begin();
+    for (auto next = it + 1; next != segments.end() && next->seconds <= seconds; ++next)
+        it = next;
+    return it->beat + (seconds - it->seconds) / secondsPerBeat (it->bpm);
+}
+
+double TempoMap::quarterNotesToSeconds (double quarterNoteBeats) const
+{
+    return beatsToSeconds (quarterNoteBeats / quarterNotesPerBeatUnit);
+}
+
+double TempoMap::secondsToQuarterNotes (double seconds) const
+{
+    return secondsToBeats (seconds) * quarterNotesPerBeatUnit;
+}
+
+double TempoMap::secondsPerBeat (double bpm) const
+{
+    const auto playableBpm = std::clamp (bpm, limits::minTempoBpm, limits::maxPlayableTempoBpm);
+    return 60.0 / playableBpm * quarterNotesPerBeatUnit;
+}
+
+double TempoMap::bpmAtBeat (double beats) const
+{
+    auto it = segments.begin();
+    for (auto next = it + 1; next != segments.end() && next->beat <= beats; ++next)
+        it = next;
+    return it->bpm;
 }
 
 } // namespace aurora::project

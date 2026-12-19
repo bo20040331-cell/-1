@@ -19,6 +19,7 @@
 | **M3e** | 鋼琴卷簾的複製、剪下、貼上；量化強度與長度 | 進行中（PR #16 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | **編輯流程 E** | 對標 Logic Pro：多選與複製貼上（片段、MIDI 音符、程式內剪貼簿、`duplicate_clip`） | 本分支已實作；等待雲端編譯、測試與審查，尚未本機編譯 |
 | **M3f** | MIDI 鍵盤即時彈奏（選輸入，彈奏打開片段的樂器音軌） | 進行中（PR #17 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3g** | Tempo 變化（專案格式版本 3 與遷移、時間軸尺規上新增／修改／刪除） | 與整合分支合併處理中；本次只做靜態核對，待編譯與測試；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
@@ -126,6 +127,13 @@
 - 已完成：`EditSession::getMidiInputs`、`setLiveMidiInput`、`setLiveMidiTrack`（Tracktion 的 MIDI 輸入路徑，監聽一直開；不是命令，不存進專案）；Transport > MIDI Keyboard 選單（預設 All MIDI Ins）；彈奏打開片段的樂器音軌，沒有就第一條樂器音軌；`testing::HostedAudio::process (buffer, midi)` 讓測試從虛擬 MIDI 輸入彈奏。
 - 驗證方式：合併 M4a–M5b 後，雲端 Linux 編譯、136 個測試全部通過（main 的 133 個＋3 個：2 個用虛擬音效卡與虛擬 MIDI 輸入確認發聲、停止、換音軌、刪除音軌、存檔不含路由的測試，1 個確認停止時改 Delay 長度（會重建播放圖）後鍵盤仍有聲音）、冒烟測試 PASS（預設輸入、彈奏的音軌、選單選 Off 與選輸入不改專案）。沒有接實體 MIDI 鍵盤試過；尚未在開發者的 Windows 電腦上實機試用（實際延遲與手感只能實機確認）。
 - 刻意未做：MIDI 錄音、記住選的輸入、在 Arrange 點音軌決定誰發聲。
+
+## M3g 交付紀錄
+
+- 已完成項目（PR18 原始提交）：`ProjectSettings::tempoChanges`、`validateTempoChanges`、可復原的 `SetTempoChangesCommand`、`project::TempoMap`、格式 v3 與舊版遷移；Arrange 尺規依 Tempo map 繪圖並可新增／修改／刪除變化；Tracktion Tempo 序列、MIDI 匯出與 Automation 隨拍更新。整合後也保留 Cycle 欄位與 Shift 拖曳，Tempo map 位置與引擎之間明確換算分母拍和四分音符拍。
+- 驗證狀態：PR18 原始分支的雲端建置、測試與冒煙結果記錄在該 PR；本次合併處理因任務環境沒有編譯器，只完成原始碼與文件的靜態核對，尚未編譯或執行測試，也沒有在開發者的 Windows 電腦上實機試用。
+- 刻意未做：漸變（Ramp）、拖動 Tempo 標記、拍號變化、匯入 MIDI 檔時採用檔案裡的 Tempo 變化。
+
 ## M4a 交付紀錄
 
 - 已完成：`set_track_volume`、`set_track_pan`（可 Undo、存檔）；`EditSession::getMeterLevels()`；Mix 工作區（每軌通道：聲像、M／S、推桿、電平表；總輸出推桿與電平表），一次拖動一個 Undo 步驟。詳見 docs/AUDIO_ENGINE.md。

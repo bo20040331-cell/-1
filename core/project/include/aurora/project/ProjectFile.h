@@ -17,7 +17,10 @@ namespace aurora::project
     A project is a folder named "<Name>.aurora" containing project.json.
     Format version 2 (M1b) adds the Edit and audio/ next to it; those are
     written by the ProjectContent (engine::EditSession), not by this file.
-    Version 1 projects are migrated on load. */
+    Format version 3 (M3g) adds "tempo_changes" and the Cycle fields to
+    project.json. Cycle fields may be absent in earlier version 3 files and
+    then default to disabled with no range. Versions 1 and 2 are migrated on
+    load. */
 namespace ProjectFile
 {
     inline constexpr std::string_view formatId = "aurora-project";

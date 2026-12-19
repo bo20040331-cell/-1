@@ -269,12 +269,15 @@ Result readMidiFile (const juce::File& file, std::vector<MidiFileTrack>& tracks,
     return Result::ok();
 }
 
-Result writeMidiFile (const EditSession& session, const juce::File& target, double tempoBpm, int numerator, int denominator)
+Result writeMidiFile (const EditSession& session, const juce::File& target, double tempoBpm, int numerator, int denominator,
+                      const std::vector<project::TempoChange>& tempoChanges)
 {
     if (target == juce::File() || target.isDirectory())
         return Result::fail ("Choose a file name to export to");
     if (! (tempoBpm > 0.0) || numerator < 1 || denominator < 1)
         return Result::fail ("Invalid tempo or time signature");
+    if (auto r = project::validateTempoChanges (tempoChanges); r.failed())
+        return r;
 
     juce::MidiFile midi;
     midi.setTicksPerQuarterNote (ticksPerQuarter);
@@ -282,6 +285,10 @@ Result writeMidiFile (const EditSession& session, const juce::File& target, doub
     juce::MidiMessageSequence conductor;
     conductor.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / tempoBpm)), 0.0);
     conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (numerator, denominator), 0.0);
+    const auto quarterNotesPerBeatUnit = project::quarterNotesPerDenominatorBeat (denominator);
+    for (const auto& change : tempoChanges)   // project denominator-note beats -> MIDI quarter-note ticks
+        conductor.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / change.bpm)),
+                            (double) std::llround (change.beat * quarterNotesPerBeatUnit * ticksPerQuarter));
     midi.addTrack (conductor);
 
     const auto tracks = session.getAudioTracks();

@@ -55,6 +55,7 @@ if(AURORA_BUILD_APP)
         engine/CloudUsageLedgerTests.cpp
         engine/LocalModelDownloadTests.cpp
         engine/LiveMidiTests.cpp
+        engine/TempoTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
         engine/AutomationTests.cpp
