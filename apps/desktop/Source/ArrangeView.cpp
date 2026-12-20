@@ -959,6 +959,8 @@ double ArrangeView::snapToBeat (double seconds) const
     return std::abs (nearest - seconds) * pixelsPerSecond <= snapPixels ? nearest : seconds;
 }
 
+juce::Component& ArrangeView::getLaneComponentForTesting() noexcept { return *lanes; }
+
 int ArrangeView::trackIndexAtLaneY (int y) const
 {
     const auto index = (y + scrollY) / trackHeight;

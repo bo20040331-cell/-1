@@ -240,7 +240,7 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
 
     const auto* list = findReply (replies, 2);
     REQUIRE (list != nullptr);
-    CHECK ((*list)["result"]["tools"].size() == 11);   // 10 project tools + propose_change
+    CHECK ((*list)["result"]["tools"].size() == 12);   // 11 project tools (incl. set_instrument, duplicate_clip) + propose_change
 
     const auto* change = findReply (replies, 3);
     REQUIRE (change != nullptr);

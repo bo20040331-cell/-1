@@ -158,7 +158,7 @@ public:
     const TimelineContent& getContent() const noexcept   { return content; }
 
     /** The clip lanes for the desktop smoke test's synthetic mouse gestures. */
-    juce::Component& getLaneComponentForTesting() noexcept { return *lanes; }
+    juce::Component& getLaneComponentForTesting() noexcept;
 
     /** The automation editor below the lanes (M4c); shown while its content has a track. */
     void setAutomationContent (const AutomationContent&);
