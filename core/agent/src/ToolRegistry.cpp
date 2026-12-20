@@ -77,7 +77,12 @@ Result ToolRegistry::add (Tool tool)
         return Result::fail ("A tool needs a name");
     if (contains (tool.spec.name))
         return Result::fail ("Tool \"" + tool.spec.name + "\" is already registered");
-    if (tool.spec.modifiesProject ? ! tool.makeCommand : ! tool.read)
+    const auto functions = static_cast<int> (static_cast<bool> (tool.makeCommand))
+                         + static_cast<int> (static_cast<bool> (tool.read))
+                         + static_cast<int> (static_cast<bool> (tool.act));
+    if (tool.spec.requiresApproval ? (! tool.act || functions != 1)
+                                   : (tool.spec.modifiesProject ? (! tool.makeCommand || functions != 1)
+                                                                : (! tool.read || functions != 1)))
         return Result::fail ("Tool \"" + tool.spec.name + "\" has no function to run");
 
     for (const auto& group : tool.spec.oneOf)

@@ -186,7 +186,11 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
     engine::EditSession session (tests::getEngineHost());
     project::ProjectDocument document;
     agent::ToolRegistry tools;
-    REQUIRE (agent::registerDawTools (tools, session, document).wasOk());
+    agent::ProjectActions projectActions;
+    projectActions.createNew = [] { return core::Result::ok(); };
+    projectActions.open = [] (const std::filesystem::path&) { return core::Result::ok(); };
+    projectActions.save = [] (const std::optional<std::filesystem::path>&) { return core::Result::ok(); };
+    REQUIRE (agent::registerDawTools (tools, session, document, std::move (projectActions)).wasOk());
     agent::Agent agentCore (tools, document.getCommandBus());
     Approvals approvals;
     agent::McpServer mcp (agentCore, approvals, "test");
@@ -245,9 +249,10 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
     REQUIRE (list != nullptr);
     const std::vector<std::string> expectedToolNames {
         "add_midi_clip", "add_notes", "add_track", "delete_track", "duplicate_clip",
-        "get_clip_notes", "get_project", "import_audio", "propose_change", "remove_notes", "rename_project",
+        "export_wav", "get_clip_notes", "get_project", "import_audio", "new_project", "open_project",
+        "propose_change", "redo", "remove_notes", "rename_project", "save_project",
         "set_instrument", "set_master_volume", "set_tempo", "set_time_signature",
-        "set_track_mute", "set_track_pan", "set_track_solo", "set_track_volume"
+        "set_track_mute", "set_track_pan", "set_track_solo", "set_track_volume", "undo"
     };
     CHECK ((*list)["result"]["tools"].size() == expectedToolNames.size());
     std::vector<std::string> actualToolNames;

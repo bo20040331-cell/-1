@@ -9,6 +9,8 @@
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
+#include "aurora/engine/testing/HostedAudio.h"
+#include "aurora/project/ProjectCommands.h"
 #include "EngineTestHost.h"
 #include "EngineTestUtils.h"
 
@@ -17,6 +19,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <vector>
+#include <cstdlib>
+#include <chrono>
 
 using namespace aurora;
 using agent::Json;
@@ -30,10 +34,15 @@ namespace
         project::ProjectDocument document;
         agent::ToolRegistry tools;
         agent::Agent agent { tools, document.getCommandBus() };
+        int lifecycleCalls = 0;
 
         Project()
         {
-            REQUIRE (agent::registerDawTools (tools, session, document).wasOk());
+            agent::ProjectActions actions;
+            actions.createNew = [this] { ++lifecycleCalls; return core::Result::ok(); };
+            actions.open = [this] (const std::filesystem::path&) { ++lifecycleCalls; return core::Result::ok(); };
+            actions.save = [this] (const std::optional<std::filesystem::path>&) { ++lifecycleCalls; return core::Result::ok(); };
+            REQUIRE (agent::registerDawTools (tools, session, document, std::move (actions)).wasOk());
         }
 
         /** Parses, prepares and approves; returns the report. */
@@ -71,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 18);
+    CHECK (specs.size() == 24);
 
     for (const auto* spec : specs)
     {
@@ -88,8 +97,175 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
     CHECK (p.tools.find ("remove_notes")->spec.modifiesProject);
     CHECK (p.tools.find ("set_track_volume")->spec.modifiesProject);
     CHECK (p.tools.find ("set_track_pan")->spec.modifiesProject);
+    CHECK (p.tools.find ("undo")->spec.requiresApproval);
+    CHECK (p.tools.find ("redo")->spec.requiresApproval);
+    CHECK (p.tools.find ("export_wav")->spec.requiresApproval);
     CHECK (p.tools.find ("import_audio")->spec.modifiesProject);
     CHECK_FALSE (p.tools.find ("get_clip_notes")->spec.modifiesProject);
+}
+
+TEST_CASE ("Project lifecycle actions use injected callbacks and protect unsaved work", "[engine][agent]")
+{
+    Project p;
+    agent::PendingChange pending;
+    for (const auto* name : { "new_project", "open_project", "save_project" })
+    {
+        Json args = Json::object();
+        if (std::string (name) != "new_project") args["path"] = (std::filesystem::temp_directory_path() / "aurora-action-not-created.aurora").string();
+        REQUIRE (p.agent.prepareAction (name, args, pending).wasOk());
+        CHECK (p.agent.approve (std::move (pending)).succeeded);
+    }
+    CHECK (p.lifecycleCalls == 3);
+    REQUIRE (p.agent.prepareAction ("open_project", Json { { "path", "relative-project" } }, pending).wasOk());
+    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.agent.prepareAction ("save_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed()); // an existing location is never overwritten
+    CHECK (p.lifecycleCalls == 3);
+    const auto uniqueSuffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto appearsAfterPreview = std::filesystem::temp_directory_path()
+                                     / ("aurora-save-action-appears-after-preview-" + std::to_string (uniqueSuffix));
+    std::error_code pathError;
+    REQUIRE_FALSE (std::filesystem::exists (appearsAfterPreview, pathError));
+    REQUIRE (p.agent.prepareAction ("save_project", Json { { "path", appearsAfterPreview.string() } }, pending).wasOk());
+    REQUIRE (std::filesystem::create_directory (appearsAfterPreview, pathError));
+    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.lifecycleCalls == 3);
+    std::filesystem::remove_all (appearsAfterPreview, pathError);
+    REQUIRE (p.document.execute (std::make_unique<project::RenameProjectCommand> (p.document.getSettingsForCommands(), "Changed")).wasOk());
+    CHECK (p.agent.prepareAction ("new_project", Json::object(), pending).failed());
+    CHECK (p.agent.prepareAction ("open_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed());
+
+    for (const auto* name : { "new_project", "open_project" })
+    {
+        Project changedAfterPreview;
+        Json args = Json::object();
+        if (std::string (name) == "open_project") args["path"] = std::filesystem::temp_directory_path().string();
+        REQUIRE (changedAfterPreview.agent.prepareAction (name, args, pending).wasOk());
+        REQUIRE (changedAfterPreview.document.execute (std::make_unique<project::RenameProjectCommand> (
+            changedAfterPreview.document.getSettingsForCommands(), "Unsaved after preview")).wasOk());
+        CHECK_FALSE (changedAfterPreview.agent.approve (std::move (pending)).succeeded);
+        CHECK (changedAfterPreview.lifecycleCalls == 0);
+    }
+}
+
+TEST_CASE ("Approved action tools execute without opening an undo transaction", "[engine][agent]")
+{
+    Project p;
+    auto& bus = p.document.getCommandBus();
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepareAction ("undo", Json::object(), pending).wasOk());
+    const auto historyBefore = bus.getHistoryPosition();
+    const auto report = p.agent.approve (std::move (pending));
+    CHECK (report.succeeded);
+    CHECK (report.action);
+    CHECK (report.undoDescription == "Undid Add Track");
+    CHECK (bus.getHistoryPosition() != historyBefore); // undo changes history position, action creates no additional step
+    CHECK (bus.getNumUndoSteps() == 0);
+    REQUIRE (p.agent.prepareAction ("redo", Json::object(), pending).wasOk());
+    CHECK (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (bus.getNumUndoSteps() == 1);
+
+    CHECK (p.agent.prepareAction ("redo", Json::object(), pending).failed()); // nothing left to redo
+    REQUIRE (bus.beginTransaction ("test").wasOk());
+    CHECK (p.agent.prepareAction ("undo", Json::object(), pending).failed());
+    bus.rollbackTransaction();
+}
+
+TEST_CASE ("Undo and redo actions refuse while recording", "[engine][agent][record]")
+{
+    engine::testing::HostedAudio audio (tests::getEngineHost(), 44100.0, 512, 2);
+    Project p;
+    p.session.setRecordingFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aurora-agent-action-recording"));
+    juce::AudioBuffer<float> input (2, audio.getBlockSize());
+    input.clear();
+    audio.process (input);
+    const auto inputs = p.session.getAudioInputs();
+    REQUIRE_FALSE (inputs.empty());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    for (const auto* name : { "undo", "redo" })
+    {
+        agent::PendingChange pending;
+        const auto prepared = p.agent.prepareAction (name, Json::object(), pending);
+        CHECK (prepared.failed());
+        CHECK (prepared.getError().find ("recording") != std::string::npos);
+    }
+    (void) p.session.stopRecording();
+
+    REQUIRE (p.document.getCommandBus().execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepareAction ("undo", Json::object(), pending).wasOk());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto report = p.agent.approve (std::move (pending));
+    CHECK_FALSE (report.succeeded);
+    CHECK (report.error.find ("recording") != std::string::npos);
+    (void) p.session.stopRecording();
+}
+
+TEST_CASE ("WAV action rejects unsafe target paths before rendering", "[engine][agent]")
+{
+    Project p;
+    const auto* exportTool = p.tools.find ("export_wav");
+    REQUIRE (exportTool != nullptr);
+    const auto root = std::filesystem::temp_directory_path();
+    std::string result;
+    auto call = [&] (const std::string& path, const std::string& directory)
+    {
+        return exportTool->act (Json { { "path", path }, { "directory", directory } }, result);
+    };
+    CHECK (call ("relative.wav", root.string()).failed());
+    CHECK (call ((root / "outside.wav").string(), (root / "missing-aurora-export-dir").string()).failed());
+    CHECK (call ((root / "wrong.mp3").string(), root.string()).failed());
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    auto existing = temp.folder.getChildFile ("aurora-existing.wav");
+    REQUIRE (existing.replaceWithText ("keep this original WAV placeholder"));
+    REQUIRE (existing.existsAsFile());
+    CHECK (call (existing.getFullPathName().toStdString(), temp.folder.getFullPathName().toStdString()).failed());
+    CHECK (existing.loadFileAsString() == "keep this original WAV placeholder");
+    agent::PendingChange pending;
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "bad.mp3").string() }, { "directory", root.string() } }, pending).failed());
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "missing-aurora-export-dir" / "bad.wav").string() }, { "directory", (root / "missing-aurora-export-dir").string() } }, pending).failed());
+    if (const auto* systemRoot = std::getenv ("SystemRoot"); systemRoot != nullptr)
+        CHECK (call ((std::filesystem::path (systemRoot) / "aurora-rejected.wav").string(), systemRoot).failed());
+}
+
+TEST_CASE ("WAV directory containment handles roots and boundaries", "[engine][agent]")
+{
+#if defined (_WIN32)
+    CHECK_FALSE (agent::isInsideDirectory (R"(D:\exports)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows\Logs)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows)", R"(C:\Windows)"));
+    CHECK_FALSE (agent::isInsideDirectory (R"(C:\)", R"(C:\Windows)"));
+#else
+    CHECK (agent::isInsideDirectory ("/tmp/exports/logs", "/tmp/exports"));
+    CHECK (agent::isInsideDirectory ("/tmp/exports", "/tmp/exports"));
+    CHECK_FALSE (agent::isInsideDirectory ("/tmp", "/tmp/exports"));
+#endif
+}
+
+TEST_CASE ("WAV action prepare rejects recording and transactions", "[engine][agent][record]")
+{
+    engine::testing::HostedAudio audio (tests::getEngineHost(), 44100.0, 512, 2);
+    Project p;
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    const auto path = temp.folder.getChildFile ("aurora-recording-export.wav").getFullPathName().toStdString();
+    const auto directory = temp.folder.getFullPathName().toStdString();
+    const Json args { { "path", path }, { "directory", directory } };
+    agent::PendingChange pending;
+    p.session.setRecordingFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aurora-agent-export-recording"));
+    juce::AudioBuffer<float> input (2, audio.getBlockSize());
+    input.clear();
+    audio.process (input);
+    REQUIRE_FALSE (p.session.getAudioInputs().empty());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto recording = p.agent.prepareAction ("export_wav", args, pending);
+    CHECK (recording.failed());
+    CHECK (recording.getError().find ("recording") != std::string::npos);
+    (void) p.session.stopRecording();
+    REQUIRE (p.document.getCommandBus().beginTransaction ("test").wasOk());
+    CHECK (p.agent.prepareAction ("export_wav", args, pending).failed());
+    p.document.getCommandBus().rollbackTransaction();
 }
 
 TEST_CASE ("DAW tools: track volume and pan require approval and undo", "[engine][agent][mixer]")

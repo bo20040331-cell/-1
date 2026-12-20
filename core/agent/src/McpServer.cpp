@@ -94,7 +94,7 @@ Json McpServer::listTools() const
     for (const auto* spec : agent.getTools().list())
     {
         auto description = spec->description;
-        if (spec->modifiesProject)
+        if (spec->modifiesProject || spec->requiresApproval)
             description += " Proposes a change: the user must press Apply in AURORA before anything changes; the answer comes after that.";
 
         tools.push_back ({ { "name", spec->name }, { "description", description }, { "inputSchema", spec->inputSchema() } });
@@ -313,6 +313,30 @@ void McpServer::callTool (const Json& id, const Json& params, const Reply& reply
     if (tool == nullptr)
     {
         reply (errorReply (id, errors::invalidParams, "Unknown tool: " + name));
+        return;
+    }
+
+    if (tool->spec.requiresApproval)
+    {
+        PendingChange change;
+        if (auto r = agent.prepareAction (name, arguments, change); r.failed())
+            reply (resultReply (id, toolResult (r.getError() + ". Nothing was shown to the user.", true)));
+        else
+        {
+            const auto ticket = nextTicket++;
+            (*waiting)[ticket] = { session, id.dump(), false };
+            std::weak_ptr<WaitingMap> weakWaiting = waiting;
+            approvals.requestApproval (ticket, std::move (change), clientName,
+                [ticket, weakWaiting, id, reply] (const ExecutionReport& report)
+                {
+                    bool cancelled = false;
+                    if (auto w = weakWaiting.lock())
+                        if (auto it = w->find (ticket); it != w->end()) { cancelled = it->second.cancelled; w->erase (it); }
+                    if (! cancelled)
+                        reply (resultReply (id, toolResult (report.succeeded ? "Succeeded: " + report.undoDescription
+                                                                           : "Rejected: " + report.error, ! report.succeeded)));
+                });
+        }
         return;
     }
 
