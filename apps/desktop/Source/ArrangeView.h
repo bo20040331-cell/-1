@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -25,6 +25,7 @@ struct TimelineContent
         juce::String name;
         bool muted = false;
         bool solo = false;
+        bool recordArmed = false;
         bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
         juce::String instrumentPreset; ///< display name shown in the instrument selector
     };
@@ -115,6 +116,7 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    std::function<void (juce::uint64 trackId, bool armed)> onSetRecordArmed;
     std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
@@ -240,3 +242,5 @@ private:
 };
 
 } // namespace aurora::desktop
+
+

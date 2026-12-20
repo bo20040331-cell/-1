@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 #include "ArrangeView.h"
 
 #include "Theme.h"
@@ -120,7 +120,7 @@ class ArrangeView::TrackHeader final : public juce::Component
 public:
     explicit TrackHeader (ArrangeView& o) : owner (o)
     {
-        for (auto* b : { &muteButton, &soloButton, &automationButton, &deleteButton })
+        for (auto* b : { &muteButton, &soloButton, &armButton, &automationButton, &deleteButton })
         {
             setupButton (*b);
             addAndMakeVisible (*b);
@@ -129,6 +129,9 @@ public:
         automationButton.onClick = [this] { if (owner.onShowAutomation) owner.onShowAutomation (track.trackId); };
 
         muteButton.setTooltip ("Mute this track");
+        armButton.setTooltip ("Arm this track for recording");
+        armButton.setColour (juce::TextButton::buttonOnColourId, theme::record);
+        armButton.onClick = [this] { if (owner.onSetRecordArmed) owner.onSetRecordArmed (track.trackId, ! track.recordArmed); };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
@@ -174,6 +177,9 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        armButton.setToggleState (t.recordArmed, juce::dontSendNotification);
+        armButton.setButtonText (t.recordArmed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
+        armButton.setColour (juce::TextButton::textColourOffId, t.recordArmed ? theme::record : theme::dimText);
         instrumentBox.setVisible (t.instrument);
         int presetId = 1;
         const auto preset = t.instrumentPreset.toLowerCase();
@@ -216,6 +222,8 @@ public:
         buttons.removeFromLeft (6);
         soloButton.setBounds (buttons.removeFromLeft (32));
         buttons.removeFromLeft (6);
+        armButton.setBounds (buttons.removeFromLeft (24));
+        buttons.removeFromLeft (4);
         automationButton.setBounds (buttons.removeFromLeft (32));
         deleteButton.setBounds (buttons.removeFromRight (28));
     }
@@ -236,7 +244,7 @@ public:
     }
 
     juce::ComboBox instrumentBox;
-    juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, armButton { "○" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
     ArrangeView& owner;
@@ -1200,3 +1208,5 @@ void ArrangeView::paint (juce::Graphics& g)
 }
 
 } // namespace aurora::desktop
+
+
