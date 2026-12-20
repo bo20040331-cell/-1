@@ -17,12 +17,12 @@ namespace
 
 AssistantPanel::AssistantPanel()
 {
-    title.setText ("AI Assistant", juce::dontSendNotification);
+    title.setText (juce::String::fromUTF8 ("AI 助手"), juce::dontSendNotification);
     title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, theme::text);
 
-    hint.setText ("Type what AURORA should do. You see every step first; nothing changes until you press Apply, "
-                  "and one Undo takes the whole change back.", juce::dontSendNotification);
+    hint.setText (juce::String::fromUTF8 ("输入要做的事或想问的问题，按 Enter。改动要你按「确认执行」才生效，可一键撤销。"),
+                  juce::dontSendNotification);
     hint.setFont (juce::FontOptions (14.0f));
     hint.setColour (juce::Label::textColourId, theme::dimText);
 
@@ -105,7 +105,17 @@ AssistantPanel::AssistantPanel()
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
-    for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input, &conversation,
+    advancedButton.setButtonText (juce::String::fromUTF8 ("高级设置 \xe2\x96\xb8"));
+    advancedButton.setTooltip ("Local model, cloud model and AI apps (MCP)");
+    advancedButton.onClick = [this]
+    {
+        advancedOpen = ! advancedOpen;
+        advancedButton.setButtonText (juce::String::fromUTF8 (advancedOpen ? "高级设置 \xe2\x96\xbe" : "高级设置 \xe2\x96\xb8"));
+        updateVisibility();
+        resized();
+    };
+
+    for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input, &conversation, &advancedButton,
                                                              &previewButton, &applyButton, &cancelButton, &undoButton, &answerCommandButton,
                                                              &mcpToggle, &copySetupButton, &mcpStatus,
                                                              &localModelStatus, &localModelButton,
@@ -114,6 +124,23 @@ AssistantPanel::AssistantPanel()
 
     clearPreview();
     setUndoEnabled (false);
+    updateVisibility();
+}
+
+void AssistantPanel::updateVisibility()
+{
+    examples.setVisible (false);   // the conversation explains what to type
+    for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &copySetupButton, &mcpStatus,
+                                                             &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
+        c->setVisible (advancedOpen);
+    const auto localStatus = localModelStatus.getText().isNotEmpty();
+    localModelStatus.setVisible (advancedOpen && localStatus);
+    localModelButton.setVisible (advancedOpen && localStatus && localModelButton.getButtonText().isNotEmpty());
+
+    // Buttons appear only when they do something.
+    applyButton.setVisible (applyButton.isEnabled());
+    cancelButton.setVisible (cancelButton.isEnabled());
+    undoButton.setVisible (undoButton.isEnabled());
 }
 
 void AssistantPanel::requestPreview()
@@ -138,6 +165,7 @@ void AssistantPanel::showPreview (const AssistantPreview& p)
     previewButton.setEnabled (true);
     applyButton.setEnabled (hasPreview());
     cancelButton.setEnabled (hasPreview());
+    updateVisibility();
     repaint();
 }
 
@@ -162,6 +190,7 @@ void AssistantPanel::clearPreview()
     preview = {};
     applyButton.setEnabled (false);
     cancelButton.setEnabled (thinking);
+    updateVisibility();
     repaint();
 }
 
@@ -181,9 +210,8 @@ void AssistantPanel::setMcpState (bool enabled, const juce::String& status)
 void AssistantPanel::setLocalModelState (const juce::String& status, const juce::String& buttonText)
 {
     localModelStatus.setText (status, juce::dontSendNotification);
-    localModelStatus.setVisible (status.isNotEmpty());
     localModelButton.setButtonText (buttonText);
-    localModelButton.setVisible (status.isNotEmpty() && buttonText.isNotEmpty());
+    updateVisibility();
     resized();
 }
 
@@ -223,11 +251,13 @@ void AssistantPanel::setThinking (bool isThinking)
     previewButton.setEnabled (! thinking);
     applyButton.setEnabled (! thinking && hasPreview());
     cancelButton.setEnabled (thinking || hasPreview());
+    updateVisibility();
 }
 
 void AssistantPanel::setUndoEnabled (bool enabled)
 {
     undoButton.setEnabled (enabled);
+    updateVisibility();
 }
 
 void AssistantPanel::setExamples (const juce::StringArray& lines)
@@ -305,38 +335,43 @@ void AssistantPanel::resized()
     inputRow.removeFromRight (8);
     input.setBounds (inputRow);
 
-    examples.setBounds (area.removeFromTop (40));
-    area.removeFromTop (8);
+    area.removeFromTop (4);
 
-    if (localModelStatus.isVisible())
+    if (advancedOpen)
     {
-        auto modelRow = area.removeFromBottom (rowHeight);
-        if (localModelButton.isVisible())
+        if (localModelStatus.isVisible())
         {
-            localModelButton.setBounds (modelRow.removeFromLeft (190).reduced (0, 3));
-            modelRow.removeFromLeft (12);
+            auto modelRow = area.removeFromBottom (rowHeight);
+            if (localModelButton.isVisible())
+            {
+                localModelButton.setBounds (modelRow.removeFromLeft (190).reduced (0, 3));
+                modelRow.removeFromLeft (12);
+            }
+            localModelStatus.setBounds (modelRow);
+            area.removeFromBottom (4);
         }
-        localModelStatus.setBounds (modelRow);
+
+        auto cloudRow = area.removeFromBottom (rowHeight);
+        cloudToggle.setBounds (cloudRow.removeFromLeft (130));
+        cloudKey.setBounds (cloudRow.removeFromLeft (200).reduced (0, 3));
+        cloudRow.removeFromLeft (8);
+        cloudModel.setBounds (cloudRow.removeFromLeft (160).reduced (0, 3));
+        cloudRow.removeFromLeft (8);
+        cloudLimit.setBounds (cloudRow.removeFromLeft (60).reduced (0, 3));
+        cloudLimitLabel.setBounds (cloudRow.removeFromLeft (60));
+        cloudStatus.setBounds (cloudRow);
         area.removeFromBottom (4);
+
+        auto mcpRow = area.removeFromBottom (rowHeight);
+        mcpToggle.setBounds (mcpRow.removeFromLeft (190));
+        copySetupButton.setBounds (mcpRow.removeFromLeft (110).reduced (0, 3));
+        mcpRow.removeFromLeft (12);
+        mcpStatus.setBounds (mcpRow);
+        area.removeFromBottom (6);
     }
 
-    auto cloudRow = area.removeFromBottom (rowHeight);
-    cloudToggle.setBounds (cloudRow.removeFromLeft (130));
-    cloudKey.setBounds (cloudRow.removeFromLeft (200).reduced (0, 3));
-    cloudRow.removeFromLeft (8);
-    cloudModel.setBounds (cloudRow.removeFromLeft (160).reduced (0, 3));
-    cloudRow.removeFromLeft (8);
-    cloudLimit.setBounds (cloudRow.removeFromLeft (60).reduced (0, 3));
-    cloudLimitLabel.setBounds (cloudRow.removeFromLeft (60));
-    cloudStatus.setBounds (cloudRow);
-    area.removeFromBottom (4);
-
-    auto mcpRow = area.removeFromBottom (rowHeight);
-    mcpToggle.setBounds (mcpRow.removeFromLeft (190));
-    copySetupButton.setBounds (mcpRow.removeFromLeft (110).reduced (0, 3));
-    mcpRow.removeFromLeft (12);
-    mcpStatus.setBounds (mcpRow);
-    area.removeFromBottom (10);
+    advancedButton.setBounds (area.removeFromBottom (rowHeight).removeFromLeft (140).reduced (0, 3));
+    area.removeFromBottom (8);
 
     auto buttons = area.removeFromBottom (rowHeight);
     answerCommandButton.setBounds (buttons.removeFromLeft (150));

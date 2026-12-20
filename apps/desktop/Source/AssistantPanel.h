@@ -98,6 +98,10 @@ public:
 
 private:
     void requestPreview();
+    void updateVisibility();   // simple view by default; settings only under 高级设置
+
+    juce::TextButton advancedButton;
+    bool advancedOpen = false;
 
     juce::Label title, hint, examples, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
@@ -112,8 +116,9 @@ private:
     bool thinking = false;
     juce::TextEditor input;
     juce::TextEditor conversation;
-    juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
-                     undoButton { "Undo AI change" }, answerCommandButton { juce::String::fromUTF8 ("帮我做") };
+    juce::TextButton previewButton { juce::String::fromUTF8 ("发送") }, applyButton { juce::String::fromUTF8 ("确认执行") },
+                     cancelButton { juce::String::fromUTF8 ("取消") }, undoButton { juce::String::fromUTF8 ("撤销 AI 修改") },
+                     answerCommandButton { juce::String::fromUTF8 ("帮我做") };
     juce::String answerCommand;
     AssistantPreview preview;
     juce::Rectangle<int> stepsArea;
