@@ -183,6 +183,14 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         {
             const auto path = args.at ("path").get<std::string>();
             if (path.empty()) return Result::fail ("Audio path must not be empty");
+            const juce::File file (engine::fileFromUtf8 (path));
+            const auto extension = lowerAscii (file.getFileExtension().toStdString());
+            if (extension != ".wav" && extension != ".aif" && extension != ".aiff"
+                && extension != ".flac" && extension != ".mp3" && extension != ".ogg")
+                return Result::fail ("Unsupported audio file extension '" + extension
+                                     + "'; supported extensions are .wav, .aif, .aiff, .flac, .mp3 and .ogg");
+            if (! file.existsAsFile())
+                return Result::fail ("Audio file does not exist: " + path);
             command = std::make_unique<engine::ImportAudioClipCommand> (session, engine::fileFromUtf8 (path),
                 args.value ("start_seconds", 0.0));
             return Result::ok();
@@ -430,9 +438,16 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         {
             const auto clips = session.getMidiClips();
             const auto id = args.at ("clip_id").get<std::uint64_t>();
-            if (std::none_of (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; })) return Result::fail ("There is no MIDI clip with that ID");
+            const auto clip = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (clip == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            const auto start = args.at ("start_beat").get<double>();
+            const auto length = args.at ("length_beats").get<double>();
+            if (! std::isfinite (start) || ! std::isfinite (length)) return Result::fail ("Beat positions must be finite");
+            if (start + length > clip->lengthBeats)
+                return Result::fail ("The note ends after the MIDI clip length of "
+                                     + std::to_string (clip->lengthBeats) + " beats");
             command = std::make_unique<engine::AddNotesCommand> (session, id, std::vector { engine::MidiNoteInfo {
-                args.at ("pitch").get<int>(), args.at ("start_beat").get<double>(), args.at ("length_beats").get<double>(), args.at ("velocity").get<int>() } });
+                args.at ("pitch").get<int>(), start, length, args.at ("velocity").get<int>() } });
             return Result::ok();
         };
         tools.push_back (std::move (t));

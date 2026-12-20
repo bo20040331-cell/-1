@@ -150,6 +150,56 @@ TEST_CASE ("DAW tools: MIDI clip and note tools use approval and undoable comman
     REQUIRE (p.document.getCommandBus().undo().wasOk());
     REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
     CHECK (notes.size() == 1);
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0]["pitch"] == 64);
+    CHECK (notes[0]["start_beat"] == 1.0);
+    CHECK (notes[0]["length_beats"] == 0.5);
+    CHECK (notes[0]["velocity"] == 91);
+}
+
+TEST_CASE ("DAW tools: invalid inputs fail without changing the project", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("add an audio track").succeeded);
+    const auto undoSteps = p.document.getCommandBus().getNumUndoSteps();
+
+    agent::PendingChange change;
+    auto result = p.agent.prepare (p.plan ("set_track_volume", { { "track", 1 }, { "db", engine::EditSession::maxTrackVolumeDb + 1.0 } }), change);
+    CHECK (result.failed());
+    result = p.agent.prepare (p.plan ("set_track_pan", { { "track", 1 }, { "pan", 1.1 } }), change);
+    CHECK (result.failed());
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f));
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.0f));
+    result = p.agent.prepare (p.plan ("import_audio", { { "path", "missing-file.WAV" } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("does not exist") != std::string::npos);
+    result = p.agent.prepare (p.plan ("import_audio", { { "path", "unsupported.txt" } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("supported extensions") != std::string::npos);
+
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    REQUIRE (p.agent.prepare (p.plan ("add_midi_clip", { { "track", 2 }, { "start_beat", 0.0 }, { "length_beats", 4.0 } }), change).wasOk());
+    REQUIRE (p.agent.approve (std::move (change)).succeeded);
+    const auto clip = p.session.getMidiClips().front();
+    const auto beforeMidi = p.session.getMidiClips();
+    const auto beforeTracks = p.session.getAudioTracks();
+    const auto stepsBeforeFailures = p.document.getCommandBus().getNumUndoSteps();
+
+    result = p.agent.prepare (p.plan ("add_notes", { { "clip_id", 999999 }, { "pitch", 64 }, { "start_beat", 0.0 }, { "length_beats", 1.0 }, { "velocity", 91 } }), change);
+    CHECK (result.failed());
+    result = p.agent.prepare (p.plan ("add_notes", { { "clip_id", clip.clipId }, { "pitch", 64 }, { "start_beat", 3.5 }, { "length_beats", 1.0 }, { "velocity", 91 } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("4.000000") != std::string::npos);
+    result = p.agent.prepare (p.plan ("add_midi_clip", { { "track", 1 }, { "start_beat", 0.0 }, { "length_beats", 4.0 } }), change);
+    CHECK (result.failed());
+
+    CHECK (p.session.getMidiClips().size() == beforeMidi.size());
+    CHECK (p.session.getMidiClips()[0].clipId == beforeMidi[0].clipId);
+    CHECK (p.session.getMidiClips()[0].notes.empty());
+    CHECK (p.session.getAudioClips().empty());
+    CHECK (p.session.getAudioTracks().size() == beforeTracks.size());
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == stepsBeforeFailures);
+    CHECK (stepsBeforeFailures == undoSteps + 1);   // only the added instrument track
 }
 
 TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")
