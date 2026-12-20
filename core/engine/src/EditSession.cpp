@@ -2671,7 +2671,12 @@ Result EditSession::startRecording (int inputIndex)
 
     auto& edit = *impl->edit;
     auto& transport = edit.getTransport();
+    // Tracktion's stop() may move the transport back to its start marker.
+    // Recording must begin at the playhead the user currently sees, including
+    // when starting another take after pausing a recording.
+    const auto requestedStart = transport.getPosition();
     transport.stop (false, false);
+    transport.setPosition (requestedStart);
     transport.ensureContextAllocated();
 
     auto* context = transport.getCurrentPlaybackContext();
@@ -2734,7 +2739,12 @@ std::vector<RecordedTake> EditSession::stopRecording()
         return takes;
 
     auto& edit = *impl->edit;
-    edit.getTransport().stop (false, true);   // finishes the files and adds their clips
+    auto& transport = edit.getTransport();
+    const auto stoppedAt = transport.getPosition();
+    transport.stop (false, true);   // finishes the files and adds their clips
+    // Finishing a take is a pause operation. Keep the playhead at the end so
+    // the next Record starts there and the user can reposition before resuming.
+    transport.setPosition (stoppedAt);
 
     const auto trackId = impl->recordTrackId;
     impl->recordTrackId = {};

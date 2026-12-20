@@ -178,6 +178,56 @@ TEST_CASE ("Repeated recordings remove their temporary tracks and input targets"
     }
 }
 
+TEST_CASE ("Recording pause keeps the playhead and the next take starts there", "[engine][record][commands]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    const auto inputs = session.getAudioInputs();
+    REQUIRE_FALSE (inputs.empty());
+    double phase = 0.0;
+    feedSine (audio, 2, 0.2, phase);
+
+    session.setPositionSeconds (1.0);
+    REQUIRE (session.startRecording (0).wasOk());
+    feedSine (audio, 2, 0.4, phase);
+    const auto first = session.stopRecording(); // Record button pause
+    REQUIRE (first.size() == 1);
+    const auto pausedAt = session.getPositionSeconds();
+    CHECK (pausedAt == Approx (1.4).margin (0.12));
+
+    REQUIRE (session.startRecording (0).wasOk());
+    CHECK (session.getRecordingStartSeconds() == Approx (pausedAt).margin (0.02));
+    feedSine (audio, 2, 0.3, phase);
+    const auto second = session.stopRecording();
+    REQUIRE (second.size() == 1);
+    CHECK (session.getPositionSeconds() == Approx (pausedAt + 0.3).margin (0.12));
+
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, first[0].file, first[0].startSeconds)).wasOk());
+    const auto firstClip = session.getAudioClips().front();
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, second[0].file,
+        second[0].startSeconds, firstClip.trackId)).wasOk());
+    const auto clips = session.getAudioClips();
+    REQUIRE (clips.size() == 2);
+    CHECK (clips[0].trackId == clips[1].trackId);
+    CHECK (clips[0].startSeconds == Approx (1.0).margin (0.03));
+    CHECK (clips[1].startSeconds == Approx (pausedAt).margin (0.03));
+    CHECK (clips[0].lengthSeconds == Approx (fileSeconds (first[0].file)).margin (0.001));
+    CHECK (session.measureOutputPeak (1.05, 1.35) > 0.3f); // first take still contains audio
+
+    // A normal Stop can reset to the transport start; after the user moves the
+    // playhead, another recording follows that new position.
+    session.setPositionSeconds (2.75);
+    REQUIRE (session.startRecording (0).wasOk());
+    CHECK (session.getRecordingStartSeconds() == Approx (2.75).margin (0.02));
+    feedSine (audio, 2, 0.2, phase);
+    const auto third = session.stopRecording();
+    REQUIRE (third.size() == 1);
+    CHECK (third[0].startSeconds == Approx (2.75).margin (0.04));
+}
+
 TEST_CASE ("Track and clip commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
 {
     TempFolder temp;
