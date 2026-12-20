@@ -235,7 +235,7 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         };
         addAction ("save_project", "Save to the current location or a new location that does not exist.",
             { { "path", ParameterType::string, "Optional new project folder", false } },
-            [&document, action = projectActions.save] (const Json& args, std::string& result)
+            [&document, action = projectActions.save, checkSavePath] (const Json& args, std::string& result)
             {
                 std::optional<std::filesystem::path> path;
                 if (auto r = checkSavePath (args); r.failed()) return r;
