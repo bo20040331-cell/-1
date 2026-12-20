@@ -79,6 +79,8 @@ public:
 
     /** One line under the steps: a result (accent colour) or an error (red). */
     void showMessage (const juce::String&, bool isError);
+    void showAnswer (const juce::String& question, const juce::String& answer);
+    void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand);
     juce::String getMessage() const                        { return message.getText(); }
 
     void setUndoEnabled (bool);
@@ -89,6 +91,7 @@ public:
     /** The typed request (the smoke test types through this). */
     void setRequestText (const juce::String&);
     juce::String getRequestText() const                    { return input.getText(); }
+    void triggerSuggestedCommand()                          { answerCommandButton.triggerClick(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -108,8 +111,10 @@ private:
     juce::TextButton localModelButton;
     bool thinking = false;
     juce::TextEditor input;
+    juce::TextEditor conversation;
     juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
-                     undoButton { "Undo AI change" };
+                     undoButton { "Undo AI change" }, answerCommandButton { "幫我做" };
+    juce::String answerCommand;
     AssistantPreview preview;
     juce::Rectangle<int> stepsArea;
 

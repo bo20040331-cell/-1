@@ -248,3 +248,19 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
 - 本機模型尚未用真模型實際跑過（見 M6d）；雲端模型（M6e）尚未用真的 key 呼叫過；目前只支援 Anthropic（Claude）。用 MCP 時，理解句子的是使用者自己的 AI 應用程式。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。
+# M6f assistant help chat
+
+M6f adds a scrollable assistant transcript and a free, offline help catalog in
+`core/agent/HelpKnowledge`. It classifies obvious questions before plan parsing
+and answers supported topics (recording, import, MIDI, mixing, effects, export,
+save/recovery, MCP, and local/cloud models). Unknown questions list the topics.
+Project edits continue through the existing plan preview and Apply flow.
+
+When cloud is enabled, questions use a free-form cloud answer. Otherwise,
+questions with a known offline topic use the catalog and can show a suggested
+command button. Pressing it submits the text through `previewAiRequest`, so it
+still requires the regular preview and Apply. Unknown questions use a cloud
+model when enabled; the request is cancellable and counted by
+`CloudUsageLedger`. It receives the project JSON summary and no audio or file
+paths. Local-model free-form question answering remains incomplete: the local
+planner currently emits validated plans only.

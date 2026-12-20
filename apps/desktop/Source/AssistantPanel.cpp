@@ -38,11 +38,26 @@ AssistantPanel::AssistantPanel()
     input.setIndents (8, 7);
     input.onReturnKey = [this] { requestPreview(); };
     input.setTitle ("Assistant request");
+    conversation.setMultiLine (true, true);
+    conversation.setReadOnly (true);
+    conversation.setScrollbarsShown (true);
+    conversation.setFont (juce::FontOptions (14.0f));
+    conversation.setColour (juce::TextEditor::backgroundColourId, theme::panel);
+    conversation.setColour (juce::TextEditor::textColourId, theme::text);
+    conversation.setText (juce::String::fromUTF8 ("助手：可以问我怎么使用 AURORA，也可以输入要执行的指令。"), juce::dontSendNotification);
 
     previewButton.onClick = [this] { requestPreview(); };
     applyButton.onClick = [this] { if (onApply) onApply(); };
     cancelButton.onClick = [this] { if (onCancel) onCancel(); };
     undoButton.onClick = [this] { if (onUndo) onUndo(); };
+    answerCommandButton.onClick = [this]
+    {
+        if (answerCommand.isNotEmpty())
+        {
+            input.setText (answerCommand, juce::dontSendNotification);
+            requestPreview();
+        }
+    };
 
     applyButton.setColour (juce::TextButton::buttonColourId, theme::accent.withAlpha (0.35f));
 
@@ -90,8 +105,8 @@ AssistantPanel::AssistantPanel()
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
-    for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input,
-                                                             &previewButton, &applyButton, &cancelButton, &undoButton,
+    for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input, &conversation,
+                                                             &previewButton, &applyButton, &cancelButton, &undoButton, &answerCommandButton,
                                                              &mcpToggle, &copySetupButton, &mcpStatus,
                                                              &localModelStatus, &localModelButton,
                                                              &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
@@ -103,6 +118,11 @@ AssistantPanel::AssistantPanel()
 
 void AssistantPanel::requestPreview()
 {
+    answerCommand = {};
+    answerCommandButton.setVisible (false);
+    conversation.moveCaretToEnd();
+    conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n\n你：") + input.getText().trim(), juce::dontSendNotification);
+    conversation.moveCaretToEnd();
     if (onPreview)
         onPreview (input.getText().trim());
 }
@@ -110,11 +130,31 @@ void AssistantPanel::requestPreview()
 void AssistantPanel::showPreview (const AssistantPreview& p)
 {
     preview = p;
+    juce::String entry = juce::String::fromUTF8 ("助手：步骤预览 — ") + p.summary;
+    for (const auto& step : p.steps) entry += juce::String::fromUTF8 ("\n  • ") + step.text;
+    conversation.setText (conversation.getText() + "\n\n" + entry, juce::dontSendNotification);
+    conversation.moveCaretToEnd();
     thinking = false;
     previewButton.setEnabled (true);
     applyButton.setEnabled (hasPreview());
     cancelButton.setEnabled (hasPreview());
     repaint();
+}
+
+void AssistantPanel::showAnswer (const juce::String& question, const juce::String& answer)
+{
+    showAnswer (question, answer, {});
+}
+
+void AssistantPanel::showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand)
+{
+    juce::ignoreUnused (question);
+    answerCommand = suggestedCommand;
+    answerCommandButton.setVisible (answerCommand.isNotEmpty());
+    conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n助手：") + answer, juce::dontSendNotification);
+    conversation.moveCaretToEnd();
+    showMessage (juce::String::fromUTF8 ("回答完成。"), false);
+    resized();
 }
 
 void AssistantPanel::clearPreview()
@@ -211,13 +251,7 @@ void AssistantPanel::paint (juce::Graphics& g)
 
     auto area = stepsArea.reduced (14, 10);
 
-    if (! hasPreview())
-    {
-        g.setColour (theme::dimText);
-        g.setFont (juce::FontOptions (14.0f));
-        g.drawText ("The steps appear here before anything changes.", area, juce::Justification::centred);
-        return;
-    }
+    // The scrollable transcript is a child component over this conversation area.
 
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -305,6 +339,8 @@ void AssistantPanel::resized()
     area.removeFromBottom (10);
 
     auto buttons = area.removeFromBottom (rowHeight);
+    answerCommandButton.setBounds (buttons.removeFromLeft (150));
+    buttons.removeFromLeft (8);
     message.setBounds (area.removeFromBottom (30));
     area.removeFromBottom (6);
 
@@ -314,6 +350,7 @@ void AssistantPanel::resized()
     undoButton.setBounds (buttons.removeFromRight (150));
 
     stepsArea = area;
+    conversation.setBounds (stepsArea.reduced (2));
 }
 
 } // namespace aurora::desktop
