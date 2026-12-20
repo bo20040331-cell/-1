@@ -2742,11 +2742,14 @@ std::vector<RecordedTake> EditSession::stopRecording()
     if (auto* context = edit.getTransport().getCurrentPlaybackContext())
         for (auto* i : context->getAllInputs())
             if (&i->owner == impl->recordInput)
+            {
+                // Transport::stop may already have detached the target. Clear
+                // the recording flag independently: a stale enabled target can
+                // otherwise be carried into a later recording session.
+                i->setRecordingEnabled (trackId, false);
                 if (i->getTargets().contains (trackId))
-                {
-                    i->setRecordingEnabled (trackId, false);
                     (void) i->removeTarget (trackId, nullptr);
-                }
+            }
 
     impl->recordInput = nullptr;
 
