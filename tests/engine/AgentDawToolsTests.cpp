@@ -71,7 +71,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 15);
+    CHECK (specs.size() == 18);
 
     for (const auto* spec : specs)
     {
@@ -86,7 +86,40 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
     CHECK (p.tools.find ("add_midi_clip")->spec.modifiesProject);
     CHECK (p.tools.find ("add_notes")->spec.modifiesProject);
     CHECK (p.tools.find ("remove_notes")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_track_volume")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_track_pan")->spec.modifiesProject);
+    CHECK (p.tools.find ("import_audio")->spec.modifiesProject);
     CHECK_FALSE (p.tools.find ("get_clip_notes")->spec.modifiesProject);
+}
+
+TEST_CASE ("DAW tools: track volume and pan require approval and undo", "[engine][agent][mixer]")
+{
+    Project p;
+    REQUIRE (p.run ("add a track").succeeded);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("set_track_volume", { { "track", 1 }, { "db", -6.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (-6.0f).margin (0.01));
+    REQUIRE (p.agent.prepare (p.plan ("set_track_pan", { { "track", 1 }, { "pan", 0.5 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.5f).margin (0.01));
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.0f).margin (0.01));
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f).margin (0.01));
+}
+
+TEST_CASE ("DAW tools: import_audio is an approved undoable command", "[engine][agent][audio]")
+{
+    Project p;
+    tests::TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("mcp-import.wav"), 0.25);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("import_audio", { { "path", engine::toUtf8 (wav) } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    REQUIRE (p.session.getAudioClips().size() == 1);
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioClips().empty());
 }
 
 TEST_CASE ("DAW tools: MIDI clip and note tools use approval and undoable commands", "[engine][agent][midi]")

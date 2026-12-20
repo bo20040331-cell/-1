@@ -150,6 +150,47 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     }
 
     //==============================================================================
+    for (const bool volume : { true, false })
+    {
+        Tool t;
+        t.spec.name = volume ? "set_track_volume" : "set_track_pan";
+        t.spec.description = volume ? "Set one track's level in dB." : "Set one track's pan from -1 (left) to +1 (right).";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { volume ? "db" : "pan", ParameterType::number,
+                                volume ? "Track level in dB" : "Pan position", true,
+                                volume ? std::optional<double> (engine::EditSession::minTrackVolumeDb) : std::optional<double> (-1.0),
+                                volume ? std::optional<double> (engine::EditSession::maxTrackVolumeDb) : std::optional<double> (1.0), {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session, volume] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            const auto value = static_cast<float> (args.at (volume ? "db" : "pan").get<double>());
+            if (volume) command = std::make_unique<engine::SetTrackVolumeCommand> (session, track, value);
+            else command = std::make_unique<engine::SetTrackPanCommand> (session, track, value);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "import_audio";
+        t.spec.description = "Import an audio file as a clip on a new track.";
+        t.spec.parameters = { { "path", ParameterType::string, "Path to an existing audio file", true, std::nullopt, std::nullopt, {} },
+                              { "start_seconds", ParameterType::number, "Timeline start in seconds", false, 0.0, 100000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto path = args.at ("path").get<std::string>();
+            if (path.empty()) return Result::fail ("Audio path must not be empty");
+            command = std::make_unique<engine::ImportAudioClipCommand> (session, engine::fileFromUtf8 (path),
+                args.value ("start_seconds", 0.0));
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
     {
         Tool t;
         t.spec.name = "set_tempo";
