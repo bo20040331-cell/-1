@@ -17,7 +17,7 @@ TEST_CASE ("assistant separates questions from commands and answers built-in top
     CHECK (answer.topic == "录音");
     CHECK (answer.answer.find ("输入设备") != std::string::npos);
     REQUIRE (HelpKnowledge::answer ("怎么混音？", answer));
-    CHECK (answer.suggestedCommand == "把第一轨音量调小 3 dB");
+    CHECK (answer.suggestedCommand == "总音量调小一点");
     CHECK_FALSE (HelpKnowledge::answer ("为什么月亮是圆的？", answer));
     CHECK (HelpKnowledge::topics().size() >= 9);
 }

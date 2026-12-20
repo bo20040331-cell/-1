@@ -91,7 +91,7 @@ public:
     /** The typed request (the smoke test types through this). */
     void setRequestText (const juce::String&);
     juce::String getRequestText() const                    { return input.getText(); }
-    void triggerSuggestedCommand()                          { answerCommandButton.triggerClick(); }
+    void triggerSuggestedCommand()                          { if (answerCommandButton.onClick) answerCommandButton.onClick(); }   // synchronous, for the smoke test
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -113,7 +113,7 @@ private:
     juce::TextEditor input;
     juce::TextEditor conversation;
     juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
-                     undoButton { "Undo AI change" }, answerCommandButton { "幫我做" };
+                     undoButton { "Undo AI change" }, answerCommandButton { juce::String::fromUTF8 ("帮我做") };
     juce::String answerCommand;
     AssistantPreview preview;
     juce::Rectangle<int> stepsArea;
