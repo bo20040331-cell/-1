@@ -134,6 +134,7 @@ struct EditSession::Impl
     /** The temporary track a recording goes to; 0 when not recording. */
     te::EditItemID recordTrackId;
     te::WaveInputDevice* recordInput = nullptr;
+    double recordStartSeconds = -1.0;
 
     /** Meter clients, one per track's level meter plugin and one for the
         master, registered while the measurer exists (weak references: a
@@ -2716,8 +2717,14 @@ Result EditSession::startRecording (int inputIndex)
         return Result::fail ("Recording could not start (is the audio device running?)");
     }
 
+    impl->recordStartSeconds = transport.getPosition().inSeconds();
     impl->clearEngineUndoHistory();
     return Result::ok();
+}
+
+double EditSession::getRecordingStartSeconds() const
+{
+    return isRecording() ? impl->recordStartSeconds : -1.0;
 }
 
 std::vector<RecordedTake> EditSession::stopRecording()

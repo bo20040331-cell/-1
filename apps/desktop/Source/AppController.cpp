@@ -2391,8 +2391,13 @@ void AppController::togglePlayStop()
 void AppController::refreshPosition()
 {
     const auto position = session.getPositionSeconds();
-    view.getTransportBar().setPositionText (formatPosition (position));
-    view.getWorkspaces().getArrangeView().setPlayheadSeconds (position, session.isPlaying());
+    const auto recordStart = session.getRecordingStartSeconds();
+    view.getTransportBar().setPositionText (recordStart >= 0.0
+        ? formatPosition (position) + "  REC " + formatPosition (position - recordStart)
+        : formatPosition (position));
+    auto& arrange = view.getWorkspaces().getArrangeView();
+    arrange.setRecordingStartSeconds (recordStart);
+    arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
 }
 
 void AppController::timerCallback()

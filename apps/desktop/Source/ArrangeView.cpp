@@ -376,6 +376,8 @@ public:
                                                  != owner.selectedClipIds.end());
         }
 
+        paintRecordingTake (g);
+
         if (marquee && marquee->moved)
         {
             const auto box = marqueeBounds().getSmallestIntegerContainer();
@@ -708,6 +710,31 @@ private:
     std::optional<Drag> drag;
     std::optional<Marquee> marquee;
 
+    /** The take being recorded: a red box on the bottom (recording) track from
+        where recording started to the playback line, with the elapsed time. */
+    void paintRecordingTake (juce::Graphics& g)
+    {
+        const auto start = owner.recordingStartSeconds;
+        if (start < 0.0 || owner.content.tracks.empty())
+            return;
+
+        const auto lane = laneBounds ((int) owner.content.tracks.size() - 1);
+        const auto x1 = owner.secondsToX (start);
+        const auto x2 = std::max (x1 + 2.0f, owner.secondsToX (owner.playheadSeconds));
+        const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
+        g.setColour (juce::Colour (0xffd64545).withAlpha (0.55f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (juce::Colour (0xffff6b6b));
+        g.drawRoundedRectangle (box, 4.0f, 1.5f);
+
+        const auto elapsed = std::max (0.0, owner.playheadSeconds - start);
+        const auto text = juce::String::fromUTF8 ("\xe2\x97\x8f REC ") + juce::String ((int) elapsed / 60) + ":"
+                        + juce::String ((int) elapsed % 60).paddedLeft ('0', 2);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawText (text, box.reduced (6.0f, 2.0f).toNearestInt(), juce::Justification::topLeft, false);
+    }
+
     void paintGrid (juce::Graphics& g)
     {
         const auto& c = owner.content;
@@ -915,12 +942,23 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
         return;   // repainted everything
     }
 
+    if (recordingStartSeconds >= 0.0)
+        lanes->repaint();   // the take grows along with the playback line
+
     const auto newX = secondsToX (playheadSeconds);
     for (auto* c : { static_cast<juce::Component*> (lanes.get()), static_cast<juce::Component*> (ruler.get()) })
     {
         c->repaint ((int) oldX - 7, 0, 14, c->getHeight());
         c->repaint ((int) newX - 7, 0, 14, c->getHeight());
     }
+}
+
+void ArrangeView::setRecordingStartSeconds (double seconds)
+{
+    if (juce::exactlyEqual (seconds, recordingStartSeconds))
+        return;
+    recordingStartSeconds = seconds;
+    lanes->repaint();
 }
 
 void ArrangeView::setSelectedClipId (juce::uint64 id)

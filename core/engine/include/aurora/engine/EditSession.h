@@ -622,6 +622,9 @@ public:
 
     bool isRecording() const;
 
+    /** Where on the timeline the running recording started; -1 when not recording. */
+    double getRecordingStartSeconds() const;
+
     /** Stops recording (and playback). Returns the takes in recording order;
         empty if nothing was recorded or no recording was running. */
     std::vector<RecordedTake> stopRecording();

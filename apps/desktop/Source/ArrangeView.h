@@ -167,6 +167,10 @@ public:
     /** Moves the playback line. While playing, the view scrolls to keep it visible. */
     void setPlayheadSeconds (double seconds, bool playing);
 
+    /** While recording: where the take started (the bottom track shows it growing
+        up to the playback line); -1 when not recording. */
+    void setRecordingStartSeconds (double seconds);
+
     //==============================================================================
     // Zoom (horizontal) and scrolling
 
@@ -219,6 +223,7 @@ private:
     double viewStartSeconds = 0.0;
     int scrollY = 0;
     double playheadSeconds = 0.0;
+    double recordingStartSeconds = -1.0;
     juce::uint64 selectedClipId = 0;
     std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
