@@ -12,6 +12,8 @@
 #include <map>
 #include <filesystem>
 #include <cstdlib>
+#include <optional>
+#include <utility>
 
 namespace aurora::agent
 {
@@ -206,7 +208,7 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                         if (std::filesystem::exists (effective, ec) || ec)
                             return Result::fail ("Refusing to overwrite an existing project path");
                     }
-                    if (p) path = std::move (p);
+                    if (! p.empty()) path = std::move (p);
                 }
                 if (auto r = action (path); r.failed()) return r;
                 result = "Saved project"; return Result::ok();
