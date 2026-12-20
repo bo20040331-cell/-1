@@ -1274,14 +1274,17 @@ private:
                 check (controller->toggleRecording().wasOk(), "record again");
                 feed (0.5);
                 check (commands.invokeDirectly (AppController::saveProject, false) && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 2 && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
+                         && ! document->hasUnsavedChanges(), "save while recording keeps the take");
 
                 // Ctrl+Z while recording: the take is added first, then that Undo removes it.
                 check (controller->toggleRecording().wasOk(), "record before Undo");
                 feed (0.5);
                 check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 2 && document->getCommandBus().canRedo(), "undo while recording removes the new take");
-                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 3, "redo the take");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
+                         && document->getCommandBus().canRedo(), "undo while recording removes the new take");
+                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 1
+                         && editSession->getAudioClips().size() == 3, "redo the take");
 
                 // An AI change, then a recording: "Undo AI change" and Apply wait until it stops.
                 {
@@ -1295,7 +1298,8 @@ private:
                     check (controller->previewAiRequest ("set the tempo to 90").wasOk() && controller->applyAiChange().failed()
                              && controller->isRecording() && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "AI Apply refused while recording");
                     check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
-                             && editSession->getNumAudioTracks() == 3, "undo stops the recording and removes its take");
+                             && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 3,
+                           "undo stops the recording and removes its take");
                     check (panel.isUndoEnabled() && controller->undoAiChange().wasOk()
                              && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "Undo AI change after the recording");
                 }
@@ -1306,13 +1310,15 @@ private:
                 check (controller->toggleRecording().wasOk(), "record before quit");
                 feed (0.5);
                 check (controller->needsDiscardConfirmation() && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 4, "quit while recording stops, keeps the take and asks to save");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 4,
+                       "quit while recording stops, keeps the take and asks to save");
 
                 // Open while recording (after the user chose not to save): recording stops, the project opens.
                 check (controller->toggleRecording().wasOk(), "record before Open");
                 feed (0.5);
                 check (controller->openProjectFolder (recProject).wasOk() && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 3 && ! document->hasUnsavedChanges(), "Open while recording stops and opens the saved project");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 3
+                         && ! document->hasUnsavedChanges(), "Open while recording stops and opens the saved project");
 
                 // New while recording (after the user chose not to save): recording stops, the project is empty.
                 check (controller->toggleRecording().wasOk(), "record before New");
