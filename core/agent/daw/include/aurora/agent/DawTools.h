@@ -42,4 +42,7 @@ core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::Pro
 /** The track a tool's arguments name, or a user-readable error. */
 core::Result resolveTrack (const engine::EditSession&, const Json& arguments, engine::TrackId& out);
 
+/** True when candidate is lexically within directory, including directory itself. */
+bool isInsideDirectory (const std::filesystem::path& candidate, const std::filesystem::path& directory);
+
 } // namespace aurora::agent

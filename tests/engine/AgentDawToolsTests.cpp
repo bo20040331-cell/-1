@@ -222,8 +222,50 @@ TEST_CASE ("WAV action rejects unsafe target paths before rendering", "[engine][
     REQUIRE (existing.existsAsFile());
     CHECK (call (existing.getFullPathName().toStdString(), temp.folder.getFullPathName().toStdString()).failed());
     CHECK (existing.loadFileAsString() == "keep this original WAV placeholder");
+    agent::PendingChange pending;
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "bad.mp3").string() }, { "directory", root.string() } }, pending).failed());
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "missing-aurora-export-dir" / "bad.wav").string() }, { "directory", (root / "missing-aurora-export-dir").string() } }, pending).failed());
     if (const auto* systemRoot = std::getenv ("SystemRoot"); systemRoot != nullptr)
         CHECK (call ((std::filesystem::path (systemRoot) / "aurora-rejected.wav").string(), systemRoot).failed());
+}
+
+TEST_CASE ("WAV directory containment handles roots and boundaries", "[engine][agent]")
+{
+#if defined (_WIN32)
+    CHECK_FALSE (agent::isInsideDirectory (R"(D:\exports)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows\Logs)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows)", R"(C:\Windows)"));
+    CHECK_FALSE (agent::isInsideDirectory (R"(C:\)", R"(C:\Windows)"));
+#else
+    CHECK (agent::isInsideDirectory ("/tmp/exports/logs", "/tmp/exports"));
+    CHECK (agent::isInsideDirectory ("/tmp/exports", "/tmp/exports"));
+    CHECK_FALSE (agent::isInsideDirectory ("/tmp", "/tmp/exports"));
+#endif
+}
+
+TEST_CASE ("WAV action prepare rejects recording and transactions", "[engine][agent][record]")
+{
+    engine::testing::HostedAudio audio (tests::getEngineHost(), 44100.0, 512, 2);
+    Project p;
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    const auto path = temp.folder.getChildFile ("aurora-recording-export.wav").getFullPathName().toStdString();
+    const auto directory = temp.folder.getFullPathName().toStdString();
+    const Json args { { "path", path }, { "directory", directory } };
+    agent::PendingChange pending;
+    p.session.setRecordingFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aurora-agent-export-recording"));
+    juce::AudioBuffer<float> input (2, audio.getBlockSize());
+    input.clear();
+    audio.process (input);
+    REQUIRE_FALSE (p.session.getAudioInputs().empty());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto recording = p.agent.prepareAction ("export_wav", args, pending);
+    CHECK (recording.failed());
+    CHECK (recording.getError().find ("recording") != std::string::npos);
+    (void) p.session.stopRecording();
+    REQUIRE (p.document.getCommandBus().beginTransaction ("test").wasOk());
+    CHECK (p.agent.prepareAction ("export_wav", args, pending).failed());
+    p.document.getCommandBus().rollbackTransaction();
 }
 
 TEST_CASE ("DAW tools: track volume and pan require approval and undo", "[engine][agent][mixer]")

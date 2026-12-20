@@ -58,6 +58,47 @@ namespace
 
         return std::clamp (current + args.at (changeKey).get<double>(), lo, hi);
     }
+
+    Result validateExportWavPath (const Json& args)
+    {
+        namespace fs = std::filesystem;
+        const fs::path target = fs::u8path (args.at ("path").get<std::string>());
+        const fs::path rootArg = fs::u8path (args.at ("directory").get<std::string>());
+        if (target.empty() || rootArg.empty() || target.is_relative() || rootArg.is_relative()) return Result::fail ("WAV path and directory must be absolute");
+        std::error_code ec;
+        const auto root = fs::canonical (rootArg, ec);
+        if (ec || ! fs::is_directory (root)) return Result::fail ("Output directory does not exist");
+        const auto parent = fs::canonical (target.parent_path(), ec);
+        if (ec || parent != root) return Result::fail ("WAV file must be directly inside the specified directory");
+        if (target.filename().empty() || target.filename() == "." || target.filename() == "..") return Result::fail ("WAV file name is invalid");
+        if (lowerAscii (target.extension().string()) != ".wav") return Result::fail ("WAV export path must end in .wav");
+        if (fs::exists (target, ec) || ec) return Result::fail ("Refusing to overwrite an existing file");
+        for (const auto* variable : { "SystemRoot", "ProgramFiles", "ProgramFiles(x86)" })
+        {
+            if (const auto* value = std::getenv (variable); value != nullptr)
+            {
+                const auto forbidden = fs::weakly_canonical (fs::u8path (value), ec);
+                if (! ec && isInsideDirectory (parent, forbidden))
+                    return Result::fail ("Refusing to write to a Windows system or program directory");
+                ec.clear();
+            }
+        }
+        return Result::ok();
+    }
+
+    Result checkExportWav (const engine::EditSession& session, project::ProjectDocument& document, const Json& args)
+    {
+        if (session.isRecording()) return Result::fail ("Cannot export WAV while recording");
+        if (document.getCommandBus().isInTransaction()) return Result::fail ("Cannot export WAV while a transaction is in progress");
+        return validateExportWavPath (args);
+    }
+}
+
+bool isInsideDirectory (const std::filesystem::path& candidate, const std::filesystem::path& directory)
+{
+    if (candidate.root_name() != directory.root_name()) return false;
+    const auto relative = candidate.lexically_relative (directory);
+    return ! relative.empty() && *relative.begin() != "..";
 }
 
 Result resolveTrack (const engine::EditSession& session, const Json& args, engine::TrackId& out)
@@ -153,37 +194,16 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     });
     addAction ("export_wav", "Export a WAV file inside the specified existing directory.",
         { { "path", ParameterType::string, "New WAV file path", true }, { "directory", ParameterType::string, "Existing allowed output directory", true } },
-        [&session] (const Json& args, std::string& result)
+        [&session, &document] (const Json& args, std::string& result)
         {
             namespace fs = std::filesystem;
+            if (auto check = checkExportWav (session, document, args); check.failed()) return check;
             const fs::path target = fs::u8path (args.at ("path").get<std::string>());
-            const fs::path rootArg = fs::u8path (args.at ("directory").get<std::string>());
-            if (target.empty() || rootArg.empty() || target.is_relative() || rootArg.is_relative()) return Result::fail ("WAV path and directory must be absolute");
-            std::error_code ec;
-            const auto root = fs::canonical (rootArg, ec);
-            if (ec || ! fs::is_directory (root)) return Result::fail ("Output directory does not exist");
-            const auto parent = fs::canonical (target.parent_path(), ec);
-            if (ec || parent != root) return Result::fail ("WAV file must be directly inside the specified directory");
-            if (target.filename().empty() || target.filename() == "." || target.filename() == "..") return Result::fail ("WAV file name is invalid");
-            auto ext = lowerAscii (target.extension().string());
-            if (ext != ".wav") return Result::fail ("WAV export path must end in .wav");
-            if (fs::exists (target, ec)) return Result::fail ("Refusing to overwrite an existing file");
-            for (const auto* variable : { "SystemRoot", "ProgramFiles", "ProgramFiles(x86)" })
-            {
-                if (const auto* value = std::getenv (variable); value != nullptr)
-                {
-                    const auto forbidden = fs::weakly_canonical (fs::u8path (value), ec);
-                    const auto relative = parent.lexically_relative (forbidden);
-                    if (! ec && (relative.empty() || *relative.begin() != ".."))
-                        return Result::fail ("Refusing to write to a Windows system or program directory");
-                    ec.clear();
-                }
-            }
             const auto utf8 = target.u8string();
             const std::string targetUtf8 (reinterpret_cast<const char*> (utf8.data()), utf8.size());
             if (auto r = session.exportWav (engine::fileFromUtf8 (targetUtf8), {}); r.failed()) return r;
             result = "Exported " + target.string(); return Result::ok();
-        });
+        }, [&session, &document] (const Json& args) { return checkExportWav (session, document, args); });
 
     if (projectActions.createNew)
         addAction ("new_project", "Create a new project when the current project has no unsaved changes.", {},
