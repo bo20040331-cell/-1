@@ -71,7 +71,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 11);
+    CHECK (specs.size() == 15);
 
     for (const auto* spec : specs)
     {
@@ -83,6 +83,40 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
     CHECK (p.tools.find ("set_track_mute")->spec.modifiesProject);
     CHECK (p.tools.find ("set_instrument")->spec.modifiesProject);
     CHECK (p.tools.find ("duplicate_clip")->spec.modifiesProject);
+    CHECK (p.tools.find ("add_midi_clip")->spec.modifiesProject);
+    CHECK (p.tools.find ("add_notes")->spec.modifiesProject);
+    CHECK (p.tools.find ("remove_notes")->spec.modifiesProject);
+    CHECK_FALSE (p.tools.find ("get_clip_notes")->spec.modifiesProject);
+}
+
+TEST_CASE ("DAW tools: MIDI clip and note tools use approval and undoable commands", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    auto tracks = p.session.getAudioTracks();
+    REQUIRE (tracks.size() == 1);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("add_midi_clip", { { "track", 1 }, { "start_beat", 2.0 }, { "length_beats", 8.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 1);
+    const auto id = clips.front().clipId;
+    REQUIRE (p.agent.prepare (p.plan ("add_notes", { { "clip_id", id }, { "pitch", 64 }, { "start_beat", 1.0 }, { "length_beats", 0.5 }, { "velocity", 91 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    Json notes;
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0]["pitch"] == 64);
+    CHECK (notes[0]["start_beat"] == 1.0);
+    CHECK (notes[0]["length_beats"] == 0.5);
+    CHECK (notes[0]["velocity"] == 91);
+    REQUIRE (p.agent.prepare (p.plan ("remove_notes", { { "clip_id", id }, { "pitch", 64 }, { "start_beat", 1.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    CHECK (notes.empty());
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    CHECK (notes.size() == 1);
 }
 
 TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")

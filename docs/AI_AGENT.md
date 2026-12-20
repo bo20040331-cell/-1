@@ -277,3 +277,7 @@ model when enabled; the request is cancellable and counted by
 `CloudUsageLedger`. It receives the project JSON summary and no audio or file
 paths. Local-model free-form question answering remains incomplete: the local
 planner currently emits validated plans only.
+
+## MCP MIDI clip tools
+
+`add_midi_clip` creates an empty MIDI clip on an existing instrument track. It takes `track` or `track_name`, plus `start_beat` and `length_beats` (project beats). `get_project` includes the `midi_clips` array with each clip ID so a client can address it. `add_notes` adds one note using `clip_id`, `pitch`, `start_beat`, `length_beats`, and `velocity`; note beats are relative to the clip content. `remove_notes` removes the note identified by `clip_id`, `pitch`, and `start_beat`. `get_clip_notes` returns the note pitch, relative start, length, and velocity without approval. Changes use the existing MIDI commands and go through the standard preview, approval, and CommandBus undo path.
