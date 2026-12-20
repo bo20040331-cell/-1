@@ -147,9 +147,17 @@ TEST_CASE ("Recording into an existing target preserves the track and records on
     REQUIRE (takes.size() == 1);
     CHECK (session.getNumAudioTracks() == 2);
     const auto clips = session.getAudioClips();
-    REQUIRE (clips.size() == 2);
+    REQUIRE (clips.size() == 1);
     CHECK (std::any_of (clips.begin(), clips.end(), [existingClip] (const auto& clip) { return clip.clipId == existingClip; }));
     CHECK (std::all_of (clips.begin(), clips.end(), [target] (const auto& clip) { return clip.trackId == target; }));
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, takes.front().file,
+        takes.front().startSeconds, target)).wasOk());
+    const auto importedClips = session.getAudioClips();
+    REQUIRE (importedClips.size() == 2);
+    CHECK (std::any_of (importedClips.begin(), importedClips.end(), [existingClip] (const auto& clip)
+        { return clip.clipId == existingClip; }));
+    CHECK (std::all_of (importedClips.begin(), importedClips.end(), [target] (const auto& clip)
+        { return clip.trackId == target; }));
 }
 
 TEST_CASE ("Consecutive recording clips can share a track and undo only the later take", "[engine][record][commands]")

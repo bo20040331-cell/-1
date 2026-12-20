@@ -2776,11 +2776,8 @@ std::vector<RecordedTake> EditSession::stopRecording()
 
     auto& edit = *impl->edit;
     auto& transport = edit.getTransport();
-    const auto stoppedAt = transport.getPosition();
+    const auto recordingStart = impl->recordStartSeconds;
     transport.stop (false, true);   // finishes the files and adds their clips
-    // Finishing a take is a pause operation. Keep the playhead at the end so
-    // the next Record starts there and the user can reposition before resuming.
-    transport.setPosition (stoppedAt);
 
     const auto trackId = impl->recordTrackId;
     impl->recordTrackId = {};
@@ -2802,6 +2799,7 @@ std::vector<RecordedTake> EditSession::stopRecording()
             }
 
     impl->recordInput = nullptr;
+    auto recordingEnd = recordingStart;
 
     if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (edit, trackId)))
     {
@@ -2815,6 +2813,11 @@ std::vector<RecordedTake> EditSession::stopRecording()
                 {
                     takes.push_back ({ f, wave->getPosition().getStart().inSeconds() });
                     recordedClipIds.push_back (wave->itemID.getRawID());
+                    juce::AudioFormatManager formats;
+                    formats.registerBasicFormats();
+                    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (f)))
+                        recordingEnd = std::max (recordingEnd, takes.back().startSeconds
+                            + static_cast<double> (reader->lengthInSamples) / reader->sampleRate);
                 }
         }
 
@@ -2825,6 +2828,10 @@ std::vector<RecordedTake> EditSession::stopRecording()
         if (temporaryTrack)
             edit.deleteTrack (track);
     }
+
+    // Transport::stop can return its position to the start marker. The WAV
+    // length is authoritative, so place the playhead at the end of this take.
+    transport.setPosition (te::TimePosition::fromSeconds (recordingEnd));
 
     impl->clearEngineUndoHistory();
     return takes;
