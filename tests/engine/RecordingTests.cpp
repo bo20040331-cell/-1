@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <sstream>
 
 using namespace aurora;
 using Catch::Approx;
@@ -183,6 +184,117 @@ TEST_CASE ("Consecutive recording clips can share a track and undo only the late
     CHECK (session.getNumAudioTracks() == 1);
     REQUIRE (session.getAudioClips().size() == 1);
     CHECK (session.getAudioClips().front().trackId == track);
+}
+
+TEST_CASE ("Importing on an existing track survives undo and redo", "[engine][record][commands]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto first = tests::writeSineWav (temp.folder.getChildFile ("first.wav"), 0.5);
+    const auto second = tests::writeSineWav (temp.folder.getChildFile ("second.wav"), 0.4);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, first, 0.0)).wasOk());
+    const auto track = session.getAudioClips().front().trackId;
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, second, 0.5, track)).wasOk());
+    REQUIRE (session.getAudioClips().size() == 2);
+    REQUIRE (bus.undo().wasOk());
+    auto diagnostic = [&]
+    {
+        std::ostringstream out;
+        const auto current = session.getAudioClips();
+        out << "tracks=" << session.getNumAudioTracks() << " clips=" << current.size()
+            << " isRecording=" << session.isRecording() << " canRedo=" << bus.canRedo();
+        for (const auto& clip : current)
+            out << " [trackId=" << clip.trackId << " start=" << clip.startSeconds << " length=" << clip.lengthSeconds << ']';
+        return out.str();
+    };
+    INFO (diagnostic());
+    CHECK (session.getAudioClips().size() == 1);
+    REQUIRE (bus.canRedo());
+    const auto redone = bus.redo();
+    INFO (redone.getError());
+    REQUIRE (redone.wasOk());
+    const auto clips = session.getAudioClips();
+    REQUIRE (clips.size() == 2);
+    INFO (diagnostic());
+    CHECK (clips[1].trackId == track);
+    INFO (diagnostic());
+    CHECK (clips[1].startSeconds == Approx (0.5).margin (0.001));
+}
+
+TEST_CASE ("Undo and redo a take imported while recording on an existing track", "[engine][record][commands]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    const auto input = session.getAudioInputs();
+    REQUIRE_FALSE (input.empty());
+    double phase = 0.0;
+    feedSine (audio, 2, 0.2, phase);
+    REQUIRE (session.startRecording (0).wasOk());
+    feedSine (audio, 2, 0.5, phase);
+    const auto firstTake = session.stopRecording();
+    REQUIRE (firstTake.size() == 1);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, firstTake[0].file,
+        firstTake[0].startSeconds)).wasOk());
+    const auto track = session.getAudioClips().front().trackId;
+
+    auto diagnostic = [&]
+    {
+        std::ostringstream out;
+        out << "tracks=" << session.getNumAudioTracks() << " clips=" << session.getAudioClips().size()
+            << " isRecording=" << session.isRecording() << " canRedo=" << bus.canRedo();
+        for (const auto& clip : session.getAudioClips())
+            out << " [trackId=" << clip.trackId << " start=" << clip.startSeconds << " length=" << clip.lengthSeconds << ']';
+        return out.str();
+    };
+
+    session.setPositionSeconds (1.0);
+    REQUIRE (session.startRecording (0, track).wasOk());
+    feedSine (audio, 2, 0.4, phase);
+    const auto take = session.stopRecording();
+    REQUIRE (take.size() == 1);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, take[0].file,
+        take[0].startSeconds, track)).wasOk());
+    INFO (diagnostic());
+    CHECK (session.getNumAudioTracks() == 1);
+    INFO (diagnostic());
+    CHECK (session.getAudioClips().size() == 2);
+
+    session.setPositionSeconds (2.0);
+    REQUIRE (session.startRecording (0, track).wasOk());
+    feedSine (audio, 2, 0.4, phase);
+    const auto duringRecording = session.stopRecording(); // AppController stops before importing.
+    REQUIRE (duringRecording.size() == 1);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, duringRecording[0].file,
+        duringRecording[0].startSeconds, track)).wasOk());
+    REQUIRE (session.getAudioClips().size() == 3);
+    REQUIRE (bus.undo().wasOk());
+    INFO (diagnostic());
+    CHECK (session.getNumAudioTracks() == 1);
+    INFO (diagnostic());
+    CHECK (session.getAudioClips().size() == 2);
+    INFO (diagnostic());
+    CHECK (bus.canRedo());
+
+    const auto redone = bus.redo();
+    INFO (redone.getError());
+    INFO (diagnostic());
+    REQUIRE (redone.wasOk());
+    const auto clips = session.getAudioClips();
+    INFO (diagnostic());
+    CHECK (clips.size() == 3);
+    INFO (diagnostic());
+    CHECK (std::all_of (clips.begin(), clips.end(), [track] (const auto& clip) { return clip.trackId == track; }));
+    INFO (diagnostic());
+    CHECK (duringRecording[0].file.existsAsFile());
+    if (clips.size() == 3)
+    {
+        INFO (diagnostic());
+        CHECK (clips[2].startSeconds >= clips[1].startSeconds + clips[1].lengthSeconds - 0.02);
+    }
 }
 
 TEST_CASE ("Repeated recordings remove their temporary tracks and input targets", "[engine][record]")

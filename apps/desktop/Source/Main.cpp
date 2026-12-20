@@ -220,7 +220,19 @@ private:
         {
             auto& commands = controller->getCommandManager();
             juce::StringArray failures;
-            auto check = [&failures] (bool ok, const juce::String& what) { if (! ok) failures.add (what); };
+            auto check = [this, &failures] (bool ok, const juce::String& what)
+            {
+                if (ok)
+                    return;
+
+                juce::String diagnostic = what + " [tracks=" + juce::String (editSession->getNumAudioTracks())
+                    + ", clips=" + juce::String ((int) editSession->getAudioClips().size())
+                    + ", isRecording=" + juce::String (controller->isRecording() ? "true" : "false")
+                    + ", canRedo=" + juce::String (document->getCommandBus().canRedo() ? "true" : "false")
+                    + ", undo=\"" + juce::String (document->getCommandBus().getUndoDescription().c_str())
+                    + "\", redo=\"" + juce::String (document->getCommandBus().getRedoDescription().c_str()) + "\"]";
+                failures.add (diagnostic);
+            };
 
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
