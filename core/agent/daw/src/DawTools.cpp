@@ -108,12 +108,13 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     std::vector<Tool> tools;
 
     const auto addAction = [&] (std::string name, std::string description, std::vector<ToolParameter> parameters,
-                                std::function<Result (const Json&, std::string&)> callback)
+                                std::function<Result (const Json&, std::string&)> callback,
+                                std::function<Result (const Json&)> check = {})
     {
         Tool t;
         t.spec.name = std::move (name); t.spec.description = std::move (description);
         t.spec.parameters = std::move (parameters); t.spec.requiresApproval = true; t.spec.modifiesProject = false;
-        t.act = std::move (callback); tools.push_back (std::move (t));
+        t.act = std::move (callback); t.checkAction = std::move (check); tools.push_back (std::move (t));
     };
 
     addAction ("undo", "Undo the latest project change.", {}, [&document, &session] (const Json&, std::string& result)
@@ -125,6 +126,13 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         const auto name = bus.getUndoDescription();
         if (auto r = bus.undo(); r.failed()) return r;
         result = "Undid " + name; return Result::ok();
+    }, [&document, &session] (const Json&)
+    {
+        const auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot undo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot undo while a transaction is in progress");
+        if (! bus.canUndo()) return Result::fail ("There is no change to undo");
+        return Result::ok();
     });
     addAction ("redo", "Redo the latest undone project change.", {}, [&document, &session] (const Json&, std::string& result)
     {
@@ -135,6 +143,13 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         const auto name = bus.getRedoDescription();
         if (auto r = bus.redo(); r.failed()) return r;
         result = "Redid " + name; return Result::ok();
+    }, [&document, &session] (const Json&)
+    {
+        const auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot redo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot redo while a transaction is in progress");
+        if (! bus.canRedo()) return Result::fail ("There is no change to redo");
+        return Result::ok();
     });
     addAction ("export_wav", "Export a WAV file inside the specified existing directory.",
         { { "path", ParameterType::string, "New WAV file path", true }, { "directory", ParameterType::string, "Existing allowed output directory", true } },
@@ -177,6 +192,10 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 if (document.hasUnsavedChanges()) return Result::fail ("Cannot create a project while there are unsaved changes");
                 if (auto r = action(); r.failed()) return r;
                 result = "Created a new project"; return Result::ok();
+            }, [&document] (const Json&)
+            {
+                return document.hasUnsavedChanges()
+                    ? Result::fail ("Cannot create a project while there are unsaved changes") : Result::ok();
             });
     if (projectActions.open)
         addAction ("open_project", "Open a project folder when the current project has no unsaved changes.",
@@ -188,6 +207,10 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 if (path.empty() || path.is_relative()) return Result::fail ("Project path must be absolute");
                 if (auto r = action (path); r.failed()) return r;
                 result = "Opened project"; return Result::ok();
+            }, [&document] (const Json&)
+            {
+                return document.hasUnsavedChanges()
+                    ? Result::fail ("Cannot open a project while there are unsaved changes") : Result::ok();
             });
     if (projectActions.save)
         addAction ("save_project", "Save to the current location or a new location that does not exist.",

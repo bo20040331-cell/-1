@@ -131,6 +131,8 @@ Result Agent::prepareAction (const std::string& name, const Json& arguments, Pen
     if (tool == nullptr) return Result::fail ("Unknown tool \"" + name + "\"");
     if (! tool->spec.requiresApproval) return Result::fail ("\"" + name + "\" is not an approved action");
     if (auto r = ToolRegistry::checkArguments (tool->spec, arguments); r.failed()) return r;
+    if (tool->checkAction)
+        if (auto r = tool->checkAction (arguments); r.failed()) return r;
     PendingChange change;
     change.plan.steps.push_back ({ name, arguments, {} });
     change.plan.summary = name;
@@ -169,6 +171,12 @@ ExecutionReport Agent::approve (PendingChange&& pending)
         if (tool != nullptr && tool->spec.requiresApproval)
         {
             report.action = true;
+            if (tool->checkAction)
+                if (auto r = tool->checkAction (change.plan.steps.front().arguments); r.failed())
+                {
+                    report.error = r.getError();
+                    return report;
+                }
             std::string message;
             if (auto r = tool->act (change.plan.steps.front().arguments, message); r.failed())
                 report.error = r.getError();

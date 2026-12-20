@@ -72,6 +72,8 @@ struct Tool
     std::function<core::Result (const Json& arguments, Json& answer)> read;
     /** Approved non-command action. */
     std::function<core::Result (const Json& arguments, std::string& result)> act;
+    /** Optional side-effect-free check run both when previewing and approving an action. */
+    std::function<core::Result (const Json& arguments)> checkAction;
 };
 
 /** The tools the agent knows. Message thread only. */

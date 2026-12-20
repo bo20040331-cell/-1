@@ -123,6 +123,18 @@ TEST_CASE ("Project lifecycle actions use injected callbacks and protect unsaved
     REQUIRE (p.document.execute (std::make_unique<project::RenameProjectCommand> (p.document.getSettingsForCommands(), "Changed")).wasOk());
     CHECK (p.agent.prepareAction ("new_project", Json::object(), pending).failed());
     CHECK (p.agent.prepareAction ("open_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed());
+
+    for (const auto* name : { "new_project", "open_project" })
+    {
+        Project changedAfterPreview;
+        Json args = Json::object();
+        if (std::string (name) == "open_project") args["path"] = std::filesystem::temp_directory_path().string();
+        REQUIRE (changedAfterPreview.agent.prepareAction (name, args, pending).wasOk());
+        REQUIRE (changedAfterPreview.document.execute (std::make_unique<project::RenameProjectCommand> (
+            changedAfterPreview.document.getSettingsForCommands(), "Unsaved after preview")).wasOk());
+        CHECK_FALSE (changedAfterPreview.agent.approve (std::move (pending)).succeeded);
+        CHECK (changedAfterPreview.lifecycleCalls == 0);
+    }
 }
 
 TEST_CASE ("Approved action tools execute without opening an undo transaction", "[engine][agent]")
