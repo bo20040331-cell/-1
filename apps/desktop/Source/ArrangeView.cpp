@@ -81,12 +81,6 @@ void WaveformCache::keepOnly (const std::vector<juce::File>& files)
 //==============================================================================
 namespace
 {
-    const juce::Colour clipColour   { 0xff2f6f68 };
-    const juce::Colour midiClipColour { 0xff4b4f86 };
-    const juce::Colour midiNoteColour { 0xffb9bdf5 };
-    const juce::Colour laneColour   { 0xff181b21 };
-    const juce::Colour laneAltColour { 0xff1b1e25 };
-    const juce::Colour playheadColour { 0xffffd166 };
 
     double secondsPerBeat (const TimelineContent& c)
     {
@@ -131,8 +125,8 @@ public:
         muteButton.setTooltip ("Mute this track");
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
-        muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
-        soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc9b23c));
+        muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
+        soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
 
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
@@ -193,10 +187,11 @@ public:
         g.fillAll (theme::panel);
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
-        g.fillRect (0, 0, 3, getHeight() - 1);
+        g.setColour (theme::trackColour (track.trackId));
+        g.fillRect (0, 0, 4, getHeight() - 1);
 
         g.setColour (track.muted ? theme::dimText : theme::text);
-        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
 
     }
@@ -296,7 +291,7 @@ public:
         const auto px = owner.secondsToX (owner.playheadSeconds);
         juce::Path marker;
         marker.addTriangle (px - 6.0f, 0.0f, px + 6.0f, 0.0f, px, 10.0f);
-        g.setColour (playheadColour);
+        g.setColour (theme::playhead);
         g.fillPath (marker);
         g.drawVerticalLine ((int) px, 0.0f, (float) getHeight());
     }
@@ -334,7 +329,7 @@ public:
         if (c.tracks.empty())
         {
             g.setColour (theme::dimText);
-            g.setFont (juce::FontOptions (15.0f));
+            g.setFont (juce::FontOptions (13.0f));
             g.drawText ("No tracks yet. Click \"+ Audio\" or File > Import Audio (Ctrl+I) for audio, or \"+ Synth\" for an instrument track (MIDI).",
                         getLocalBounds().reduced (20), juce::Justification::centred, true);
             paintPlayhead (g);
@@ -350,7 +345,7 @@ public:
             const auto lane = laneBounds ((int) i);
             if (! lane.intersects (g.getClipBounds()))
                 continue;
-            g.setColour (i % 2 == 0 ? laneColour : laneAltColour);
+            g.setColour (i % 2 == 0 ? theme::lane : theme::laneAlternate);
             g.fillRect (lane);
             g.setColour (theme::outline.withAlpha (0.6f));
             g.drawHorizontalLine (lane.getBottom() - 1, 0.0f, (float) getWidth());
@@ -372,7 +367,7 @@ public:
 
             const auto& track = c.tracks[(size_t) clip.trackIndex];
             const bool silent = track.muted || (anySolo && ! track.solo);
-            paintClip (g, clip, silent, std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip.clipId)
+            paintClip (g, clip, track, silent, std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip.clipId)
                                                  != owner.selectedClipIds.end());
         }
 
@@ -722,9 +717,9 @@ private:
         const auto x1 = owner.secondsToX (start);
         const auto x2 = std::max (x1 + 2.0f, owner.secondsToX (owner.playheadSeconds));
         const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
-        g.setColour (juce::Colour (0xffd64545).withAlpha (0.55f));
+        g.setColour (theme::recordingTake.withAlpha (0.55f));
         g.fillRoundedRectangle (box, 4.0f);
-        g.setColour (juce::Colour (0xffff6b6b));
+        g.setColour (theme::recordingText);
         g.drawRoundedRectangle (box, 4.0f, 1.5f);
 
         const auto elapsed = std::max (0.0, owner.playheadSeconds - start);
@@ -754,7 +749,8 @@ private:
         }
     }
 
-    void paintClip (juce::Graphics& g, const TimelineContent::Clip& clip, bool silent, bool selected)
+    void paintClip (juce::Graphics& g, const TimelineContent::Clip& clip, const TimelineContent::Track& track,
+                    bool silent, bool selected)
     {
         const auto box = clipBox (clip);
         if (box.getRight() < 0.0f || box.getX() > (float) getWidth() || ! box.toNearestInt().intersects (g.getClipBounds()))
@@ -762,8 +758,15 @@ private:
 
         const auto alpha = silent ? 0.4f : 1.0f;
 
-        g.setColour ((clip.midi ? midiClipColour : clipColour).withMultipliedAlpha (alpha));
+        const auto trackColour = theme::trackColour (track.trackId);
+        const bool drums = clip.midi && track.instrumentPreset.equalsIgnoreCase ("Drum Kit");
+        g.setColour (trackColour.darker (0.48f).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);
+
+        auto title = box.withHeight (16.0f);
+        g.setColour (trackColour.brighter (0.16f).withMultipliedAlpha (alpha));
+        g.fillRoundedRectangle (title, 4.0f);
+        g.fillRect (title.withTrimmedTop (4.0f));
 
         if (clip.midi)
             paintMidiNotes (g, clip, box.withTrimmedTop (16.0f).reduced (0.0f, 3.0f), alpha);
@@ -778,9 +781,16 @@ private:
             {
                 const auto from = clip.offsetSeconds + owner.xToSeconds (visible.getX()) - clip.startSeconds;
                 const auto to = clip.offsetSeconds + owner.xToSeconds (visible.getRight()) - clip.startSeconds;
-                g.setColour (theme::accent.withMultipliedAlpha (alpha));
+                g.setColour (trackColour.brighter (0.45f).withMultipliedAlpha (alpha));
                 thumb.drawChannels (g, visible.toNearestInt(), from, to, 1.0f);
             }
+        }
+
+        if (drums)
+        {
+            g.setColour (trackColour.brighter (0.28f).withMultipliedAlpha (0.42f * alpha));
+            for (float x = box.getX() + 4.0f; x < box.getRight(); x += 8.0f)
+                g.drawVerticalLine ((int) x, box.getY() + 18.0f, box.getBottom() - 3.0f);
         }
 
         if (selected)
@@ -820,7 +830,7 @@ private:
 
         g.saveState();
         g.reduceClipRegion (area.toNearestInt());
-        g.setColour (midiNoteColour.withMultipliedAlpha (alpha));
+        g.setColour (theme::midiNote.withMultipliedAlpha (alpha));
         for (const auto& n : clip.notes)
         {
             const auto start = clip.startSeconds + (n.startBeat - clip.contentStartBeat) * spb;
@@ -834,7 +844,7 @@ private:
 
     void paintPlayhead (juce::Graphics& g)
     {
-        g.setColour (playheadColour);
+        g.setColour (theme::playhead);
         g.drawVerticalLine ((int) owner.secondsToX (owner.playheadSeconds), 0.0f, (float) getHeight());
     }
 

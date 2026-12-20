@@ -43,11 +43,11 @@ void MainComponent::paint (juce::Graphics& g)
     if (playtestAutoApproveBannerVisible)
     {
         auto banner = getLocalBounds().removeFromTop (34);
-        g.setColour (juce::Colour (0xffa83d18));
+        g.setColour (theme::banner);
         g.fillRect (banner);
         g.setColour (juce::Colours::white);
-        g.setFont (juce::FontOptions (16.0f).withStyle ("Bold"));
-        g.drawText (juce::String::fromUTF8 ("试玩自动确认已开启"), banner, juce::Justification::centred, false);
+        g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
+        g.drawText (juce::String::fromUTF8 ("試玩自動確認已開啟"), banner, juce::Justification::centred, false);
     }
 
     g.setColour (theme::statusBar);

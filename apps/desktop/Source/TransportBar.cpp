@@ -26,8 +26,8 @@ TransportBar::TransportBar()
     recordButton.setClickingTogglesState (false);
     recordButton.setColour (juce::TextButton::textColourOffId, theme::record);
     recordButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordButton);
-    recordButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordActive);
+    recordButton.setColour (juce::TextButton::textColourOnId, theme::text);
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
     addAndMakeVisible (recordButton);
 
@@ -39,16 +39,16 @@ TransportBar::TransportBar()
         addAndMakeVisible (*caption);
     }
 
-    tempoValue.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    tempoValue.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     tempoValue.setEditable (false, true, false);   // double-click to edit
     tempoValue.setTooltip ("Double-click to change the tempo");
     tempoValue.onTextChange = [this] { if (onTempoEdited) onTempoEdited (tempoValue.getText()); };
     addAndMakeVisible (tempoValue);
 
-    timeSigValue.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    timeSigValue.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     addAndMakeVisible (timeSigValue);
 
-    positionValue.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::bold));
+    positionValue.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::bold));
     positionValue.setColour (juce::Label::textColourId, theme::accent);
     positionValue.setJustificationType (juce::Justification::centred);
     positionValue.setTooltip ("Playback position (minutes:seconds)");
@@ -112,7 +112,7 @@ void TransportBar::paint (juce::Graphics& g)
     g.fillRoundedRectangle (controls.toFloat(), 8.0f);
 
     g.setColour (theme::text);
-    g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     g.drawText ("AURORA", getLocalBounds().removeFromLeft (120).withTrimmedLeft (14), juce::Justification::centredLeft);
 }
 
