@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <filesystem>
+#include <cstdlib>
 
 namespace aurora::agent
 {
@@ -99,9 +101,116 @@ Result resolveTrack (const engine::EditSession& session, const Json& args, engin
     return Result::fail ("No track given");
 }
 
-Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document)
+Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document, ProjectActions projectActions)
 {
     std::vector<Tool> tools;
+
+    const auto addAction = [&] (std::string name, std::string description, std::vector<ToolParameter> parameters,
+                                std::function<Result (const Json&, std::string&)> callback)
+    {
+        Tool t;
+        t.spec.name = std::move (name); t.spec.description = std::move (description);
+        t.spec.parameters = std::move (parameters); t.spec.requiresApproval = true; t.spec.modifiesProject = false;
+        t.act = std::move (callback); tools.push_back (std::move (t));
+    };
+
+    addAction ("undo", "Undo the latest project change.", {}, [&document, &session] (const Json&, std::string& result)
+    {
+        auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot undo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot undo while a transaction is in progress");
+        if (! bus.canUndo()) return Result::fail ("There is no change to undo");
+        const auto name = bus.getUndoDescription();
+        if (auto r = bus.undo(); r.failed()) return r;
+        result = "Undid " + name; return Result::ok();
+    });
+    addAction ("redo", "Redo the latest undone project change.", {}, [&document, &session] (const Json&, std::string& result)
+    {
+        auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot redo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot redo while a transaction is in progress");
+        if (! bus.canRedo()) return Result::fail ("There is no change to redo");
+        const auto name = bus.getRedoDescription();
+        if (auto r = bus.redo(); r.failed()) return r;
+        result = "Redid " + name; return Result::ok();
+    });
+    addAction ("export_wav", "Export a WAV file inside the specified existing directory.",
+        { { "path", ParameterType::string, "New WAV file path", true }, { "directory", ParameterType::string, "Existing allowed output directory", true } },
+        [&session] (const Json& args, std::string& result)
+        {
+            namespace fs = std::filesystem;
+            const fs::path target = fs::u8path (args.at ("path").get<std::string>());
+            const fs::path rootArg = fs::u8path (args.at ("directory").get<std::string>());
+            if (target.empty() || rootArg.empty() || target.is_relative() || rootArg.is_relative()) return Result::fail ("WAV path and directory must be absolute");
+            std::error_code ec;
+            const auto root = fs::canonical (rootArg, ec);
+            if (ec || ! fs::is_directory (root)) return Result::fail ("Output directory does not exist");
+            const auto parent = fs::canonical (target.parent_path(), ec);
+            if (ec || parent != root) return Result::fail ("WAV file must be directly inside the specified directory");
+            if (target.filename().empty() || target.filename() == "." || target.filename() == "..") return Result::fail ("WAV file name is invalid");
+            auto ext = lowerAscii (target.extension().string());
+            if (ext != ".wav") return Result::fail ("WAV export path must end in .wav");
+            if (fs::exists (target, ec)) return Result::fail ("Refusing to overwrite an existing file");
+            for (const auto* variable : { "SystemRoot", "ProgramFiles", "ProgramFiles(x86)" })
+            {
+                if (const auto* value = std::getenv (variable); value != nullptr)
+                {
+                    const auto forbidden = fs::weakly_canonical (fs::u8path (value), ec);
+                    const auto relative = parent.lexically_relative (forbidden);
+                    if (! ec && (relative.empty() || *relative.begin() != ".."))
+                        return Result::fail ("Refusing to write to a Windows system or program directory");
+                    ec.clear();
+                }
+            }
+            const auto utf8 = target.u8string();
+            const std::string targetUtf8 (reinterpret_cast<const char*> (utf8.data()), utf8.size());
+            if (auto r = session.exportWav (engine::fileFromUtf8 (targetUtf8), {}); r.failed()) return r;
+            result = "Exported " + target.string(); return Result::ok();
+        });
+
+    if (projectActions.createNew)
+        addAction ("new_project", "Create a new project when the current project has no unsaved changes.", {},
+            [&document, action = projectActions.createNew] (const Json&, std::string& result)
+            {
+                if (document.hasUnsavedChanges()) return Result::fail ("Cannot create a project while there are unsaved changes");
+                if (auto r = action(); r.failed()) return r;
+                result = "Created a new project"; return Result::ok();
+            });
+    if (projectActions.open)
+        addAction ("open_project", "Open a project folder when the current project has no unsaved changes.",
+            { { "path", ParameterType::string, "Project folder", true } },
+            [&document, action = projectActions.open] (const Json& args, std::string& result)
+            {
+                if (document.hasUnsavedChanges()) return Result::fail ("Cannot open a project while there are unsaved changes");
+                const auto path = std::filesystem::u8path (args.at ("path").get<std::string>());
+                if (path.empty() || path.is_relative()) return Result::fail ("Project path must be absolute");
+                if (auto r = action (path); r.failed()) return r;
+                result = "Opened project"; return Result::ok();
+            });
+    if (projectActions.save)
+        addAction ("save_project", "Save to the current location or a new location that does not exist.",
+            { { "path", ParameterType::string, "Optional new project folder", false } },
+            [&document, action = projectActions.save] (const Json& args, std::string& result)
+            {
+                std::optional<std::filesystem::path> path;
+                if (args.contains ("path"))
+                {
+                    auto p = std::filesystem::u8path (args.at ("path").get<std::string>());
+                    if (p.empty() || p.is_relative()) return Result::fail ("Project path must be absolute");
+                    if (document.getFolder() && p == *document.getFolder()) p.clear();
+                    else
+                    {
+                        auto effective = p;
+                        if (lowerAscii (effective.extension().string()) != ".aurora") effective += ".aurora";
+                        std::error_code ec;
+                        if (std::filesystem::exists (effective, ec) || ec)
+                            return Result::fail ("Refusing to overwrite an existing project path");
+                    }
+                    if (p) path = std::move (p);
+                }
+                if (auto r = action (path); r.failed()) return r;
+                result = "Saved project"; return Result::ok();
+            });
 
     //==============================================================================
     {

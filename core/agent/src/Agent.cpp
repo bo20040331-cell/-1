@@ -69,6 +69,10 @@ Result Agent::prepare (const Plan& plan, PendingChange& out) const
     if (plan.steps.size() > maxSteps)
         return Result::fail ("The plan has too many steps (at most " + std::to_string (maxSteps) + ")");
 
+    if (plan.steps.size() == 1)
+        if (const auto* tool = tools.find (plan.steps.front().tool); tool != nullptr && tool->spec.requiresApproval)
+            return prepareAction (plan.steps.front().tool, plan.steps.front().arguments, out);
+
     PendingChange change;
     change.plan = plan;
 
@@ -120,6 +124,22 @@ Result Agent::prepare (const Plan& plan, PendingChange& out) const
     return Result::ok();
 }
 
+Result Agent::prepareAction (const std::string& name, const Json& arguments, PendingChange& out) const
+{
+    if (bus.isInTransaction()) return Result::fail ("Another change is still in progress; try again when it is finished");
+    const auto* tool = tools.find (name);
+    if (tool == nullptr) return Result::fail ("Unknown tool \"" + name + "\"");
+    if (! tool->spec.requiresApproval) return Result::fail ("\"" + name + "\" is not an approved action");
+    if (auto r = ToolRegistry::checkArguments (tool->spec, arguments); r.failed()) return r;
+    PendingChange change;
+    change.plan.steps.push_back ({ name, arguments, {} });
+    change.plan.summary = name;
+    change.steps.push_back ({ describeCall (change.plan.steps.front()), false });
+    change.basedOn = bus.getHistoryPosition();
+    out = std::move (change);
+    return Result::ok();
+}
+
 ExecutionReport Agent::approve (PendingChange&& pending)
 {
     auto change = std::move (pending);
@@ -141,6 +161,24 @@ ExecutionReport Agent::approve (PendingChange&& pending)
     {
         report.error = "The project changed after the preview was made; make a new preview";
         return report;
+    }
+
+    if (change.plan.steps.size() == 1)
+    {
+        const auto* tool = tools.find (change.plan.steps.front().tool);
+        if (tool != nullptr && tool->spec.requiresApproval)
+        {
+            report.action = true;
+            std::string message;
+            if (auto r = tool->act (change.plan.steps.front().arguments, message); r.failed())
+                report.error = r.getError();
+            else
+            {
+                report.succeeded = true;
+                report.undoDescription = message;
+            }
+            return report;
+        }
     }
 
     // A single tool has an accurate command description already. Keep that

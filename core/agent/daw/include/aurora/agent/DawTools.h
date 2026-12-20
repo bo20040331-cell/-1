@@ -5,8 +5,20 @@
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/ProjectDocument.h"
 
+#include <filesystem>
+#include <functional>
+#include <optional>
+
 namespace aurora::agent
 {
+
+/** Desktop project lifecycle supplied by AppController; core tools stay UI independent. */
+struct ProjectActions
+{
+    std::function<core::Result()> createNew;
+    std::function<core::Result (const std::filesystem::path&)> open;
+    std::function<core::Result (const std::optional<std::filesystem::path>&)> save;
+};
 
 /** Registers the tools that read and change an AURORA project. Each modifying
     tool builds one of the existing commands (ProjectCommands.h,
@@ -18,12 +30,14 @@ namespace aurora::agent
       set_master_volume, add_track, delete_track, set_track_mute, set_track_solo,
       set_track_volume, set_track_pan, import_audio,
       add_midi_clip, add_notes, remove_notes, get_clip_notes.
+    undo, redo, export_wav, new_project, open_project and save_project are
+    approval-gated actions and do not create undoable Commands.
 
     Tracks are named by "track" (1 = top track, as in the Arrange view) or
     "track_name" (case-insensitive, must match exactly one track).
 
     The session and document must outlive the registry. Message thread only. */
-core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::ProjectDocument&);
+core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::ProjectDocument&, ProjectActions = {});
 
 /** The track a tool's arguments name, or a user-readable error. */
 core::Result resolveTrack (const engine::EditSession&, const Json& arguments, engine::TrackId& out);

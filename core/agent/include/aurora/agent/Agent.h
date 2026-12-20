@@ -69,6 +69,7 @@ struct ExecutionReport
     int failedStep = -1;                ///< 0-based, -1 if none
     std::size_t stepsApplied = 0;       ///< all steps on success, 0 after a failure (rolled back)
     std::string undoDescription;        ///< the undo step's name on success
+    bool action = false;                ///< approved action, not a CommandBus undo step
 };
 
 /** Runs AI plans through the Command API (AGENTS.md §6):
@@ -105,6 +106,9 @@ public:
 
     /** Runs a prepared change. The change is consumed either way. */
     ExecutionReport approve (PendingChange&&);
+
+    /** Prepare a single approved action. */
+    core::Result prepareAction (const std::string& tool, const Json& arguments, PendingChange& out) const;
 
     /** Undoes the last change approve() made, if nothing else was done after it. */
     core::Result undoLastChange();
