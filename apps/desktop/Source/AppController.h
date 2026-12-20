@@ -335,7 +335,8 @@ private:
     void importAudioWithChooser();
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
-    void togglePlayStop();
+    void togglePlayPause();
+    void stopTransport();
     void exportWavWithChooser();
     void importMidiWithChooser();
     void exportMidiWithChooser();
@@ -381,6 +382,8 @@ private:
     int recordingInput = 0;
     engine::TrackId recordingTargetTrack = 0;
     double recordingStartSeconds = 0.0;
+    double transportStartSeconds = 0.0;
+    bool recordingPaused = false;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
     engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)

@@ -88,7 +88,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
     auto& transport = view.getTransportBar();
-    transport.onPlayStopClicked = [this] { togglePlayStop(); };
+    transport.onPlayClicked = [this] { togglePlayPause(); };
+    transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
@@ -313,7 +314,7 @@ void AppController::refreshViews()
     auto& transport = view.getTransportBar();
     transport.setTempoText (project::formatTempo (s.tempoBpm));
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
-    shownAsPlaying = session.isPlaying();
+    shownAsPlaying = session.isPlaying() && ! session.isRecording();
     transport.setPlaying (shownAsPlaying);
     shownAsRecording = session.isRecording();
     transport.setRecording (shownAsRecording);
@@ -1897,7 +1898,10 @@ void AppController::updateRecordingFolder()
 core::Result AppController::toggleRecording()
 {
     if (session.isRecording())
+    {
+        recordingPaused = true;
         return finishRecording();
+    }
 
     endMasterVolumeDrag();
 
@@ -1913,17 +1917,22 @@ core::Result AppController::toggleRecording()
         recordingInput = 0;
 
     updateRecordingFolder();
+    if (! recordingPaused)
+        transportStartSeconds = session.getPositionSeconds();
     recordingStartSeconds = session.getPositionSeconds();
     if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
         recordingTargetTrack = 0;
-    if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
-        recordingTargetTrack = selectedClip->trackId;
+    if (! recordingPaused || recordingTargetTrack == 0)
+        if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
+            recordingTargetTrack = selectedClip->trackId;
     const auto result = session.startRecording (recordingInput);
     if (result.failed())
         recordingTargetTrack = 0;
     refreshViews();
+    if (result.wasOk())
+        recordingPaused = false;
     reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
-                              + "... (R or Space to stop)");
+                              + "... (R to pause)");
     return result;
 }
 
@@ -2422,26 +2431,43 @@ void AppController::exportMidiWithChooser()
     });
 }
 
-void AppController::togglePlayStop()
+void AppController::togglePlayPause()
 {
     if (session.isRecording())
     {
-        (void) finishRecording();   // Space while recording: stop and keep the take
+        view.showStatusMessage ("Use R to pause recording");
         return;
     }
 
     if (session.isPlaying())
     {
         session.stop();
-        view.showStatusMessage ("Stopped at " + formatPosition (session.getPositionSeconds()));
+        view.showStatusMessage ("Paused at " + formatPosition (session.getPositionSeconds()));
     }
     else
     {
-        session.playFromStartIfAtEnd();   // at the end: start again from the top
+        const auto end = session.getContentEndSeconds();
+        if (end > 0.0 && session.getPositionSeconds() >= end)
+            session.setPositionSeconds (0.0);
+        transportStartSeconds = session.getPositionSeconds();
+        session.play();
         view.showStatusMessage (session.getNumAudioTracks() == 0 ? "Playing (the project is empty: File > Import Audio adds a clip)"
                                                                  : "Playing");
     }
     refreshViews();
+}
+
+void AppController::stopTransport()
+{
+    if (session.isRecording())
+        (void) finishRecording();
+    else if (session.isPlaying())
+        session.stop();
+
+    recordingPaused = false;
+    session.setPositionSeconds (transportStartSeconds);
+    refreshViews();
+    view.showStatusMessage ("Stopped at " + formatPosition (transportStartSeconds));
 }
 
 void AppController::refreshPosition()
@@ -2845,7 +2871,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
         }
         case playStop:
-            info.setInfo (session.isPlaying() ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
+            info.setInfo (session.isPlaying() ? "Pause" : "Play", "Start or pause playback", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
             break;
         case recordToggle:
@@ -2855,6 +2881,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case goToStart:
             info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::returnKey, 0);
             break;
         case importAudio:
             info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
@@ -2995,7 +3022,7 @@ bool AppController::perform (const InvocationInfo& info)
 {
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
-    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayStop(); return true; }
+    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
     // while recording (Ctrl+S, Ctrl+Z, ...): finish that first so the action sees it.
@@ -3023,7 +3050,7 @@ bool AppController::perform (const InvocationInfo& info)
             return true;
         }
 
-        case playStop:      togglePlayStop(); return true;
+        case playStop:      togglePlayPause(); return true;
         case goToStart:
             session.setPositionSeconds (0.0);
             refreshPosition();
