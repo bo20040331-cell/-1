@@ -5,6 +5,7 @@
 
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
+#include "aurora/agent/HelpKnowledge.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -505,6 +506,23 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     stopThinking();
 
+    if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
+    {
+        if (cloudSettings.isUsable())
+            return askCloudModel (request, "Answering a DAW question");
+        agent::HelpAnswer answer;
+        if (agent::HelpKnowledge::answer (request.toStdString(), answer))
+            panel.showAnswer (request, juce::String::fromUTF8 (answer.answer.c_str()), juce::String::fromUTF8 (answer.suggestedCommand.c_str()));
+        else
+        {
+            juce::StringArray available;
+            for (const auto& topic : agent::HelpKnowledge::topics())
+                available.add (juce::String::fromUTF8 (topic.c_str()));
+            panel.showAnswer (request, juce::String::fromUTF8 ("我暂时找不到相关说明。你可以问：") + available.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 ("。"));
+        }
+        return core::Result::ok();
+    }
+
     agent::Plan plan;
     bool notUnderstood = false;
     auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan, notUnderstood);
@@ -848,7 +866,11 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
     if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
         project = nullptr;
 
-    const auto systemPrompt = agent::llm::buildSystemPrompt (aiTools, project);
+    const bool helpQuestion = agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question;
+    const auto systemPrompt = helpQuestion
+        ? std::string ("You are AURORA, a digital audio workstation assistant. Answer the user's DAW question clearly and concisely in the user's language. Explain steps, but never claim to have changed the project. Project summary (JSON; no audio or file paths): ")
+            + project.dump (-1, ' ', false, agent::Json::error_handler_t::replace)
+        : agent::llm::buildSystemPrompt (aiTools, project);
     const auto text = request.toStdString();
     const auto settings = cloudSettings;
     const auto url = cloudUrl;
@@ -866,7 +888,7 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
         agent::cloud::CloudAnswer answer;
         const auto result = agent::cloud::askForPlan (settings, systemPrompt, text, cancelFlag.get(), answer, url);
 
-        juce::MessageManager::callAsync ([this, alive, serial, result, answer, text]
+        juce::MessageManager::callAsync ([this, alive, serial, result, answer, text, helpQuestion]
         {
             if (alive.expired())
                 return;
@@ -881,6 +903,15 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
             aiThinkingCancel = nullptr;
             auto& p = view.getWorkspaces().getAssistantPanel();
             p.setThinking (false);
+
+            if (helpQuestion)
+            {
+                if (result.failed())
+                    p.showMessage ("Cloud model: " + juce::String::fromUTF8 (result.getError().c_str()), true);
+                else
+                    p.showAnswer (juce::String::fromUTF8 (text.c_str()), juce::String::fromUTF8 (answer.text.c_str()));
+                return;
+            }
 
             agent::Plan plan;
             auto r = result;

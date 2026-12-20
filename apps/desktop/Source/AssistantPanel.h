@@ -79,6 +79,8 @@ public:
 
     /** One line under the steps: a result (accent colour) or an error (red). */
     void showMessage (const juce::String&, bool isError);
+    void showAnswer (const juce::String& question, const juce::String& answer);
+    void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand);
     juce::String getMessage() const                        { return message.getText(); }
 
     void setUndoEnabled (bool);
@@ -89,12 +91,17 @@ public:
     /** The typed request (the smoke test types through this). */
     void setRequestText (const juce::String&);
     juce::String getRequestText() const                    { return input.getText(); }
+    void triggerSuggestedCommand()                          { if (answerCommandButton.onClick) answerCommandButton.onClick(); }   // synchronous, for the smoke test
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     void requestPreview();
+    void updateVisibility();   // simple view by default; settings only under 高级设置
+
+    juce::TextButton advancedButton;
+    bool advancedOpen = false;
 
     juce::Label title, hint, examples, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
@@ -108,8 +115,11 @@ private:
     juce::TextButton localModelButton;
     bool thinking = false;
     juce::TextEditor input;
-    juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
-                     undoButton { "Undo AI change" };
+    juce::TextEditor conversation;
+    juce::TextButton previewButton { juce::String::fromUTF8 ("发送") }, applyButton { juce::String::fromUTF8 ("确认执行") },
+                     cancelButton { juce::String::fromUTF8 ("取消") }, undoButton { juce::String::fromUTF8 ("撤销 AI 修改") },
+                     answerCommandButton { juce::String::fromUTF8 ("帮我做") };
+    juce::String answerCommand;
     AssistantPreview preview;
     juce::Rectangle<int> stepsArea;
 

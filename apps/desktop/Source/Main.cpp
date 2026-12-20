@@ -1011,6 +1011,16 @@ private:
                 check (commands.invokeDirectly (AppController::showAIStudio, false)
                          && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "AI Studio shown");
 
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么录音？")).wasOk()
+                         && panel.getMessage().contains (juce::String::fromUTF8 ("回答")) && ! panel.hasPreview()
+                         && editSession->getNumAudioTracks() == 0, "assistant answers a help question without changing the project");
+                check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
+                panel.triggerSuggestedCommand();
+                check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");
+                controller->cancelAiChange();
+                check (! panel.hasPreview() && editSession->getNumAudioTracks() == 1, "cancelled help action leaves project unchanged");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "remove the smoke test track");
                 panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
                 check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
                          && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun
