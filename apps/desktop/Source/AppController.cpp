@@ -1932,26 +1932,11 @@ core::Result AppController::toggleRecording()
         recordingTargetTrack = 0;
     if (! recordingPaused)
     {
-        recordingTargetTrack = 0;
-        for (const auto& track : session.getAudioTracks())
-            if (track.recordArmed && ! track.bus)
-            {
-                recordingTargetTrack = track.trackId;
-                break; // recording currently accepts one target
-            }
-        if (recordingTargetTrack == 0)
-        {
-            const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
-            for (const auto& track : session.getAudioTracks())
-                if (track.trackId == selectedTrack && ! track.bus)
-                {
-                    recordingTargetTrack = track.trackId;
-                    break;
-                }
-        }
-        if (recordingTargetTrack == 0)
-            if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
-                recordingTargetTrack = selectedClip->trackId;
+        const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+        const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId());
+        recordingTargetTrack = engine::chooseRecordingTargetTrack (
+            session.getAudioTracks(), selectedTrack, recordingTargetTrack,
+            selectedClip ? selectedClip->trackId : 0);
     }
     const auto result = session.startRecording (recordingInput, recordingTargetTrack);
     if (result.failed())

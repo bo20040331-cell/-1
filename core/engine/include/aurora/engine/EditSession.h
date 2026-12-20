@@ -60,6 +60,36 @@ struct AudioTrackInfo
     std::string instrumentPreset;     ///< Empty on non-instrument tracks; otherwise the selected built-in preset
 };
 
+/** Pick the track for a new recording using the UI's established priority.
+    Invalid ids and buses are ignored; if there is no explicit choice, use the
+    first recordable audio track so recording does not create a needless track. */
+inline TrackId chooseRecordingTargetTrack (const std::vector<AudioTrackInfo>& tracks,
+                                           TrackId selectedTrack, TrackId lastRecordingTrack,
+                                           TrackId selectedClipTrack) noexcept
+{
+    const auto available = [&tracks] (TrackId id) noexcept
+    {
+        for (const auto& track : tracks)
+            if (track.trackId == id)
+                return ! track.bus;
+        return false;
+    };
+
+    for (const auto& track : tracks)
+        if (track.recordArmed && ! track.bus)
+            return track.trackId;
+    if (available (selectedTrack))
+        return selectedTrack;
+    if (available (lastRecordingTrack))
+        return lastRecordingTrack;
+    if (available (selectedClipTrack))
+        return selectedClipTrack;
+    for (const auto& track : tracks)
+        if (! track.bus)
+            return track.trackId;
+    return 0;
+}
+
 /** Current output level of a track (or the master), for meters. */
 struct MeterLevel
 {

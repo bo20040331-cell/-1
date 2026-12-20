@@ -64,6 +64,32 @@ namespace
     }
 }
 
+TEST_CASE ("Recording target prefers armed, selected, last used, then existing tracks", "[engine][record]")
+{
+    using engine::AudioTrackInfo;
+    using engine::chooseRecordingTargetTrack;
+    std::vector<AudioTrackInfo> tracks (4);
+    tracks[0].trackId = 11;
+    tracks[1].trackId = 22;
+    tracks[2].trackId = 33;
+    tracks[3].trackId = 44;
+    tracks[3].bus = true;
+
+    CHECK (chooseRecordingTargetTrack (tracks, 0, 0, 0) == 11);
+    CHECK (chooseRecordingTargetTrack (tracks, 0, 22, 0) == 22);
+    CHECK (chooseRecordingTargetTrack (tracks, 0, 0, 33) == 33);
+    CHECK (chooseRecordingTargetTrack (tracks, 11, 22, 0) == 11);
+    CHECK (chooseRecordingTargetTrack (tracks, 0, 999, 0) == 11);
+    tracks[1].recordArmed = true;
+    CHECK (chooseRecordingTargetTrack (tracks, 11, 22, 0) == 22);
+    tracks[1].bus = true;
+    CHECK (chooseRecordingTargetTrack (tracks, 0, 22, 22) == 11);
+    std::vector<AudioTrackInfo> buses (1);
+    buses[0].trackId = 44;
+    buses[0].bus = true;
+    CHECK (chooseRecordingTargetTrack (buses, 0, 44, 0) == 0);
+}
+
 TEST_CASE ("Recording without an input fails and changes nothing", "[engine][record]")
 {
     TempFolder temp;

@@ -1288,6 +1288,8 @@ private:
                 check (commands.invokeDirectly (AppController::saveProject, false) && ! controller->isRecording()
                          && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
                          && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+                const auto savedRecordingClips = editSession->getAudioClips();
+                const auto savedRecordingTrack = savedRecordingClips.empty() ? engine::TrackId {} : savedRecordingClips.front().trackId;
 
                 // Ctrl+Z while recording: the take is added first, then that Undo removes it.
                 check (controller->toggleRecording().wasOk(), "record before Undo");
@@ -1295,8 +1297,12 @@ private:
                 check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
                          && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
                          && document->getCommandBus().canRedo(), "undo while recording removes the new take");
-                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 1
-                         && editSession->getAudioClips().size() == 3, "redo the take");
+                const auto redoResult = commands.invokeDirectly (AppController::redo, false);
+                const auto redoneTakeClips = editSession->getAudioClips();
+                check (redoResult && editSession->getNumAudioTracks() == 1 && redoneTakeClips.size() == 3
+                         && std::all_of (redoneTakeClips.begin(), redoneTakeClips.end(),
+                                         [savedRecordingTrack] (const auto& clip) { return clip.trackId == savedRecordingTrack; }),
+                       "redo the take");
 
                 // An AI change, then a recording: "Undo AI change" and Apply wait until it stops.
                 {
