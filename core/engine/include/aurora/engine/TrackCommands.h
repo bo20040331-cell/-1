@@ -93,12 +93,12 @@ private:
     TrackId trackId, destination, previous = 0;
 };
 
-/** Turns a track's mute or solo on or off.
-    Command names: "set_track_mute", "set_track_solo". */
+/** Turns a track's mute, solo or recording arm on or off.
+    Command names: "set_track_mute", "set_track_solo", "set_track_record_arm". */
 class SetTrackFlagCommand final : public commands::Command
 {
 public:
-    enum class Flag { mute, solo };
+    enum class Flag { mute, solo, recordArm };
 
     SetTrackFlagCommand (EditSession&, TrackId, Flag, bool on);
 

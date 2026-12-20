@@ -6,6 +6,7 @@
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/TrackCommands.h"
 #include "EngineTestHost.h"
 #include "aurora/project/ProjectCommands.h"
 #include "aurora/project/ProjectDocument.h"
@@ -333,6 +334,27 @@ TEST_CASE ("A saved project still opens after the folder is moved", "[engine][pr
     REQUIRE (session.getAudioClips().size() == 1);
     CHECK (engine::fileFromUtf8 (session.getAudioClips()[0].sourceFileUtf8) == moved.getChildFile ("audio/tone.wav"));
     CHECK (session.getMissingAudioFiles().empty());
+}
+
+TEST_CASE ("Track recording arm survives saving and reopening", "[engine][project][tracks]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto armedId = session.getAudioTracks()[1].trackId;
+    REQUIRE (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (
+        session, armedId, engine::SetTrackFlagCommand::Flag::recordArm, true)).wasOk());
+    const auto folder = temp.folder.getChildFile ("Armed.aurora");
+    REQUIRE (session.saveContent (toPath (folder)).wasOk());
+
+    engine::EditSession reopened (getHost());
+    REQUIRE (reopened.loadContent (toPath (folder), 2).wasOk());
+    const auto tracks = reopened.getAudioTracks();
+    REQUIRE (tracks.size() == 2);
+    CHECK_FALSE (tracks[0].recordArmed);
+    CHECK (tracks[1].recordArmed);
 }
 
 TEST_CASE ("Save As to a second folder copies the audio again", "[engine][project]")

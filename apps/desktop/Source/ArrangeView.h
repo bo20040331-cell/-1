@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -25,6 +25,7 @@ struct TimelineContent
         juce::String name;
         bool muted = false;
         bool solo = false;
+        bool recordArmed = false;
         bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
         juce::String instrumentPreset; ///< display name shown in the instrument selector
     };
@@ -115,6 +116,7 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    std::function<void (juce::uint64 trackId, bool armed)> onSetRecordArmed;
     std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
@@ -131,6 +133,8 @@ public:
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
+    /** Track selected by clicking its header, 0 when none. */
+    juce::uint64 getSelectedTrackId() const noexcept  { return selectedTrackId; }
     const std::vector<juce::uint64>& getSelectedClipIds() const noexcept { return selectedClipIds; }
     void setSelectedClipId (juce::uint64);
     void setSelectedClipIds (std::vector<juce::uint64>);
@@ -225,6 +229,7 @@ private:
     double playheadSeconds = 0.0;
     double recordingStartSeconds = -1.0;
     juce::uint64 selectedClipId = 0;
+    juce::uint64 selectedTrackId = 0;
     std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
@@ -240,3 +245,5 @@ private:
 };
 
 } // namespace aurora::desktop
+
+

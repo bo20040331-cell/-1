@@ -18,7 +18,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
 {
     auto sameTrack = [] (const Track& a, const Track& b)
     {
-        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
+        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo && a.recordArmed == b.recordArmed
             && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
@@ -114,7 +114,7 @@ class ArrangeView::TrackHeader final : public juce::Component
 public:
     explicit TrackHeader (ArrangeView& o) : owner (o)
     {
-        for (auto* b : { &muteButton, &soloButton, &automationButton, &deleteButton })
+        for (auto* b : { &muteButton, &soloButton, &armButton, &automationButton, &deleteButton })
         {
             setupButton (*b);
             addAndMakeVisible (*b);
@@ -123,6 +123,11 @@ public:
         automationButton.onClick = [this] { if (owner.onShowAutomation) owner.onShowAutomation (track.trackId); };
 
         muteButton.setTooltip ("Mute this track");
+        armButton.setTooltip ("Arm this track for recording");
+        armButton.setColour (juce::TextButton::buttonColourId, theme::panel);
+        armButton.setColour (juce::TextButton::buttonOnColourId, theme::panel);
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
+        armButton.onClick = [this] { if (owner.onSetRecordArmed) owner.onSetRecordArmed (track.trackId, ! track.recordArmed); };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
@@ -168,6 +173,10 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        armButton.setToggleState (t.recordArmed, juce::dontSendNotification);
+        armButton.setButtonText (t.recordArmed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
+        armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
         int presetId = 1;
         const auto preset = t.instrumentPreset.toLowerCase();
@@ -189,6 +198,11 @@ public:
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
         g.setColour (theme::trackColour (track.trackId));
         g.fillRect (0, 0, 4, getHeight() - 1);
+        if (owner.getSelectedTrackId() == track.trackId)
+        {
+            g.setColour (theme::accent);
+            g.drawRect (0, 0, getWidth(), getHeight(), 1);
+        }
 
         g.setColour (track.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
@@ -211,12 +225,20 @@ public:
         buttons.removeFromLeft (6);
         soloButton.setBounds (buttons.removeFromLeft (32));
         buttons.removeFromLeft (6);
+        armButton.setBounds (buttons.removeFromLeft (24));
+        buttons.removeFromLeft (4);
         automationButton.setBounds (buttons.removeFromLeft (32));
         deleteButton.setBounds (buttons.removeFromRight (28));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (! e.mods.isPopupMenu())
+        {
+            owner.selectedTrackId = track.trackId;
+            for (auto& header : owner.headers)
+                header->repaint();
+        }
         if (! e.mods.isPopupMenu())
             return;
 
@@ -231,7 +253,7 @@ public:
     }
 
     juce::ComboBox instrumentBox;
-    juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, armButton { "○" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
     ArrangeView& owner;
@@ -908,6 +930,8 @@ void ArrangeView::setContent (const TimelineContent& newContent)
         return;
 
     content = newContent;
+    if (std::none_of (content.tracks.begin(), content.tracks.end(), [this] (const auto& t) { return t.trackId == selectedTrackId; }))
+        selectedTrackId = 0;
 
     selectedClipIds.erase (std::remove_if (selectedClipIds.begin(), selectedClipIds.end(), [this] (auto id)
     {

@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <tuple>
+#include <utility>
 
 namespace aurora::engine
 {
@@ -131,8 +132,10 @@ struct EditSession::Impl
     std::shared_ptr<juce::File> recordingFolder = std::make_shared<juce::File> (
         juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("AURORA Recordings"));
 
-    /** The temporary track a recording goes to; 0 when not recording. */
+    /** The active recording target; invalid when not recording. */
     te::EditItemID recordTrackId;
+    bool recordTrackTemporary = false;
+    std::vector<ClipId> recordExistingClipIds;
     te::WaveInputDevice* recordInput = nullptr;
     double recordStartSeconds = -1.0;
 
@@ -164,6 +167,7 @@ struct EditSession::Impl
 namespace
 {
     const juce::Identifier instrumentPresetProperty ("auroraInstrumentPreset");
+    const juce::Identifier recordArmedProperty ("auroraRecordArmed");
 
     juce::File toFile (const std::filesystem::path& p)
     {
@@ -957,6 +961,7 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
         const bool instrument = ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
                              || ! t->pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
+                            (bool) t->state.getProperty (recordArmedProperty, false),
                             instrument,
                             vol != nullptr ? vol->getVolumeDb() : 0.0f,
                             vol != nullptr ? vol->getPan() : 0.0f,
@@ -1088,6 +1093,16 @@ Result EditSession::setTrackSolo (TrackId id, bool solo)
         return Result::fail ("The track no longer exists");
 
     track->setSolo (solo);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
+Result EditSession::setTrackRecordArmed (TrackId id, bool armed)
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+    track->state.setProperty (recordArmedProperty, armed, nullptr);
     impl->clearEngineUndoHistory();
     return Result::ok();
 }
@@ -2650,10 +2665,16 @@ bool EditSession::isRecording() const
     return impl->recordTrackId.isValid();
 }
 
-Result EditSession::startRecording (int inputIndex)
+Result EditSession::startRecording (int inputIndex, TrackId targetTrack)
 {
     if (isRecording())
         return Result::fail ("Already recording");
+    if (targetTrack != 0)
+    {
+        auto* target = findAudioTrack (*impl->edit, targetTrack);
+        if (target == nullptr || isBus (*target))
+            return Result::fail ("Choose an existing audio track to record on");
+    }
 
     stopNotePreview();   // a previewed note must not keep sounding into the recording
     auto& dm = impl->engine.getDeviceManager();
@@ -2671,7 +2692,12 @@ Result EditSession::startRecording (int inputIndex)
 
     auto& edit = *impl->edit;
     auto& transport = edit.getTransport();
+    // Tracktion's stop() may move the transport back to its start marker.
+    // Recording must begin at the playhead the user currently sees, including
+    // when starting another take after pausing a recording.
+    const auto requestedStart = transport.getPosition();
     transport.stop (false, false);
+    transport.setPosition (requestedStart);
     transport.ensureContextAllocated();
 
     auto* context = transport.getCurrentPlaybackContext();
@@ -2684,16 +2710,24 @@ Result EditSession::startRecording (int inputIndex)
     if (instance == nullptr)
         return Result::fail ("The audio input " + input->getName().toStdString() + " is not available");
 
-    auto track = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast()), nullptr);
+    te::AudioTrack::Ptr temporaryTrack;
+    te::AudioTrack* track = targetTrack == 0 ? nullptr : findAudioTrack (edit, targetTrack);
+    if (targetTrack != 0 && (track == nullptr || isBus (*track)))
+        return Result::fail ("Choose an existing audio track to record on");
     if (track == nullptr)
-        return Result::fail ("Could not create a track to record on");
-
-    track->setName ("Recording");
+    {
+        temporaryTrack = edit.insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getTopLevelTracks (edit).getLast()), nullptr);
+        if (temporaryTrack == nullptr)
+            return Result::fail ("Could not create a track to record on");
+        temporaryTrack->setName ("Recording");
+        track = temporaryTrack.get();
+    }
 
     auto cleanUp = [&]
     {
         (void) instance->removeTarget (track->itemID, nullptr);
-        edit.deleteTrack (track.get());
+        if (temporaryTrack != nullptr)
+            edit.deleteTrack (temporaryTrack.get());
         impl->clearEngineUndoHistory();
     };
 
@@ -2705,6 +2739,11 @@ Result EditSession::startRecording (int inputIndex)
 
     instance->setRecordingEnabled (track->itemID, true);
     impl->recordTrackId = track->itemID;
+    impl->recordTrackTemporary = temporaryTrack != nullptr;
+    impl->recordExistingClipIds.clear();
+    if (! impl->recordTrackTemporary)
+        for (auto* clip : track->getClips())
+            impl->recordExistingClipIds.push_back (clip->itemID.getRawID());
     impl->recordInput = input;
 
     transport.record (false, false);
@@ -2712,6 +2751,8 @@ Result EditSession::startRecording (int inputIndex)
     if (! transport.isRecording())
     {
         impl->recordTrackId = {};
+        impl->recordTrackTemporary = false;
+        impl->recordExistingClipIds.clear();
         impl->recordInput = nullptr;
         cleanUp();
         return Result::fail ("Recording could not start (is the audio device running?)");
@@ -2734,10 +2775,16 @@ std::vector<RecordedTake> EditSession::stopRecording()
         return takes;
 
     auto& edit = *impl->edit;
-    edit.getTransport().stop (false, true);   // finishes the files and adds their clips
+    auto& transport = edit.getTransport();
+    const auto recordingStart = impl->recordStartSeconds;
+    transport.stop (false, true);   // finishes the files and adds their clips
 
     const auto trackId = impl->recordTrackId;
     impl->recordTrackId = {};
+    const bool temporaryTrack = impl->recordTrackTemporary;
+    impl->recordTrackTemporary = false;
+    const auto existingClipIds = std::move (impl->recordExistingClipIds);
+    impl->recordExistingClipIds.clear();
 
     if (auto* context = edit.getTransport().getCurrentPlaybackContext())
         for (auto* i : context->getAllInputs())
@@ -2752,16 +2799,39 @@ std::vector<RecordedTake> EditSession::stopRecording()
             }
 
     impl->recordInput = nullptr;
+    auto recordingEnd = recordingStart;
 
     if (auto* track = dynamic_cast<te::AudioTrack*> (te::findTrackForID (edit, trackId)))
     {
+        std::vector<ClipId> recordedClipIds;
         for (auto* clip : track->getClips())
+        {
+            if (std::find (existingClipIds.begin(), existingClipIds.end(), clip->itemID.getRawID()) != existingClipIds.end())
+                continue;
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
                 if (const auto f = wave->getSourceFileReference().getFile(); f.existsAsFile())
+                {
                     takes.push_back ({ f, wave->getPosition().getStart().inSeconds() });
+                    recordedClipIds.push_back (wave->itemID.getRawID());
+                    juce::AudioFormatManager formats;
+                    formats.registerBasicFormats();
+                    if (auto reader = std::unique_ptr<juce::AudioFormatReader> (formats.createReaderFor (f)))
+                        recordingEnd = std::max (recordingEnd, takes.back().startSeconds
+                            + static_cast<double> (reader->lengthInSamples) / reader->sampleRate);
+                }
+        }
 
-        edit.deleteTrack (track);
+        if (! temporaryTrack)
+            for (const auto clipId : recordedClipIds)
+                (void) removeClip (clipId); // AppController re-adds takes through undoable import commands.
+
+        if (temporaryTrack)
+            edit.deleteTrack (track);
     }
+
+    // Transport::stop can return its position to the start marker. The WAV
+    // length is authoritative, so place the playhead at the end of this take.
+    transport.setPosition (te::TimePosition::fromSeconds (recordingEnd));
 
     impl->clearEngineUndoHistory();
     return takes;
