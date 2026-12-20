@@ -2710,7 +2710,7 @@ Result EditSession::startRecording (int inputIndex, TrackId targetTrack)
     if (instance == nullptr)
         return Result::fail ("The audio input " + input->getName().toStdString() + " is not available");
 
-    std::unique_ptr<te::AudioTrack> temporaryTrack;
+    te::AudioTrack::Ptr temporaryTrack;
     te::AudioTrack* track = targetTrack == 0 ? nullptr : findAudioTrack (edit, targetTrack);
     if (targetTrack != 0 && (track == nullptr || isBus (*track)))
         return Result::fail ("Choose an existing audio track to record on");
