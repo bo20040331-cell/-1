@@ -197,9 +197,13 @@ TEST_CASE ("WAV action rejects unsafe target paths before rendering", "[engine][
     CHECK (call ("relative.wav", root.string()).failed());
     CHECK (call ((root / "outside.wav").string(), (root / "missing-aurora-export-dir").string()).failed());
     CHECK (call ((root / "wrong.mp3").string(), root.string()).failed());
-    auto existing = juce::File::createTempFile ("aurora-existing.wav");
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    auto existing = temp.folder.getChildFile ("aurora-existing.wav");
+    REQUIRE (existing.replaceWithText ("keep this original WAV placeholder"));
     REQUIRE (existing.existsAsFile());
-    CHECK (call (existing.getFullPathName().toStdString(), root.string()).failed());
+    CHECK (call (existing.getFullPathName().toStdString(), temp.folder.getFullPathName().toStdString()).failed());
+    CHECK (existing.loadFileAsString() == "keep this original WAV placeholder");
     if (const auto* systemRoot = std::getenv ("SystemRoot"); systemRoot != nullptr)
         CHECK (call ((std::filesystem::path (systemRoot) / "aurora-rejected.wav").string(), systemRoot).failed());
 }
