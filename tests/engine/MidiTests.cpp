@@ -309,7 +309,8 @@ TEST_CASE ("Notes on an instrument track make sound at their pitch, only while t
 
     // A4 (440 Hz) for beats 2-4, i.e. 1 s to 2 s at 120 BPM.
     REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { note (69, 2.0, 2.0) })).wasOk());
-    CHECK (session.measureOutputPeak (1.2, 1.8) > 0.05f);
+    // The default Piano patch decays like a piano, so look just after the onset.
+    CHECK (session.measureOutputPeak (1.05, 1.8) > 0.05f);
     CHECK (session.measureOutputPeak (0.0, 0.9) < 0.001f);   // before the note
     CHECK (session.measureOutputPeak (2.6, 3.8) < 0.001f);   // after it has faded out
 
@@ -381,7 +382,9 @@ TEST_CASE ("Built-in instruments sound different and SetInstrumentCommand restor
     CHECK (renderedRms (session, temp.folder.getChildFile ("piano-restored.wav"), 1.0, 1.2)
            == Approx (pianoLate).margin (0.001));
     const auto restoredPianoFile = temp.folder.getChildFile ("piano-restored.wav");
-    CHECK (fileSpectralCentroid (restoredPianoFile, 0.05) == Approx (pianoCentroid).margin (1.0));
+    // 4OSC starts its oscillators at random phases, so the centroid of one
+    // window varies by a few percent between renders; presets differ by >40 %.
+    CHECK (fileSpectralCentroid (restoredPianoFile, 0.05) == Approx (pianoCentroid).epsilon (0.1));
     for (std::size_t i = 0; i < presets.size(); ++i)
         REQUIRE (bus.redo().wasOk());
     CHECK (session.getAudioTracks()[0].instrumentPreset == "Pluck");
@@ -402,7 +405,7 @@ TEST_CASE ("Built-in instruments sound different and SetInstrumentCommand restor
     CHECK (renderedRms (session, temp.folder.getChildFile ("pluck-after-open.wav"), 1.0, 1.2)
            == Approx (pluckLate).margin (0.001));
     CHECK (fileSpectralCentroid (temp.folder.getChildFile ("pluck-after-open.wav"), 0.05)
-           == Approx (pluckCentroid).margin (1.0));
+           == Approx (pluckCentroid).epsilon (0.1));
     document.setContent (nullptr);
 }
 

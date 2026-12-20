@@ -554,6 +554,14 @@ namespace
         also without a running message loop (tests, smoke test). */
     void refreshAutomationStreams (te::Edit& edit)
     {
+        // The same holds for a Sampler's playable sound list (built-in Drum Kit):
+        // Tracktion builds it in an async update after its state changes.
+        // AsyncUpdater is a private base of SamplerPlugin; a C-style cast is the
+        // one standard way to reach it without changing Tracktion's source.
+        for (auto* track : te::getAudioTracks (edit))
+            for (auto* sampler : track->pluginList.getPluginsOfType<te::SamplerPlugin>())
+                ((juce::AsyncUpdater*) sampler)->handleUpdateNowIfNeeded();
+
         for (auto* track : te::getAudioTracks (edit))
             for (auto* plugin : track->pluginList)
                 for (auto* param : plugin->getAutomatableParameters())
@@ -1196,8 +1204,7 @@ namespace
             case InstrumentPreset::piano:
                 values = { 0.008f, 0.38f, 0.06f, 0.18f, filterNoteForHz (11500.0f), 8.0f, 0.12f, 0.00f, 0.00f };
                 waves = { te::Oscillator::sine, te::Oscillator::sine, te::Oscillator::none, te::Oscillator::none };
-                // Keep the fundamental dominant so pitch metering remains
-                // stable, while giving the default patch enough output level.
+                // Fundamental dominant: a clear pitch, and loud enough by default.
                 oscillatorLevels = { 4.0f, -36.0f, -100.0f, -100.0f };
                 oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
                 useReverb = true;
@@ -1287,9 +1294,7 @@ namespace
 
         for (const auto& sample : samples)
         {
-            // Tracktion's final addSound argument is the sound gain. A zero
-            // gain leaves the mapped samples present but completely silent.
-            const auto error = sampler->addSound (sample.file.getFullPathName(), sample.name, 0.0, sample.seconds, 1.0f);
+            const auto error = sampler->addSound (sample.file.getFullPathName(), sample.name, 0.0, sample.seconds, 0.0f);  // gain in dB
             if (error.isNotEmpty())
                 return Result::fail ("Could not add a built-in drum sound: " + error.toStdString());
 
@@ -1298,6 +1303,8 @@ namespace
             sampler->setSoundOpenEnded (soundIndex, true);  // drum hits ring out after MIDI note-off
         }
         static_cast<te::Plugin&> (*sampler).flushPluginStateToValueTree();
+        // Build the playable sound list now (see refreshAutomationStreams).
+        ((juce::AsyncUpdater*) sampler)->handleUpdateNowIfNeeded();
         return Result::ok();
     }
 
@@ -1796,6 +1803,7 @@ float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
         return 0.0f;
 
     auto& edit = *impl->edit;
+    refreshAutomationStreams (edit);
     juce::BigInteger allTracks;
     allTracks.setRange (0, te::getAllTracks (edit).size(), true);
 
@@ -2476,6 +2484,7 @@ Result EditSession::exportWav (const juce::File& target, const ExportOptions& op
     stop();   // the render takes over the Edit's playback graph
 
     auto& edit = *impl->edit;
+    refreshAutomationStreams (edit);
     const auto temp = target.getSiblingFile (target.getFileNameWithoutExtension() + ".aurora-export.tmp.wav");
     temp.deleteFile();
 
