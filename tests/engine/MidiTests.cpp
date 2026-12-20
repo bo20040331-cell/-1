@@ -16,6 +16,10 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <juce_dsp/juce_dsp.h>
+
+#include <array>
+#include <vector>
 
 using namespace aurora;
 using Catch::Approx;
@@ -76,6 +80,82 @@ namespace
 
         return crossings / 2.0 / (to - from);
     }
+
+    double renderedRms (engine::EditSession& s, const juce::File& wavFile, double from, double to)
+    {
+        REQUIRE (s.exportWav (wavFile, { 44100.0, 24 }).wasOk());
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (wavFile.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+        const auto first = (juce::int64) (from * reader->sampleRate);
+        const auto count = (int) ((to - from) * reader->sampleRate);
+        juce::AudioBuffer<float> buffer (2, count);
+        REQUIRE (reader->read (&buffer, 0, count, first, true, true));
+        double sum = 0.0;
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            for (int i = 0; i < count; ++i)
+                sum += buffer.getSample (channel, i) * buffer.getSample (channel, i);
+        return std::sqrt (sum / (count * buffer.getNumChannels()));
+    }
+
+    double fileSpectralCentroid (const juce::File& wavFile, double from)
+    {
+        constexpr int fftOrder = 11;
+        constexpr int fftSize = 1 << fftOrder;
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (wavFile.createInputStream().release(), true));
+        REQUIRE (reader != nullptr);
+
+        const auto first = (juce::int64) (from * reader->sampleRate);
+        juce::AudioBuffer<float> audio (2, fftSize);
+        REQUIRE (reader->read (&audio, 0, fftSize, first, true, true));
+        std::vector<float> spectrum ((std::size_t) fftSize * 2, 0.0f);
+        for (int i = 0; i < fftSize; ++i)
+        {
+            const auto window = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / (fftSize - 1));
+            spectrum[(std::size_t) i] = audio.getSample (0, i) * window;
+        }
+
+        juce::dsp::FFT fft (fftOrder);
+        fft.performFrequencyOnlyForwardTransform (spectrum.data());
+
+        double weightedMagnitude = 0.0, magnitudeSum = 0.0;
+        for (int bin = 1; bin < fftSize / 2; ++bin)
+        {
+            const auto magnitude = spectrum[(std::size_t) bin];
+            weightedMagnitude += (bin * reader->sampleRate / fftSize) * magnitude;
+            magnitudeSum += magnitude;
+        }
+
+        REQUIRE (magnitudeSum > 0.0);
+        return weightedMagnitude / magnitudeSum;
+    }
+
+    class BuiltInDrumCacheHold
+    {
+    public:
+        BuiltInDrumCacheHold()
+            : source (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                          .getChildFile ("AURORA").getChildFile ("BuiltInDrums-v1")),
+              held (source.getSiblingFile ("BuiltInDrums-v1-held-for-project-test"))
+        {}
+
+        ~BuiltInDrumCacheHold()
+        {
+            if (moved)
+                held.moveFileTo (source);
+        }
+
+        bool moveAside()
+        {
+            moved = ! held.exists() && source.moveFileTo (held);
+            return moved;
+        }
+
+    private:
+        juce::File source, held;
+        bool moved = false;
+    };
 }
 
 TEST_CASE ("Add Instrument Track adds a track with the built-in synth; undo and redo keep its id", "[engine][midi][commands]")
@@ -100,6 +180,19 @@ TEST_CASE ("Add Instrument Track adds a track with the built-in synth; undo and 
     REQUIRE (bus.redo().wasOk());
     CHECK (session.getTrackIndex (instrument) == 1);
     CHECK (session.isInstrumentTrack (instrument));
+}
+
+TEST_CASE ("Built-in instrument display names and command ids parse", "[engine][midi]")
+{
+    CHECK (engine::parseInstrumentPreset ("Piano") == engine::InstrumentPreset::piano);
+    CHECK (engine::parseInstrumentPreset ("Electric Piano") == engine::InstrumentPreset::electricPiano);
+    CHECK (engine::parseInstrumentPreset ("Bass") == engine::InstrumentPreset::bass);
+    CHECK (engine::parseInstrumentPreset ("Pad") == engine::InstrumentPreset::pad);
+    CHECK (engine::parseInstrumentPreset ("Lead") == engine::InstrumentPreset::lead);
+    CHECK (engine::parseInstrumentPreset ("Pluck") == engine::InstrumentPreset::pluck);
+    CHECK (engine::parseInstrumentPreset ("Drum Kit") == engine::InstrumentPreset::drumKit);
+    CHECK (engine::parseInstrumentPreset ("drum_kit") == engine::InstrumentPreset::drumKit);
+    CHECK_FALSE (engine::parseInstrumentPreset ("organ").has_value());
 }
 
 TEST_CASE ("MIDI clips only go on instrument tracks, at valid beats", "[engine][midi][commands]")
@@ -236,6 +329,145 @@ TEST_CASE ("Notes on an instrument track make sound at their pitch, only while t
     REQUIRE (bus.undo().wasOk());
     CHECK (notesOf (session, clip).empty());
     CHECK (session.measureOutputPeak (1.2, 1.8) < 0.001f);
+}
+
+TEST_CASE ("Built-in instruments sound different and SetInstrumentCommand restores the prior sound", "[engine][midi][render][commands]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 4.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip,
+                          std::vector { note (69, 0.0, 4.0) })).wasOk());
+
+    REQUIRE (session.getAudioTracks()[0].instrumentPreset == "Piano");
+    const auto pianoFile = temp.folder.getChildFile ("piano.wav");
+    const auto pianoEarly = renderedRms (session, pianoFile, 0.05, 0.25);
+    const auto pianoLate = renderedRms (session, pianoFile, 1.0, 1.2);
+    const auto pianoCentroid = fileSpectralCentroid (pianoFile, 0.05);
+    CHECK (pianoEarly > 0.01);
+
+    const std::array presets { engine::InstrumentPreset::electricPiano, engine::InstrumentPreset::bass,
+                               engine::InstrumentPreset::pad, engine::InstrumentPreset::lead,
+                               engine::InstrumentPreset::pluck };
+    std::vector<std::pair<double, double>> envelopes { { pianoEarly, pianoLate } };
+    std::vector<double> centroids { pianoCentroid };
+    int renderNumber = 0;
+    for (const auto preset : presets)
+    {
+        REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset)).wasOk());
+        const auto file = temp.folder.getChildFile ("preset-" + juce::String (++renderNumber) + ".wav");
+        const auto early = renderedRms (session, file, 0.05, 0.25);
+        const auto late = renderedRms (session, file, 1.0, 1.2);
+        CHECK (std::max (early, late) > 0.01);
+        envelopes.emplace_back (early, late);
+        centroids.push_back (fileSpectralCentroid (file, 0.05));
+    }
+
+    for (std::size_t i = 0; i < envelopes.size(); ++i)
+        for (std::size_t j = i + 1; j < envelopes.size(); ++j)
+            CHECK ((std::abs (envelopes[i].first - envelopes[j].first) > 0.001
+                    || std::abs (envelopes[i].second - envelopes[j].second) > 0.001));
+    CHECK (centroids[4] > pianoCentroid * 1.4);   // Saw-based Lead has more upper harmonics than the Piano patch.
+
+    // The final preset is Pluck; undoing every switch restores the original
+    // 4OSC state and the same rendered envelope as the captured Piano.
+    for (std::size_t i = 0; i < presets.size(); ++i)
+        REQUIRE (bus.undo().wasOk());
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Piano");
+    CHECK (renderedRms (session, temp.folder.getChildFile ("piano-restored.wav"), 0.05, 0.25)
+           == Approx (pianoEarly).margin (0.001));
+    CHECK (renderedRms (session, temp.folder.getChildFile ("piano-restored.wav"), 1.0, 1.2)
+           == Approx (pianoLate).margin (0.001));
+    const auto restoredPianoFile = temp.folder.getChildFile ("piano-restored.wav");
+    CHECK (fileSpectralCentroid (restoredPianoFile, 0.05) == Approx (pianoCentroid).margin (1.0));
+    for (std::size_t i = 0; i < presets.size(); ++i)
+        REQUIRE (bus.redo().wasOk());
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Pluck");
+
+    const auto pluckEarly = renderedRms (session, temp.folder.getChildFile ("pluck-before-save.wav"), 0.05, 0.25);
+    const auto pluckLate = renderedRms (session, temp.folder.getChildFile ("pluck-before-save.wav"), 1.0, 1.2);
+    const auto pluckCentroid = fileSpectralCentroid (temp.folder.getChildFile ("pluck-before-save.wav"), 0.05);
+    const auto projectFolder = temp.folder.getChildFile ("Pluck.aurora");
+    project::ProjectDocument document;
+    document.setContent (&session);
+    REQUIRE (document.saveAs (toPath (projectFolder)).wasOk());
+    document.createNew();
+    REQUIRE (document.open (toPath (projectFolder)).wasOk());
+    REQUIRE (session.getAudioTracks().size() == 1);
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Pluck");
+    CHECK (renderedRms (session, temp.folder.getChildFile ("pluck-after-open.wav"), 0.05, 0.25)
+           == Approx (pluckEarly).margin (0.001));
+    CHECK (renderedRms (session, temp.folder.getChildFile ("pluck-after-open.wav"), 1.0, 1.2)
+           == Approx (pluckLate).margin (0.001));
+    CHECK (fileSpectralCentroid (temp.folder.getChildFile ("pluck-after-open.wav"), 0.05)
+           == Approx (pluckCentroid).margin (1.0));
+    document.setContent (nullptr);
+}
+
+TEST_CASE ("Drum Kit maps all built-in GM keys and keeps its samples portable across save/open", "[engine][midi][render][project]")
+{
+    TempFolder temp;
+    const auto projectFolder = temp.folder.getChildFile ("Drums.aurora");
+    engine::EditSession session (getHost());
+    project::ProjectDocument document;
+    document.setContent (&session);
+
+    auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+    auto* addRaw = add.get();
+    REQUIRE (document.execute (std::move (add)).wasOk());
+    REQUIRE (document.execute (std::make_unique<engine::SetInstrumentCommand> (
+        session, addRaw->getTrackId(), engine::InstrumentPreset::drumKit)).wasOk());
+    REQUIRE (document.getCommandBus().undo().wasOk());
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Piano");
+    REQUIRE (document.getCommandBus().redo().wasOk());
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Drum Kit");
+    const auto clip = createClip (session, document.getCommandBus(), addRaw->getTrackId(), 0.0, 4.0);
+    REQUIRE (document.execute (std::make_unique<engine::AddNotesCommand> (session, clip,
+                          std::vector { note (36, 0.0, 0.25), note (38, 0.8, 0.25), note (42, 1.6, 0.25),
+                                        note (46, 2.4, 0.25), note (49, 3.2, 0.25) })).wasOk());
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Drum Kit");
+
+    const auto drumWav = temp.folder.getChildFile ("drums.wav");
+    const auto kickCrossings = renderedFrequency (session, drumWav, 0.01, 0.09);
+    const auto snareCrossings = renderedFrequency (session, drumWav, 0.41, 0.49);
+    const auto closedHatCrossings = renderedFrequency (session, drumWav, 0.81, 0.89);
+    const auto openHatCrossings = renderedFrequency (session, drumWav, 1.21, 1.29);
+    const auto crashCrossings = renderedFrequency (session, drumWav, 1.61, 1.69);
+    CHECK (kickCrossings > 0.0);
+    CHECK (snareCrossings > 0.0);
+    CHECK (closedHatCrossings > kickCrossings * 2.0);
+    CHECK (openHatCrossings > 0.0);
+    CHECK (crashCrossings > 0.0);
+    CHECK (std::abs (snareCrossings - closedHatCrossings) > 1.0);
+    CHECK (std::abs (openHatCrossings - crashCrossings) > 1.0);
+    for (const auto start : { 0.0, 0.4, 0.8, 1.2, 1.6 })
+        CHECK (renderedRms (session, drumWav, start + 0.01, start + 0.09) > 0.005);
+
+    REQUIRE (document.saveAs (toPath (projectFolder)).wasOk());
+    const auto audioFolder = projectFolder.getChildFile ("audio");
+    const auto bundledSamples = audioFolder.findChildFiles (juce::File::findFiles, false, "*.wav");
+    REQUIRE (bundledSamples.size() == 5);
+    const auto editState = projectFolder.getChildFile ("edit.tracktionedit").loadFileAsString();
+    CHECK ((editState.contains ("audio/36.wav") || editState.contains ("audio\\36.wav")));
+    CHECK_FALSE (editState.contains ("BuiltInDrums-v1"));
+
+    document.createNew();
+    BuiltInDrumCacheHold drumCache;
+    REQUIRE (drumCache.moveAside());
+    REQUIRE (document.open (toPath (projectFolder)).wasOk());
+    REQUIRE (session.getAudioTracks().size() == 1);
+    CHECK (session.getAudioTracks()[0].instrumentPreset == "Drum Kit");
+    CHECK (session.getMissingAudioFiles().empty());
+    CHECK (session.measureOutputPeak (0.01, 0.09) > 0.01f);
+
+    const auto kickAsset = audioFolder.getChildFile ("36.wav");
+    const auto hiddenKickAsset = audioFolder.getChildFile ("36.wav.missing");
+    REQUIRE (kickAsset.moveFileTo (hiddenKickAsset));
+    CHECK (session.getMissingAudioFiles().size() == 1);
+    REQUIRE (hiddenKickAsset.moveFileTo (kickAsset));
+    document.setContent (nullptr);
 }
 
 TEST_CASE ("MIDI clips move, trim, split and delete with the clip commands", "[engine][midi][commands]")
@@ -477,10 +709,10 @@ TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][fi
     TempFolder temp;
     const auto file = temp.folder.getChildFile ("song.mid");
 
-    // Two tracks at 480 ticks per quarter: a melody and a bass line.
+    // Tracks at 480 ticks per quarter, including a General MIDI drum channel.
     juce::MidiFile midi;
     midi.setTicksPerQuarterNote (480);
-    juce::MidiMessageSequence melody, bass, empty;
+    juce::MidiMessageSequence melody, bass, drums, empty;
     melody.addEvent (juce::MidiMessage::textMetaEvent (3, "Melody"), 0);
     melody.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 90), 0);
     melody.addEvent (juce::MidiMessage::noteOff (1, 72), 240);
@@ -488,9 +720,12 @@ TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][fi
     melody.addEvent (juce::MidiMessage::noteOff (1, 74), 1440);
     bass.addEvent (juce::MidiMessage::noteOn (2, 36, (juce::uint8) 127), 960);
     bass.addEvent (juce::MidiMessage::noteOff (2, 36), 2880);
+    drums.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0);
+    drums.addEvent (juce::MidiMessage::noteOff (10, 36), 240);
     midi.addTrack (empty);   // a conductor track without notes is skipped
     midi.addTrack (melody);
     midi.addTrack (bass);
+    midi.addTrack (drums);
     {
         juce::FileOutputStream out (file);
         REQUIRE (out.openedOk());
@@ -499,13 +734,18 @@ TEST_CASE ("A MIDI file is read as tracks of notes in beats", "[engine][midi][fi
 
     std::vector<engine::MidiFileTrack> tracks;
     REQUIRE (engine::readMidiFile (file, tracks).wasOk());
-    REQUIRE (tracks.size() == 2);
+    REQUIRE (tracks.size() == 3);
     CHECK (tracks[0].name == "Melody");
+    CHECK (tracks[0].channel == 1);
     REQUIRE (tracks[0].notes.size() == 2);
     CHECK (tracks[0].notes[0] == note (72, 0.0, 0.5, 90));
     CHECK (tracks[0].notes[1] == note (74, 1.0, 2.0, 64));
     REQUIRE (tracks[1].notes.size() == 1);
     CHECK (tracks[1].notes[0] == note (36, 2.0, 4.0, 127));
+    CHECK (tracks[1].channel == 2);
+    REQUIRE (tracks[2].notes.size() == 1);
+    CHECK (tracks[2].notes[0] == note (36, 0.0, 0.5, 110));
+    CHECK (tracks[2].channel == 10);
 
     // Not a MIDI file, or no notes: refused.
     const auto text = temp.folder.getChildFile ("notes.mid");
@@ -522,12 +762,17 @@ TEST_CASE ("Exported MIDI has each instrument track's played notes at their proj
     const auto lead = addInstrumentTrack (session, bus);
     REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());   // audio track: not exported
     const auto pad = addInstrumentTrack (session, bus);
+    const auto drums = addInstrumentTrack (session, bus);
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentCommand> (
+        session, drums, engine::InstrumentPreset::drumKit)).wasOk());
 
     const auto leadClip = createClip (session, bus, lead, 4.0, 4.0);
     REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, leadClip,
                           std::vector { note (60, 0.0, 1.0, 80), note (64, 3.5, 2.0, 70), note (67, 5.0, 1.0) })).wasOk());
     const auto padClip = createClip (session, bus, pad, 0.0, 2.0);
     REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, padClip, std::vector { note (48, 0.5, 1.0, 50) })).wasOk());
+    const auto drumClip = createClip (session, bus, drums, 0.0, 2.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, drumClip, std::vector { note (36, 0.0, 0.25, 100) })).wasOk());
 
     const auto target = temp.folder.getChildFile ("out.mid");
     CHECK (engine::writeMidiFile (session, target, 0.0, 4, 4).failed());
@@ -536,13 +781,17 @@ TEST_CASE ("Exported MIDI has each instrument track's played notes at their proj
 
     std::vector<engine::MidiFileTrack> tracks;
     REQUIRE (engine::readMidiFile (target, tracks).wasOk());
-    REQUIRE (tracks.size() == 2);
+    REQUIRE (tracks.size() == 3);
     CHECK (tracks[0].name == "Track 1");
     REQUIRE (tracks[0].notes.size() == 2);                    // the note after the clip's end is not played
     CHECK (tracks[0].notes[0] == note (60, 4.0, 1.0, 80));    // clip at beat 4
     CHECK (tracks[0].notes[1] == note (64, 7.5, 0.5, 70));    // cut at the clip's end (beat 8)
     CHECK (tracks[1].name == "Track 3");
     CHECK (tracks[1].notes == std::vector { note (48, 0.5, 1.0, 50) });
+    CHECK (tracks[1].channel == 1);
+    CHECK (tracks[2].name == "Track 4");
+    CHECK (tracks[2].notes == std::vector { note (36, 0.0, 0.25, 100) });
+    CHECK (tracks[2].channel == 10);
 
     // Read back into a new project through the normal commands: it sounds the same.
     engine::EditSession other (getHost());
@@ -550,6 +799,9 @@ TEST_CASE ("Exported MIDI has each instrument track's played notes at their proj
     for (const auto& t : tracks)
     {
         const auto track = addInstrumentTrack (other, otherBus);
+        if (t.channel == 10)
+            REQUIRE (otherBus.execute (std::make_unique<engine::SetInstrumentCommand> (
+                other, track, engine::InstrumentPreset::drumKit)).wasOk());
         const auto clip = createClip (other, otherBus, track, 0.0, 8.0);
         REQUIRE (otherBus.execute (std::make_unique<engine::AddNotesCommand> (other, clip, t.notes)).wasOk());
     }

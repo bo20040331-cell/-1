@@ -143,7 +143,10 @@ ExecutionReport Agent::approve (PendingChange&& pending)
         return report;
     }
 
-    const auto description = "AI: " + change.plan.summary;
+    // A single tool has an accurate command description already. Keep that
+    // description in undo history; grouped proposals retain their AI summary.
+    const auto description = change.steps.size() == 1 ? change.steps.front().text
+                                                       : "AI: " + change.plan.summary;
 
     if (auto r = bus.beginTransaction (description); r.failed())
     {

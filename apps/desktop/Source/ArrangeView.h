@@ -26,6 +26,7 @@ struct TimelineContent
         bool muted = false;
         bool solo = false;
         bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
+        juce::String instrumentPreset; ///< display name shown in the instrument selector
     };
 
     /** A note drawn inside a MIDI clip (pitch, and beats from the content start). */
@@ -108,6 +109,7 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
     /** The user clicked the ruler or an empty part of a lane at this time. */
