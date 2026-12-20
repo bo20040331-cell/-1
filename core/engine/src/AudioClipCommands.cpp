@@ -246,4 +246,138 @@ void DeleteClipCommand::revert()
     (void) session.restoreClip (deleted);
 }
 
+//==============================================================================
+DuplicateClipCommand::DuplicateClipCommand (EditSession& s, EditItemSnapshot original, TrackId track,
+                                            double start, std::string why)
+    : session (s), source (std::move (original)), targetTrack (track), startSeconds (start),
+      description (std::move (why))
+{
+}
+
+Result DuplicateClipCommand::validate() const
+{
+    if (! std::isfinite (startSeconds) || startSeconds < 0.0)
+        return Result::fail ("Clip start must be zero or later");
+    return session.checkCanDuplicateClip (source, targetTrack);
+}
+
+Result DuplicateClipCommand::apply()
+{
+    if (! created.isEmpty())
+        return session.restoreClip (created);
+
+    if (auto r = session.duplicateClip (source, targetTrack, startSeconds, createdClipId); r.failed())
+        return r;
+
+    created = session.snapshotClip (createdClipId);
+    if (created.isEmpty())
+    {
+        session.removeClip (createdClipId);
+        createdClipId = 0;
+        return Result::fail ("Could not save the copied clip for undo");
+    }
+    return Result::ok();
+}
+
+void DuplicateClipCommand::revert()
+{
+    session.removeClip (createdClipId);
+}
+
+//==============================================================================
+RepeatClipCommand::RepeatClipCommand (EditSession& s, ClipId clip, int count)
+    : session (s), source (s.snapshotClip (clip)), times (count)
+{
+    if (const auto audio = s.findAudioClip (clip))
+    {
+        sourceTrack = audio->trackId;
+        sourceStartSeconds = audio->startSeconds;
+        sourceLengthSeconds = audio->lengthSeconds;
+    }
+    else if (const auto midi = s.findMidiClip (clip))
+    {
+        sourceIsMidi = true;
+        sourceTrack = midi->trackId;
+        sourceStartSeconds = midi->startSeconds;
+        sourceLengthSeconds = midi->lengthSeconds;
+        sourceStartBeat = midi->startBeat;
+        sourceLengthBeats = midi->lengthBeats;
+    }
+}
+
+Result RepeatClipCommand::validate() const
+{
+    if (times < 1 || times > 64)
+        return Result::fail ("Repeat count must be between 1 and 64");
+    if (source.isEmpty() || ! std::isfinite (sourceStartSeconds) || sourceStartSeconds < 0.0)
+        return Result::fail ("The clip no longer exists");
+    if (sourceIsMidi)
+    {
+        const auto endBeat = sourceStartBeat + sourceLengthBeats * (times + 1);
+        if (! std::isfinite (sourceStartBeat) || sourceStartBeat < 0.0
+             || ! std::isfinite (sourceLengthBeats) || sourceLengthBeats < EditSession::minMidiClipBeats
+             || ! std::isfinite (endBeat) || ! std::isfinite (session.beatsToSeconds (endBeat)))
+            return Result::fail ("The repeated clips would be too far along the timeline");
+    }
+    else if (! std::isfinite (sourceLengthSeconds) || sourceLengthSeconds < EditSession::minClipSeconds
+             || ! std::isfinite (sourceStartSeconds + sourceLengthSeconds * (times + 1)))
+    {
+        return Result::fail ("The repeated clips would be too far along the timeline");
+    }
+    if (auto r = session.checkCanDuplicateClip (source, sourceTrack); r.failed())
+        return r;
+    return Result::ok();
+}
+
+Result RepeatClipCommand::apply()
+{
+    if (! created.empty())
+    {
+        std::size_t restored = 0;
+        for (; restored < created.size(); ++restored)
+            if (auto r = session.restoreClip (created[restored]); r.failed())
+            {
+                while (restored > 0)
+                    session.removeClip (createdIds[--restored]);
+                return r;
+            }
+        return Result::ok();
+    }
+
+    for (int i = 0; i < times; ++i)
+    {
+        ClipId id = 0;
+        const auto start = sourceIsMidi ? session.beatsToSeconds (sourceStartBeat + sourceLengthBeats * (i + 1))
+                                        : sourceStartSeconds + sourceLengthSeconds * (i + 1);
+        if (auto r = session.duplicateClip (source, sourceTrack, start, id); r.failed())
+        {
+            for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it)
+                session.removeClip (*it);
+            created.clear();
+            createdIds.clear();
+            return r;
+        }
+
+        auto snapshot = session.snapshotClip (id);
+        if (snapshot.isEmpty())
+        {
+            session.removeClip (id);
+            for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it)
+                session.removeClip (*it);
+            created.clear();
+            createdIds.clear();
+            return Result::fail ("Could not save the repeated clip for undo");
+        }
+        createdIds.push_back (id);
+        created.push_back (std::move (snapshot));
+    }
+    return Result::ok();
+}
+
+void RepeatClipCommand::revert()
+{
+    for (auto it = createdIds.rbegin(); it != createdIds.rend(); ++it)
+        session.removeClip (*it);
+}
+
 } // namespace aurora::engine

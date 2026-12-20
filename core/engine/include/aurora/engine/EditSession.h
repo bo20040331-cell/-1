@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aurora::engine
@@ -24,6 +25,24 @@ using ClipId = std::uint64_t;
 
 /** Identifies a track in the Edit (Tracktion's EditItemID as a plain number). 0 = none. */
 using TrackId = std::uint64_t;
+
+/** Built-in sounds available on MIDI tracks. Drum Kit uses Tracktion's sampler
+    with short, procedurally generated WAV files; the other presets use 4OSC. */
+enum class InstrumentPreset
+{
+    piano,
+    electricPiano,
+    bass,
+    pad,
+    lead,
+    pluck,
+    drumKit
+};
+
+/** Display name and stable command value for a built-in instrument preset. */
+const char* instrumentPresetName (InstrumentPreset) noexcept;
+std::string_view instrumentPresetId (InstrumentPreset) noexcept;
+std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view);
 
 /** One audio track, top to bottom, as the UI and tests see it. */
 struct AudioTrackInfo
@@ -37,6 +56,7 @@ struct AudioTrackInfo
     float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
     bool bus = false;                ///< M4e: a bus: no clips, other tracks can send their sound to it
     TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
+    std::string instrumentPreset;     ///< Empty on non-instrument tracks; otherwise the selected built-in preset
 };
 
 /** Current output level of a track (or the master), for meters. */
@@ -354,6 +374,11 @@ public:
     /** True if the track has the built-in synth. */
     bool isInstrumentTrack (TrackId) const;
 
+    /** Applies a built-in preset to an instrument track. For non-drum presets,
+        Tracktion 4OSC parameters are changed through their automatable
+        parameters so offline rendering uses the new values. */
+    core::Result setInstrumentPreset (TrackId, InstrumentPreset);
+
     //==============================================================================
     // Buses and routing (M4e; changed by AddTrackCommand(bus) and SetTrackOutputCommand only)
     //
@@ -436,6 +461,16 @@ public:
         replacing the clip with that id if it exists (e.g. after a move or
         trim). Fails if the track no longer exists. */
     core::Result restoreClip (const EditItemSnapshot&);
+
+    /** Checks whether a saved audio or MIDI clip can be copied onto a track.
+        The snapshot retains the clip's source and musical content, so this also
+        works after the original clip has been cut from the Edit. */
+    core::Result checkCanDuplicateClip (const EditItemSnapshot&, TrackId targetTrack) const;
+
+    /** Creates a new clip from a snapshot at startSeconds. Audio clips keep
+        referencing the same source file; MIDI clips keep their notes. */
+    core::Result duplicateClip (const EditItemSnapshot&, TrackId targetTrack, double startSeconds,
+                                ClipId& newClipId);
 
     /** End of the last clip (audio or MIDI) in seconds, 0 for an empty Edit. */
     double getContentEndSeconds() const;
@@ -586,6 +621,9 @@ public:
     core::Result startRecording (int inputIndex);
 
     bool isRecording() const;
+
+    /** Where on the timeline the running recording started; -1 when not recording. */
+    double getRecordingStartSeconds() const;
 
     /** Stops recording (and playback). Returns the takes in recording order;
         empty if nothing was recorded or no recording was running. */

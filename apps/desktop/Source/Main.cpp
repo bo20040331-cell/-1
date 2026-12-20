@@ -7,6 +7,7 @@
 
 #include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/core/BuildInfo.h"
+#include "aurora/core/LaunchOptions.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/EngineHost.h"
 #include "aurora/engine/testing/HostedAudio.h"
@@ -17,6 +18,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace aurora::desktop
 {
@@ -58,9 +62,20 @@ public:
             autosave = std::make_unique<project::Autosave> (toPath (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                                                                        .getChildFile ("AURORA/Autosave/Current.aurora")));
 
+        const auto commandLineArguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        std::vector<std::string> argumentStorage;
+        std::vector<std::string_view> argumentViews;
+        argumentStorage.reserve (static_cast<std::size_t> (commandLineArguments.size()));
+        for (const auto& argument : commandLineArguments)
+            argumentStorage.push_back (argument.toStdString());
+        argumentViews.reserve (argumentStorage.size());
+        for (const auto& argument : argumentStorage)
+            argumentViews.emplace_back (argument);
+        const bool playtestAutoApprove = core::hasPlaytestAutoApproveArgument (argumentViews);
+
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get());
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
@@ -315,6 +330,46 @@ private:
                     clip = editSession->findAudioClip (clipId);
                     check (clip && clip->trackId == first && clip->startSeconds < 0.001 && editSession->getAudioClips().size() == 1
                              && editSession->getNumAudioTracks() == 2, "undo brings the clip back where it was");
+
+                    // E: marquee-select two clips, copy them in-app, paste at the playhead, undo the paste.
+                    arrange.onFilesDropped (juce::StringArray { wav.getFullPathName() }, second, 0.0);
+                    const auto originals = editSession->getAudioClips();
+                    check (originals.size() == 2, "prepare two clips for marquee copy");
+                    const auto originalFirst = originals[0].clipId;
+                    const auto originalSecond = originals[1].clipId;
+                    auto& lanes = arrange.getLaneComponentForTesting();
+                    auto gesture = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+                    {
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        auto event = [&] (juce::Point<float> p, bool dragged)
+                        {
+                            return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                     juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                     juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                     juce::MouseInputSource::defaultTiltY, &c, &c, now, from, now, 1, dragged);
+                        };
+                        c.mouseDown (event (from, false));
+                        for (int i = 1; i <= 8; ++i)
+                            c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
+                        c.mouseUp (event (to, true));
+                    };
+                    arrange.clearSelection();
+                    gesture (lanes, { 0.0f, 0.0f }, { 50.0f, 150.0f });
+                    check (arrange.getSelectedClipIds().size() == 2, "marquee selects both clips");
+                    check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected clips");
+                    editSession->setPositionSeconds (5.0);
+                    const auto beforePaste = document->getCommandBus().getNumUndoSteps();
+                    check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                             && editSession->getAudioClips().size() == 4
+                             && document->getCommandBus().getNumUndoSteps() == beforePaste + 1,
+                           "paste both clips in one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 2
+                             && editSession->findAudioClip (originalFirst).has_value()
+                             && editSession->findAudioClip (originalSecond).has_value(),
+                           "undo removes the pasted copies and keeps the original ids");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 1,
+                           "undo the second clip used by the clipboard smoke test");
                 }
 
                 check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tracks.size() == 1, "undo Add Track");
@@ -332,6 +387,10 @@ private:
                 check (commands.invokeDirectly (AppController::addInstrumentTrackCommand, false)
                          && arrange.getContent().tracks.size() == 1 && arrange.getContent().tracks[0].instrument, "Add Instrument Track (Ctrl+Shift+T)");
                 const auto track = arrange.getContent().tracks.at (0).trackId;
+                check (controller->setInstrument (track, engine::InstrumentPreset::bass).wasOk()
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Bass", "switch the instrument preset");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Piano", "undo the instrument preset");
                 arrange.onCreateMidiClip (track, 0.0);   // as a double-click in the first bar reports it
                 check (editSession->getMidiClips().size() == 1 && editSession->getMidiClips()[0].startSeconds < 0.001
                          && arrange.getContent().clips.size() == 1 && arrange.getContent().clips[0].midi, "create a one-bar MIDI clip");
@@ -410,6 +469,31 @@ private:
                 pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
                 pianoRoll.onStopPreview();
 
+                const std::vector<PianoRollNote> notesToMove { { 62, 0.5, 1.0, 100 }, { 64, 1.0, 1.0, 100 } };
+                const std::vector<PianoRollNote> movedNotes { { 62, 0.75, 1.0, 100 }, { 64, 1.25, 1.0, 100 } };
+                pianoRoll.setSelectedNotes (notesToMove);
+                const auto beforeMultiMove = document->getCommandBus().getNumUndoSteps();
+                pianoRoll.onChangeNotes (clip, notesToMove, movedNotes);
+                check (pianoRoll.getContent().notes.at (0).startBeat == 0.75
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.25
+                         && document->getCommandBus().getNumUndoSteps() == beforeMultiMove + 1,
+                       "move two selected notes in one command");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && pianoRoll.getContent().notes.at (0).startBeat == 0.5
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.0,
+                       "undo the two-note move");
+
+                pianoRoll.setSelectedNotes (notesToMove);
+                check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected notes");
+                editSession->setPositionSeconds (1.5);   // beat 3 within the MIDI clip
+                check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                         && pianoRoll.getContent().notes.size() == 5
+                         && pianoRoll.getContent().notes.at (3).startBeat == 3.0
+                         && pianoRoll.getContent().notes.at (4).startBeat == 3.5,
+                       "paste two notes at the playhead in one command");
+                check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes.size() == 3,
+                       "undo the two-note paste");
+
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
@@ -438,6 +522,25 @@ private:
                            "import MIDI as a new instrument track");
                     check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
                            "undo Import MIDI in one step");
+
+                    const auto drumMidiFile = getSmokeTestFolder().getChildFile ("drums-channel-10.mid");
+                    juce::MidiFile drumMidi;
+                    drumMidi.setTicksPerQuarterNote (960);
+                    juce::MidiMessageSequence drumSequence;
+                    drumSequence.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0.0);
+                    drumSequence.addEvent (juce::MidiMessage::noteOff (10, 36), 240.0);
+                    drumSequence.addEvent (juce::MidiMessage::endOfTrack(), 960.0);
+                    drumMidi.addTrack (drumSequence);
+                    {
+                        juce::FileOutputStream out (drumMidiFile);
+                        check (out.openedOk() && drumMidi.writeTo (out, 0), "write channel 10 MIDI fixture");
+                    }
+                    check (controller->importMidiFile (drumMidiFile).wasOk()
+                             && editSession->getAudioTracks().size() == 2
+                             && editSession->getAudioTracks()[1].instrumentPreset == "Drum Kit",
+                           "MIDI channel 10 imports as Drum Kit");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo channel 10 MIDI import in one step");
 
                     // The same file dropped onto Arrange below the tracks, as the OS delivers a drop.
                     const juce::StringArray dropped { midiFile.getFullPathName() };
@@ -923,6 +1026,16 @@ private:
                 check (commands.invokeDirectly (AppController::showAIStudio, false)
                          && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "AI Studio shown");
 
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么录音？")).wasOk()
+                         && panel.getMessage().contains (juce::String::fromUTF8 ("回答")) && ! panel.hasPreview()
+                         && editSession->getNumAudioTracks() == 0, "assistant answers a help question without changing the project");
+                check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
+                panel.triggerSuggestedCommand();
+                check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");
+                controller->cancelAiChange();
+                check (! panel.hasPreview() && editSession->getNumAudioTracks() == 1, "cancelled help action leaves project unchanged");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "remove the smoke test track");
                 panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
                 check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
                          && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun

@@ -119,4 +119,25 @@ private:
     bool wasOn = false;
 };
 
+/** Changes a MIDI track's built-in instrument. Command name: "set_instrument".
+    Undo restores the whole prior track snapshot, including the exact plug-in
+    state, MIDI clips and track parameters. */
+class SetInstrumentCommand final : public commands::Command
+{
+public:
+    SetInstrumentCommand (EditSession&, TrackId, InstrumentPreset);
+
+    std::string getName() const override         { return "set_instrument"; }
+    std::string getDescription() const override;
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    InstrumentPreset preset;
+    EditItemSnapshot previous;
+};
+
 } // namespace aurora::engine

@@ -8,6 +8,7 @@ AURORA 的 AI 助手讓使用者用一句話操作 DAW，例如「把第二軌�
 
 | 塊 | 內容 | 狀態 |
 |---|---|---|
+| M3d | 新增 `set_instrument` 工具，支援七種內建樂器與 Undo／Redo | 本地實作完成；待 CI 編譯與測試 |
 | M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 完成，已合併（PR #12） |
 | M6b | AI Studio 的助手面板（`AssistantPanel`，放在 M5 的 AIStudioView 分析面板下方）：輸入一句話 → 看步驟 → Apply／Cancel → Undo AI change | 完成，已合併（PR #26） |
 | M6c | MCP 伺服器（標準 MCP，stdio）：任何支援 MCP 的用戶端（Claude Desktop、OpenCode 等，可接免費模型）都能用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按 Apply | 完成，已合併（PR #27） |
@@ -121,8 +122,11 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 | 獨奏第三軌、只聽軌道 1、solo／unsolo track 1 | `set_track_solo` |
 | 總音量調小一點（-3 dB）、總音量調到 -6 dB、make the master quieter | `set_master_volume` |
 | 把第二軌調小聲、把第二軌音量調到 -12 | `set_track_volume`（M4 合併後才有此工具） |
+| 把第二軌換成電鋼琴、把第一軌換成鼓組 | `set_instrument`（Piano、Electric Piano、Bass、Pad、Lead、Pluck、Drum Kit；可 Undo） |
 | 給第二軌加混響／延遲／壓縮／EQ | `add_effect`（M4 合併後才有此工具） |
 | 把專案改名為「夏天」、rename the project to Summer | `rename_project` |
+
+`set_instrument` 的 AI 參數為 `track` 或 `track_name` 加上 `instrument`。穩定值為 `piano`、`electric_piano`、`bass`、`pad`、`lead`、`pluck`、`drum_kit`。規則式解析器接受中文與英文音色名稱；修改只透過 `SetInstrumentCommand` 寫入，並由 CommandBus 管理 Undo／Redo。
 
 - 軌道：「第二軌」「第 2 條軌」「軌道 2」「track 2」，或引號中的名稱（「"Vocal" 軌」、`track "Vocal"`）。中文數字一到九百九十九、「兩」、「負」都可以；「一點」「一些」「一下」不當成數字 1。
 - 「去掉／刪除 … 混響」這類**移除效果器**的說法一律拒絕，絕不會被當成刪除音軌。
@@ -223,6 +227,15 @@ key 不會顯示在畫面上（輸入後即清空，只提示「Key saved」）�
 **誠實說明**：雲端開發環境沒有 API key，也不應花使用者的錢，所以**尚未真的呼叫過 Anthropic**。已測：請求內容（key 只在標頭）、各種回答與錯誤的讀取、
 每月上限與換月、以及透過本機 127.0.0.1 的假伺服器走完真正的 HTTP 來回（`tests/engine/CloudModelClientTests.cpp`）。Linux 版 JUCE 未開 curl，所以 HTTPS 只在 Windows／macOS 有效（Linux 只是開發檢查）。
 
+## 重複片段工具
+
+`core/agent/daw` 註冊 `duplicate_clip`，用 `RepeatClipCommand` 複製音訊或 MIDI 片段，音訊仍引用同一個來源檔。工具需要 `times`（1–64），並以其中一種方式指定片段：
+
+- `{ "clip": 123, "times": 4 }`：指定片段 id。
+- `{ "track": 2, "sequence": 1, "times": 4 }`：指定音軌及片段排序位置；省略 `sequence` 時使用該軌第一段。也可用 `track_name` 代替 `track`。
+
+解析器支援「把第二軌的片段重複 4 次」與「repeat the clip on track 2 four times」。重複緊接在原片段之後；工具預覽、核准、驗證、執行與 Undo 都遵守一般 Agent 的 CommandBus 交易流程。
+
 ## 執行緒
 
 除了本機模型的推論與雲端請求（背景執行緒「AURORA AI」，只產生 Plan，不碰專案），全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
@@ -241,10 +254,26 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - `tests/agent/CloudModelTests.cpp`（`aurora_tests`）：雲端請求內容、回答與各種錯誤、每月上限與換月、損壞的用量紀錄被拒且不會拋例外。
 - `tests/engine/CloudUsageLedgerTests.cpp`（`aurora_engine_tests`）：兩個「視窗」與 8 個執行緒同時用，送出次數剛好等於上限；損壞的檔案擋下請求；存不了檔就不送。
 - `tests/engine/CloudModelClientTests.cpp`（`aurora_engine_tests`）：對本機假伺服器的真正 HTTP 來回、錯誤原因、連不上、伺服器一直不回答時按取消在幾秒內結束。
-- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、執行中失敗整組回復。
+- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、`duplicate_clip` 重複後的位置與 Undo、執行中失敗整組回復。
 
 ## 目前的限制
 
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
 - 本機模型尚未用真模型實際跑過（見 M6d）；雲端模型（M6e）尚未用真的 key 呼叫過；目前只支援 Anthropic（Claude）。用 MCP 時，理解句子的是使用者自己的 AI 應用程式。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。
+# M6f assistant help chat
+
+M6f adds a scrollable assistant transcript and a free, offline help catalog in
+`core/agent/HelpKnowledge`. It classifies obvious questions before plan parsing
+and answers supported topics (recording, import, MIDI, mixing, effects, export,
+save/recovery, MCP, and local/cloud models). Unknown questions list the topics.
+Project edits continue through the existing plan preview and Apply flow.
+
+When cloud is enabled, questions use a free-form cloud answer. Otherwise,
+questions with a known offline topic use the catalog and can show a suggested
+command button. Pressing it submits the text through `previewAiRequest`, so it
+still requires the regular preview and Apply. Unknown questions use a cloud
+model when enabled; the request is cancellable and counted by
+`CloudUsageLedger`. It receives the project JSON summary and no audio or file
+paths. Local-model free-form question answering remains incomplete: the local
+planner currently emits validated plans only.

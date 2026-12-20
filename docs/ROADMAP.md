@@ -15,6 +15,8 @@
 | **M3a** | 樂器音軌（內建 4OSC 音源）、MIDI 片段、音符命令、Compose 鋼琴卷簾（加、移、改長度、刪除） | 完成，已合併（PR #9）；開發者同意合併，尚未在開發者的 Windows 電腦上實機試用 |
 | **M3b** | 力度、量化、點音符試聽、框選 | 完成，已合併（PR #10）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M3c** | MIDI 檔匯入匯出（Tempo 變化延後） | 完成，已合併（PR #14）；尚未在開發者的 Windows 電腦上實機試用 |
+| **M3d** | 對標 Logic Pro：內建樂器音色、鼓組、AI 換音色 | 雲端 Linux 編譯、210 個測試與冒煙測試通過；PR 審查中；尚未在開發者的 Windows 電腦上實機試用 |
+| **編輯流程 E** | 對標 Logic Pro：多選與複製貼上（片段、MIDI 音符、程式內剪貼簿、`duplicate_clip`） | 雲端 Linux 編譯、210 個測試與冒煙測試通過；PR 審查中；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4a** | Mix 工作區：每軌音量推桿、聲像、M／S、電平表、總輸出 | 完成，已合併（PR #20）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4b** | 內建效果器（EQ、壓縮、殘響、延遲）插入與參數 | 完成，已合併（PR #21）；尚未在開發者的 Windows 電腦上實機試用 |
 | **M4c** | Automation：音量、聲像、效果器參數的曲線編輯 | 完成，已合併（PR #22）；尚未在開發者的 Windows 電腦上實機試用 |
@@ -24,7 +26,16 @@
 | M6 | AI Agent（不在 MVP）。M6a 助手核心＋規則解析＋專案工具；M6b AI Studio 助手面板；M6c MCP 伺服器（任何 MCP 用戶端透過同一套工具操作 AURORA）；M6d 本機小模型；M6e 雲端模型（使用者自己的 key、每月上限）。詳見 docs/AI_AGENT.md | M6a 已合併（PR #12）；M6b 已合併（PR #26）；M6c 已合併（PR #27）；M6d 已合併（PR #28）；M6e 進行中（PR 審查中）；尚未在開發者的 Windows 電腦上實機試用 |
 | M7 | 跨平台與產品化（不在 MVP） | 未開始 |
 
+M6f（助手問答與聊天紀錄）：離線說明主題、問題判別、回答動作按鈕，以及未知問題交給雲端模型（含工程摘要、取消與月用量計次）已實作。已加入 intent 單元測試與 smoke 流程修改；本機模型自由回答與實際編譯／測試仍待完成。未宣稱 Windows 實機測試。
+
 **MVP（v0.1）**：只做 Windows；多軌錄音剪輯、MIDI、基本混音、專案存讀與自動存檔、輸出 WAV、本機 BPM／Key 分析。
+
+## 對標 Logic Pro：多選與複製貼上
+
+- Arrange 與 Piano Roll 支援加選、框選、全選、一起拖動與刪除；複製、剪下、貼上、Ctrl+D 走 Command API，批次修改以 CommandBus 交易形成單一步驟 Undo。
+- 音訊副本引用同一個來源檔，MIDI 音符副本使用現有的 `add_notes`／`delete_notes`／`change_notes` 命令。剪貼簿是單一 AURORA 專案工作階段內的程式記憶體資料，換專案時清除。
+- AI 工具 `duplicate_clip` 可依片段 id 或音軌及片段序號重複音訊／MIDI 片段；內建解析器理解指定的中文與英文說法。
+- Windows 實機操作尚未驗證。
 
 ## M0a 交付紀錄
 
@@ -78,7 +89,7 @@
 
 - 已完成：樂器音軌（`add_instrument_track`，外掛鏈第一個是 Tracktion 內建的 4OSC 合成器）；MIDI 片段（`create_midi_clip`，只能在樂器音軌，位置以拍表示）；音符命令 `add_notes`、`delete_notes`、`change_notes`（以音高＋開始位置指定音符，Undo 精確還原）；片段的移動、修剪、分割、刪除命令同時支援 MIDI 片段；專案結尾、輸出 WAV、分割都算進 MIDI 片段。Arrange：「+ Synth」按鈕與 Ctrl+Shift+T、雙擊建立一小節的片段、雙擊片段開啟鋼琴卷簾、MIDI 片段顯示音符縮圖；Compose：鋼琴卷簾（鍵盤、尺規、格線選擇、加／選／移／改長度／刪除音符、Delete 刪除選取的音符、縮放捲動）。詳見 docs/MIDI_ENGINE.md。
 - 驗證方式：雲端 Linux 編譯、89 個測試（M2b 的 81 個＋8 個 MIDI 測試，以離線渲染確認音符有聲音、音高正確（440／880 Hz）、只在音符時間內發聲，以及存檔重開、輸出 WAV、刪除音軌再 Undo）、冒烟測試（在 UI 上建立樂器音軌、片段、音符並移動與刪除，每步一個 Undo）。Windows 與 macOS 的 CI 結果以 PR 頁面為準。尚未在開發者的 Windows 電腦上實機試用（聽得到聲音與滑鼠手感只能實機確認）。
-- 刻意未做（M3b／M3c）：力度編輯、量化、試聽、框選、複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出、Tempo 變化、音色選擇。
+- 刻意未做（M3b／M3c）：力度編輯、量化、試聽、框選、複製貼上、MIDI 鍵盤輸入與錄音、MIDI 檔匯入匯出、Tempo 變化、內建音色編輯器與第三方樂器外掛。
 
 ## M3b 交付紀錄
 
@@ -91,6 +102,12 @@
 - 已完成：`MidiFileIO`（讀 type 0／1 MIDI 檔、輸出 type 1）；File > Import MIDI（Ctrl+Shift+I）與拖入 .mid：每軌一條新的樂器音軌與片段，整次一個 Undo 步驟；File > Export MIDI。
 - 驗證方式：雲端 Linux 編譯、93 個測試（M3b 的 91 個＋2 個 MIDI 檔測試）、冒烟測試（輸出 MIDI、再匯入成新音軌、一次 Undo 移除）。尚未在開發者的 Windows 電腦上實機試用。
 - 刻意未做：Tempo 變化（專案目前只有一個 Tempo，改成 Tempo 曲線會牽動專案格式與所有以秒計的片段，另開一個任務）、匯入時採用檔案的 Tempo、控制器（踏板等）。
+
+## M3d 交付紀錄
+
+- 本地實作：六種 4OSC 音色預設（含振盪器波形、調音、包絡、低通濾波與效果器）；可 Undo 的音色切換；程式合成的五種 GM 鼓聲與 Drum Kit；MIDI channel 10 自動選鼓組及匯出時保留 channel 10；鼓聲 WAV 隨專案存檔並使用相對路徑；缺失鼓聲列入音訊缺失清單。詳見 docs/MIDI_ENGINE.md。
+- 驗證狀態：已新增 4OSC 頻譜差異與存檔重開渲染、五種 GM 鼓聲、鼓聲專案可攜性、缺失素材、MIDI channel 10 匯入／匯出的測試；本分支尚待編譯與執行測試，未在開發者 Windows 電腦實機驗證。
+- 刻意未做：4OSC 音色編輯器、使用者自訂音色與第三方樂器插件。
 
 ## M4a 交付紀錄
 

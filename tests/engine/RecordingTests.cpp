@@ -122,6 +122,37 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     CHECK (session.getAudioClips().size() == 1);
 }
 
+TEST_CASE ("Repeated recordings remove their temporary tracks and input targets", "[engine][record]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+
+    const auto inputs = session.getAudioInputs();
+    REQUIRE_FALSE (inputs.empty());
+
+    double phase = 0.0;
+    feedSine (audio, 2, 0.2, phase);   // start the virtual device before recording
+
+    constexpr int recordingCount = 4;
+    for (int i = 0; i < recordingCount; ++i)
+    {
+        INFO ("recording cycle " << i);
+        REQUIRE (session.startRecording (0).wasOk());
+        CHECK (session.getNumAudioTracks() == 1);   // one temporary recording track
+
+        feedSine (audio, 2, 0.2, phase);
+
+        const auto takes = session.stopRecording();
+        CHECK_FALSE (session.isRecording());
+        CHECK (session.getNumAudioTracks() == 0);   // no temporary track survives stop
+        REQUIRE (takes.size() == 1);
+        CHECK (takes.front().file.existsAsFile());
+    }
+}
+
 TEST_CASE ("Track and clip commands are refused while recording, even through the CommandBus", "[engine][record][tracks][commands]")
 {
     TempFolder temp;

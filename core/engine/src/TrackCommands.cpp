@@ -175,4 +175,43 @@ void SetTrackFlagCommand::revert()
     (void) set (wasOn);
 }
 
+//==============================================================================
+SetInstrumentCommand::SetInstrumentCommand (EditSession& s, TrackId id, InstrumentPreset p)
+    : session (s), trackId (id), preset (p)
+{
+}
+
+std::string SetInstrumentCommand::getDescription() const
+{
+    return std::string ("Set Instrument to ") + instrumentPresetName (preset);
+}
+
+Result SetInstrumentCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (! session.isInstrumentTrack (trackId))
+        return Result::fail ("Choose an instrument track first");
+    if (! parseInstrumentPreset (instrumentPresetId (preset)))
+        return Result::fail ("Unknown built-in instrument");
+    return Result::ok();
+}
+
+Result SetInstrumentCommand::apply()
+{
+    if (previous.isEmpty())
+        previous = session.snapshotTrack (trackId);
+    if (previous.isEmpty())
+        return Result::fail ("The track no longer exists");
+    return session.setInstrumentPreset (trackId, preset);
+}
+
+void SetInstrumentCommand::revert()
+{
+    if (previous.isEmpty())
+        return;
+    (void) session.removeTrack (trackId);
+    (void) session.restoreTrack (previous);
+}
+
 } // namespace aurora::engine

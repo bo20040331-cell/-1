@@ -19,7 +19,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
     auto sameTrack = [] (const Track& a, const Track& b)
     {
         return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
-            && a.instrument == b.instrument;
+            && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
     {
@@ -136,6 +136,28 @@ public:
 
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
+
+        instrumentBox.addItem ("Piano", 1);
+        instrumentBox.addItem ("Electric Piano", 2);
+        instrumentBox.addItem ("Bass", 3);
+        instrumentBox.addItem ("Pad", 4);
+        instrumentBox.addItem ("Lead", 5);
+        instrumentBox.addItem ("Pluck", 6);
+        instrumentBox.addItem ("Drum Kit", 7);
+        instrumentBox.setWantsKeyboardFocus (false);
+        instrumentBox.setTooltip ("Choose this MIDI track's built-in instrument");
+        instrumentBox.onChange = [this]
+        {
+            const auto id = track.trackId;
+            const auto preset = instrumentBox.getText();
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ArrangeView> (&owner), id, preset]
+            {
+                if (safe != nullptr && safe->onSetInstrument)
+                    safe->onSetInstrument (id, preset);
+            });
+        };
+        addAndMakeVisible (instrumentBox);
+        instrumentBox.setVisible (false);
         // Deleting rebuilds the headers, which may destroy this one: do it after the click has finished.
         deleteButton.onClick = [this]
         {
@@ -152,6 +174,17 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        instrumentBox.setVisible (t.instrument);
+        int presetId = 1;
+        const auto preset = t.instrumentPreset.toLowerCase();
+        if (preset == "electric piano") presetId = 2;
+        else if (preset == "bass") presetId = 3;
+        else if (preset == "pad") presetId = 4;
+        else if (preset == "lead") presetId = 5;
+        else if (preset == "pluck") presetId = 6;
+        else if (preset == "drum kit") presetId = 7;
+        instrumentBox.setSelectedId (presetId, juce::dontSendNotification);
+        resized();
         repaint();
     }
 
@@ -166,18 +199,17 @@ public:
         g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
         g.drawText (track.name, nameArea, juce::Justification::centredLeft, true);
 
-        if (track.instrument)
-        {
-            g.setColour (midiNoteColour);
-            g.setFont (juce::FontOptions (11.0f));
-            g.drawText ("SYNTH", nameArea, juce::Justification::centredRight, false);
-        }
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced (10, 8);
-        nameArea = area.removeFromTop (22);
+        auto title = area.removeFromTop (22);
+        if (track.instrument)
+            instrumentBox.setBounds (title.removeFromRight (108).reduced (0, 1));
+        else
+            instrumentBox.setBounds (0, 0, 0, 0);
+        nameArea = title;
         area.removeFromTop (6);
         auto buttons = area.removeFromTop (26);
         muteButton.setBounds (buttons.removeFromLeft (32));
@@ -203,6 +235,7 @@ public:
         });
     }
 
+    juce::ComboBox instrumentBox;
     juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
@@ -327,16 +360,31 @@ public:
 
         for (const auto& original : c.clips)
         {
-            // A clip being dragged is drawn where it would go.
-            const bool dragged = drag && drag->moved && drag->original.clipId == original.clipId;
-            const auto clip = dragged ? drag->preview : original;
+            auto clip = original;
+            if (drag && drag->moved)
+                if (const auto preview = std::find_if (drag->previews.begin(), drag->previews.end(),
+                                                      [&original] (const auto& p) { return p.clipId == original.clipId; });
+                    preview != drag->previews.end())
+                    clip = *preview;
 
             if (clip.trackIndex < 0 || clip.trackIndex >= (int) c.tracks.size())
                 continue;
 
             const auto& track = c.tracks[(size_t) clip.trackIndex];
             const bool silent = track.muted || (anySolo && ! track.solo);
-            paintClip (g, clip, silent, clip.clipId == owner.selectedClipId);
+            paintClip (g, clip, silent, std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip.clipId)
+                                                 != owner.selectedClipIds.end());
+        }
+
+        paintRecordingTake (g);
+
+        if (marquee && marquee->moved)
+        {
+            const auto box = marqueeBounds().getSmallestIntegerContainer();
+            g.setColour (theme::accent.withAlpha (0.14f));
+            g.fillRect (box);
+            g.setColour (theme::accent);
+            g.drawRect (box, 1.0f);
         }
 
         paintDropIndicator (g);
@@ -359,22 +407,74 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         drag.reset();
+        marquee.reset();
         const auto [clip, mode] = hitTestClip (e.position);
 
-        if (clip == nullptr || e.mods.isPopupMenu())
+        if (e.mods.isPopupMenu())
+            return;
+
+        if (clip == nullptr)
         {
-            owner.setSelectedClipId (0);
-            if (owner.onPositionClicked && ! e.mods.isPopupMenu())
-                owner.onPositionClicked (std::max (0.0, owner.xToSeconds ((float) e.x)));
+            const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
+            auto keep = extend ? owner.selectedClipIds : std::vector<juce::uint64>{};
+            if (! extend)
+                owner.clearSelection();
+            marquee = Marquee { e.position, e.position, std::move (keep), false };
             return;
         }
 
-        owner.setSelectedClipId (clip->clipId);
-        drag = Drag { mode, *clip, *clip, false };
+        const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
+        if (extend)
+        {
+            auto selected = owner.selectedClipIds;
+            const auto found = std::find (selected.begin(), selected.end(), clip->clipId);
+            if (found != selected.end())
+            {
+                selected.erase (found);
+                owner.setSelectedClipIds (std::move (selected));
+                return;
+            }
+            selected.push_back (clip->clipId);
+            owner.setSelectedClipIds (std::move (selected));
+        }
+        else if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip->clipId)
+                 == owner.selectedClipIds.end())
+        {
+            owner.setSelectedClipId (clip->clipId);
+        }
+
+        std::vector<TimelineContent::Clip> moving;
+        if (mode == DragMode::move)
+        {
+            for (const auto& item : owner.content.clips)
+                if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), item.clipId) != owner.selectedClipIds.end())
+                    moving.push_back (item);
+        }
+        if (moving.empty())
+            moving.push_back (*clip);
+        drag = Drag { mode, *clip, moving, moving, false };
+        repaint();
     }
 
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (marquee)
+        {
+            if (! marquee->moved && e.getDistanceFromDragStart() < 4)
+                return;
+            marquee->moved = true;
+            marquee->current = e.position;
+            const auto box = marqueeBounds();
+            auto selected = marquee->keep;
+            for (const auto& item : owner.content.clips)
+                if (clipBox (item).intersects (box)
+                    && std::find (selected.begin(), selected.end(), item.clipId) == selected.end())
+                    selected.push_back (item.clipId);
+            owner.setSelectedClipIds (std::move (selected));
+            repaint();
+            return;
+        }
+
         if (! drag)
             return;
 
@@ -384,7 +484,6 @@ public:
         drag->moved = true;
         const bool snap = ! e.mods.isAltDown();
         const auto& o = drag->original;
-        auto& p = drag->preview;
         const auto delta = owner.xToSeconds ((float) e.x) - owner.xToSeconds ((float) e.getMouseDownX());
         const auto end = o.startSeconds + o.lengthSeconds;
         const auto minLength = 0.01;
@@ -404,16 +503,35 @@ public:
                     else if (! juce::exactlyEqual (snappedEnd + o.lengthSeconds, start + o.lengthSeconds))
                         start = std::max (0.0, snappedEnd);
                 }
-                p.startSeconds = start;
-
                 const auto index = owner.trackIndexAtLaneY (e.y);
-                p.trackIndex = index < 0 ? (int) owner.content.tracks.size() - 1 : index;
-                if (o.midi && ! owner.content.tracks[(size_t) p.trackIndex].instrument)
-                    p.trackIndex = o.trackIndex;   // MIDI clips only go onto instrument tracks
+                const auto target = index < 0 ? (int) owner.content.tracks.size() - 1 : index;
+                const auto trackDelta = target - o.trackIndex;
+                const auto minDelta = std::min_element (drag->originals.begin(), drag->originals.end(),
+                                                        [] (const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; });
+                auto timeDelta = start - o.startSeconds;
+                if (minDelta != drag->originals.end())
+                    timeDelta = std::max (timeDelta, -minDelta->startSeconds);
+
+                const bool tracksFit = std::all_of (drag->originals.begin(), drag->originals.end(), [&] (const auto& item)
+                {
+                    const auto newIndex = item.trackIndex + trackDelta;
+                    return newIndex >= 0 && newIndex < (int) owner.content.tracks.size()
+                        && owner.content.tracks[(size_t) newIndex].instrument == item.midi;
+                });
+
+                drag->previews = drag->originals;
+                for (size_t i = 0; i < drag->previews.size(); ++i)
+                {
+                    auto& preview = drag->previews[i];
+                    preview.startSeconds = drag->originals[i].startSeconds + timeDelta;
+                    if (tracksFit)
+                        preview.trackIndex += trackDelta;
+                }
                 break;
             }
             case DragMode::trimStart:
             {
+                auto& p = drag->previews.front();
                 auto start = o.startSeconds + delta;
                 if (snap)
                     start = owner.snapToBeat (start);
@@ -425,6 +543,7 @@ public:
             }
             case DragMode::trimEnd:
             {
+                auto& p = drag->previews.front();
                 auto newEnd = end + delta;
                 if (snap)
                     newEnd = owner.snapToBeat (newEnd);
@@ -440,6 +559,16 @@ public:
 
     void mouseUp (const juce::MouseEvent&) override
     {
+        if (marquee)
+        {
+            const auto finished = *marquee;
+            marquee.reset();
+            repaint();
+            if (! finished.moved && owner.onPositionClicked)
+                owner.onPositionClicked (std::max (0.0, owner.xToSeconds (finished.start.x)));
+            return;
+        }
+
         if (! drag)
             return;
 
@@ -450,20 +579,27 @@ public:
         if (! finished.moved)
             return;
 
-        const auto& o = finished.original;
-        const auto& p = finished.preview;
-
         if (finished.mode == DragMode::move)
         {
-            const bool sameTrack = p.trackIndex == o.trackIndex;
-            if ((! sameTrack || ! juce::approximatelyEqual (p.startSeconds, o.startSeconds)) && owner.onMoveClip
-                 && p.trackIndex >= 0 && p.trackIndex < (int) owner.content.tracks.size())
-                owner.onMoveClip (o.clipId, owner.content.tracks[(size_t) p.trackIndex].trackId, p.startSeconds);
+            std::vector<ClipMoveRequest> moves;
+            for (size_t i = 0; i < finished.originals.size(); ++i)
+            {
+                const auto& o = finished.originals[i];
+                const auto& p = finished.previews[i];
+                if ((p.trackIndex != o.trackIndex || ! juce::approximatelyEqual (p.startSeconds, o.startSeconds))
+                    && p.trackIndex >= 0 && p.trackIndex < (int) owner.content.tracks.size())
+                    moves.push_back ({ o.clipId, owner.content.tracks[(size_t) p.trackIndex].trackId, p.startSeconds });
+            }
+            if (moves.size() > 1 && owner.onMoveClips)
+                owner.onMoveClips (std::move (moves));
+            else if (moves.size() == 1 && owner.onMoveClip)
+                owner.onMoveClip (moves.front().clipId, moves.front().trackId, moves.front().startSeconds);
         }
-        else if ((! juce::approximatelyEqual (p.startSeconds, o.startSeconds)
-                  || ! juce::approximatelyEqual (p.lengthSeconds, o.lengthSeconds)) && owner.onTrimClip)
+        else if ((! juce::approximatelyEqual (finished.previews.front().startSeconds, finished.original.startSeconds)
+                  || ! juce::approximatelyEqual (finished.previews.front().lengthSeconds, finished.original.lengthSeconds)) && owner.onTrimClip)
         {
-            owner.onTrimClip (o.clipId, p.startSeconds, p.lengthSeconds);
+            const auto& p = finished.previews.front();
+            owner.onTrimClip (finished.original.clipId, p.startSeconds, p.lengthSeconds);
         }
     }
 
@@ -504,9 +640,28 @@ private:
     struct Drag
     {
         DragMode mode;
-        TimelineContent::Clip original, preview;
+        TimelineContent::Clip original;
+        std::vector<TimelineContent::Clip> originals, previews;
         bool moved = false;
     };
+
+    struct Marquee
+    {
+        juce::Point<float> start, current;
+        std::vector<juce::uint64> keep;
+        bool moved = false;
+    };
+
+    juce::Rectangle<float> marqueeBounds() const
+    {
+        if (! marquee)
+            return {};
+        const auto x1 = std::min (marquee->start.x, marquee->current.x);
+        const auto x2 = std::max (marquee->start.x, marquee->current.x);
+        const auto y1 = std::min (marquee->start.y, marquee->current.y);
+        const auto y2 = std::max (marquee->start.y, marquee->current.y);
+        return { x1, y1, x2 - x1, y2 - y1 };
+    }
 
     juce::Rectangle<float> clipBox (const TimelineContent::Clip& clip) const
     {
@@ -553,6 +708,32 @@ private:
     }
 
     std::optional<Drag> drag;
+    std::optional<Marquee> marquee;
+
+    /** The take being recorded: a red box on the bottom (recording) track from
+        where recording started to the playback line, with the elapsed time. */
+    void paintRecordingTake (juce::Graphics& g)
+    {
+        const auto start = owner.recordingStartSeconds;
+        if (start < 0.0 || owner.content.tracks.empty())
+            return;
+
+        const auto lane = laneBounds ((int) owner.content.tracks.size() - 1);
+        const auto x1 = owner.secondsToX (start);
+        const auto x2 = std::max (x1 + 2.0f, owner.secondsToX (owner.playheadSeconds));
+        const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
+        g.setColour (juce::Colour (0xffd64545).withAlpha (0.55f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (juce::Colour (0xffff6b6b));
+        g.drawRoundedRectangle (box, 4.0f, 1.5f);
+
+        const auto elapsed = std::max (0.0, owner.playheadSeconds - start);
+        const auto text = juce::String::fromUTF8 ("\xe2\x97\x8f REC ") + juce::String ((int) elapsed / 60) + ":"
+                        + juce::String ((int) elapsed % 60).paddedLeft ('0', 2);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (13.0f));
+        g.drawText (text, box.reduced (6.0f, 2.0f).toNearestInt(), juce::Justification::topLeft, false);
+    }
 
     void paintGrid (juce::Graphics& g)
     {
@@ -718,9 +899,11 @@ void ArrangeView::setContent (const TimelineContent& newContent)
 
     content = newContent;
 
-    if (selectedClipId != 0 && std::none_of (content.clips.begin(), content.clips.end(),
-                                             [this] (const TimelineContent::Clip& c) { return c.clipId == selectedClipId; }))
-        selectedClipId = 0;
+    selectedClipIds.erase (std::remove_if (selectedClipIds.begin(), selectedClipIds.end(), [this] (auto id)
+    {
+        return std::none_of (content.clips.begin(), content.clips.end(), [id] (const auto& c) { return c.clipId == id; });
+    }), selectedClipIds.end());
+    selectedClipId = selectedClipIds.empty() ? 0 : selectedClipIds.front();
 
     std::vector<juce::File> sources;
     for (const auto& c : content.clips)
@@ -759,6 +942,9 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
         return;   // repainted everything
     }
 
+    if (recordingStartSeconds >= 0.0)
+        lanes->repaint();   // the take grows along with the playback line
+
     const auto newX = secondsToX (playheadSeconds);
     for (auto* c : { static_cast<juce::Component*> (lanes.get()), static_cast<juce::Component*> (ruler.get()) })
     {
@@ -767,12 +953,41 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
     }
 }
 
+void ArrangeView::setRecordingStartSeconds (double seconds)
+{
+    if (juce::exactlyEqual (seconds, recordingStartSeconds))
+        return;
+    recordingStartSeconds = seconds;
+    lanes->repaint();
+}
+
 void ArrangeView::setSelectedClipId (juce::uint64 id)
 {
-    if (id == selectedClipId)
+    setSelectedClipIds (id == 0 ? std::vector<juce::uint64>{} : std::vector<juce::uint64>{ id });
+}
+
+void ArrangeView::setSelectedClipIds (std::vector<juce::uint64> ids)
+{
+    std::vector<juce::uint64> valid;
+    for (const auto id : ids)
+        if (id != 0 && std::find (valid.begin(), valid.end(), id) == valid.end()
+            && std::any_of (content.clips.begin(), content.clips.end(), [id] (const auto& c) { return c.clipId == id; }))
+            valid.push_back (id);
+
+    if (valid == selectedClipIds)
         return;
-    selectedClipId = id;
+    selectedClipIds = std::move (valid);
+    selectedClipId = selectedClipIds.empty() ? 0 : selectedClipIds.front();
     lanes->repaint();
+}
+
+void ArrangeView::selectAllClips()
+{
+    std::vector<juce::uint64> all;
+    all.reserve (content.clips.size());
+    for (const auto& clip : content.clips)
+        all.push_back (clip.clipId);
+    setSelectedClipIds (std::move (all));
 }
 
 double ArrangeView::snapToBeat (double seconds) const
@@ -781,6 +996,8 @@ double ArrangeView::snapToBeat (double seconds) const
     const auto nearest = std::max (0.0, std::round (seconds / beat) * beat);
     return std::abs (nearest - seconds) * pixelsPerSecond <= snapPixels ? nearest : seconds;
 }
+
+juce::Component& ArrangeView::getLaneComponentForTesting() noexcept { return *lanes; }
 
 int ArrangeView::trackIndexAtLaneY (int y) const
 {

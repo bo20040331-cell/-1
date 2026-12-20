@@ -303,3 +303,71 @@ TEST_CASE ("A batch of imports in one transaction is undone completely when one 
     }
 }
 
+TEST_CASE ("Copying an audio clip keeps its source range and is undoable", "[engine][clips][commands][render]")
+{
+    OneClip f;
+    REQUIRE (f.bus.execute (std::make_unique<engine::TrimClipCommand> (f.session, f.clip, 0.25, 1.25)).wasOk());
+    const auto original = onlyClip (f.session);
+    const auto snapshot = f.session.snapshotClip (f.clip);
+    const auto steps = f.bus.getNumUndoSteps();
+
+    auto duplicate = std::make_unique<engine::DuplicateClipCommand> (f.session, snapshot, f.track, 3.0, "Paste Clip");
+    auto* raw = duplicate.get();
+    REQUIRE (f.bus.execute (std::move (duplicate)).wasOk());
+    const auto copyId = raw->getCreatedClipId();
+    REQUIRE (copyId != 0);
+    const auto copy = f.session.findAudioClip (copyId);
+    REQUIRE (copy);
+    CHECK (f.bus.getNumUndoSteps() == steps + 1);
+    CHECK (copy->trackId == original.trackId);
+    CHECK (copy->startSeconds == Approx (3.0));
+    CHECK (copy->lengthSeconds == Approx (original.lengthSeconds));
+    CHECK (copy->offsetSeconds == Approx (original.offsetSeconds));
+    CHECK (copy->sourceFileUtf8 == original.sourceFileUtf8);
+    CHECK (f.session.measureOutputPeak (0.35, 1.2) == Approx (f.session.measureOutputPeak (3.1, 3.95)).margin (0.01));
+
+    auto instrument = std::make_unique<engine::AddTrackCommand> (f.session, -1, engine::TrackKind::instrument);
+    auto* instrumentRaw = instrument.get();
+    REQUIRE (f.bus.execute (std::move (instrument)).wasOk());
+    const auto beforeInvalid = f.bus.getNumUndoSteps();
+    CHECK (f.bus.execute (std::make_unique<engine::DuplicateClipCommand> (f.session, snapshot,
+                                                                         instrumentRaw->getTrackId(), 6.0)).failed());
+    CHECK (f.bus.getNumUndoSteps() == beforeInvalid);
+    CHECK (f.session.getAudioClips().size() == 2);
+
+    REQUIRE (f.bus.undo().wasOk());   // remove the instrument track
+    REQUIRE (f.bus.undo().wasOk());   // undo the copy
+    CHECK_FALSE (f.session.findAudioClip (copyId).has_value());
+    REQUIRE (f.bus.redo().wasOk());
+    CHECK (f.session.findAudioClip (copyId)->startSeconds == Approx (3.0));
+}
+
+TEST_CASE ("Moving and deleting several clips in transactions takes one undo step", "[engine][clips][commands]")
+{
+    OneClip f;
+    const auto secondWav = writeSineWav (f.temp.folder.getChildFile ("second.wav"), 1.0);
+    auto import = std::make_unique<engine::ImportAudioClipCommand> (f.session, secondWav, 4.0, f.track);
+    auto* importRaw = import.get();
+    REQUIRE (f.bus.execute (std::move (import)).wasOk());
+    const auto second = importRaw->getClipId();
+    const auto steps = f.bus.getNumUndoSteps();
+
+    REQUIRE (f.bus.beginTransaction ("Move Clips").wasOk());
+    REQUIRE (f.bus.execute (std::make_unique<engine::MoveClipCommand> (f.session, f.clip, f.track, 2.0)).wasOk());
+    REQUIRE (f.bus.execute (std::make_unique<engine::MoveClipCommand> (f.session, second, f.track, 7.0)).wasOk());
+    REQUIRE (f.bus.commitTransaction().wasOk());
+    CHECK (f.bus.getNumUndoSteps() == steps + 1);
+    REQUIRE (f.bus.undo().wasOk());
+    CHECK (f.session.findAudioClip (f.clip)->startSeconds == Approx (0.0));
+    CHECK (f.session.findAudioClip (second)->startSeconds == Approx (4.0));
+
+    REQUIRE (f.bus.beginTransaction ("Delete Clips").wasOk());
+    REQUIRE (f.bus.execute (std::make_unique<engine::DeleteClipCommand> (f.session, f.clip)).wasOk());
+    REQUIRE (f.bus.execute (std::make_unique<engine::DeleteClipCommand> (f.session, second)).wasOk());
+    REQUIRE (f.bus.commitTransaction().wasOk());
+    CHECK (f.session.getAudioClips().empty());
+    REQUIRE (f.bus.undo().wasOk());
+    CHECK (f.session.findAudioClip (f.clip)->startSeconds == Approx (0.0));
+    CHECK (f.session.findAudioClip (second)->startSeconds == Approx (4.0));
+}
+
