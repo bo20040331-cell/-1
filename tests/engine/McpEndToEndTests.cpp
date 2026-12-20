@@ -13,7 +13,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <string>
+#include <vector>
 #include <deque>
 #include <future>
 #include <mutex>
@@ -183,7 +186,11 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
     engine::EditSession session (tests::getEngineHost());
     project::ProjectDocument document;
     agent::ToolRegistry tools;
-    REQUIRE (agent::registerDawTools (tools, session, document).wasOk());
+    agent::ProjectActions projectActions;
+    projectActions.createNew = [] { return core::Result::ok(); };
+    projectActions.open = [] (const std::filesystem::path&) { return core::Result::ok(); };
+    projectActions.save = [] (const std::optional<std::filesystem::path>&) { return core::Result::ok(); };
+    REQUIRE (agent::registerDawTools (tools, session, document, std::move (projectActions)).wasOk());
     agent::Agent agentCore (tools, document.getCommandBus());
     Approvals approvals;
     agent::McpServer mcp (agentCore, approvals, "test");
@@ -240,7 +247,19 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
 
     const auto* list = findReply (replies, 2);
     REQUIRE (list != nullptr);
-    CHECK ((*list)["result"]["tools"].size() == 12);   // 11 project tools (incl. set_instrument, duplicate_clip) + propose_change
+    const std::vector<std::string> expectedToolNames {
+        "add_midi_clip", "add_notes", "add_track", "delete_track", "duplicate_clip",
+        "export_wav", "get_clip_notes", "get_project", "import_audio", "new_project", "open_project",
+        "propose_change", "redo", "remove_notes", "rename_project", "save_project",
+        "set_instrument", "set_master_volume", "set_tempo", "set_time_signature",
+        "set_track_mute", "set_track_pan", "set_track_solo", "set_track_volume", "undo"
+    };
+    CHECK ((*list)["result"]["tools"].size() == expectedToolNames.size());
+    std::vector<std::string> actualToolNames;
+    for (const auto& tool : (*list)["result"]["tools"])
+        actualToolNames.push_back (tool["name"].get<std::string>());
+    std::sort (actualToolNames.begin(), actualToolNames.end());
+    CHECK (actualToolNames == expectedToolNames);
 
     const auto* change = findReply (replies, 3);
     REQUIRE (change != nullptr);

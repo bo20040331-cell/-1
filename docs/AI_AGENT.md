@@ -277,3 +277,18 @@ model when enabled; the request is cancellable and counted by
 `CloudUsageLedger`. It receives the project JSON summary and no audio or file
 paths. Local-model free-form question answering remains incomplete: the local
 planner currently emits validated plans only.
+
+## MCP MIDI clip tools
+
+`add_midi_clip` creates an empty MIDI clip on an existing instrument track. It takes `track` or `track_name`, plus `start_beat` and `length_beats` (project beats). `get_project` includes the `midi_clips` array with each clip ID so a client can address it. `add_notes` adds one note using `clip_id`, `pitch`, `start_beat`, `length_beats`, and `velocity`; note beats are relative to the clip content. `remove_notes` removes the note identified by `clip_id`, `pitch`, and `start_beat`. `get_clip_notes` returns the note pitch, relative start, length, and velocity without approval. Changes use the existing MIDI commands and go through the standard preview, approval, and CommandBus undo path.
+
+## 核准後執行的 MCP 動作
+
+`tools/list` 現在也包含需核准的動作工具。單一動作會先顯示在 AI Studio，等待使用者按 Apply（或開啟 `--playtest-auto-approve`），再執行；成功與拒絕原因都會回傳。它們不建立 Command，也不新增 undo transaction。
+
+- `undo`、`redo`：使用 CommandBus；錄音或 transaction 期間拒絕，沒有對應歷史時回報原因。
+- `export_wav`：需要絕對 `path` 與已存在的 `directory`；輸出必須是該資料夾的直接子檔、`.wav` 副檔名，且不能覆蓋現有檔案或寫入 Windows 系統／程式目錄。例如 `{ "path": "D:/Exports/song.wav", "directory": "D:/Exports" }`。
+- `new_project`、`open_project`：目前專案有未存檔改動時拒絕。`open_project` 的 `path` 是絕對專案路徑。
+- `save_project`：省略 `path` 存回目前專案；提供新絕對路徑時只接受尚不存在的位置。
+
+桌面專案生命週期由 `AppController` 注入 `ProjectActions` 回呼，agent core 不依賴 desktop app。動作的預覽會顯示工具名與參數。`propose_change` 仍只接受可撤銷的 Command 工具。

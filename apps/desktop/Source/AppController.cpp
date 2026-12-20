@@ -175,7 +175,25 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
 
     // M6b: the AI assistant in AI Studio. Its tools build the same commands as the UI.
-    if (auto r = agent::registerDawTools (aiTools, session, document); r.failed())
+    agent::ProjectActions projectActions;
+    projectActions.createNew = [this]
+    {
+        if (document.hasUnsavedChanges()) return core::Result::fail ("Cannot create a project while there are unsaved changes");
+        startNewProject(); return core::Result::ok();
+    };
+    projectActions.open = [this] (const std::filesystem::path& path)
+    {
+        if (document.hasUnsavedChanges()) return core::Result::fail ("Cannot open a project while there are unsaved changes");
+        return openProjectFolder (toFile (path));
+    };
+    projectActions.save = [this] (const std::optional<std::filesystem::path>& path)
+    {
+        finishPendingEdit();
+        const auto result = path ? document.saveAs (*path) : document.save();
+        if (result.wasOk()) updateRecordingFolder();
+        return result;
+    };
+    if (auto r = agent::registerDawTools (aiTools, session, document, std::move (projectActions)); r.failed())
         jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());

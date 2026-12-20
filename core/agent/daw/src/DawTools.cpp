@@ -3,12 +3,17 @@
 
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/MixerCommands.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
 
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <filesystem>
+#include <cstdlib>
+#include <optional>
+#include <utility>
 
 namespace aurora::agent
 {
@@ -53,6 +58,47 @@ namespace
 
         return std::clamp (current + args.at (changeKey).get<double>(), lo, hi);
     }
+
+    Result validateExportWavPath (const Json& args)
+    {
+        namespace fs = std::filesystem;
+        const fs::path target = fs::u8path (args.at ("path").get<std::string>());
+        const fs::path rootArg = fs::u8path (args.at ("directory").get<std::string>());
+        if (target.empty() || rootArg.empty() || target.is_relative() || rootArg.is_relative()) return Result::fail ("WAV path and directory must be absolute");
+        std::error_code ec;
+        const auto root = fs::canonical (rootArg, ec);
+        if (ec || ! fs::is_directory (root)) return Result::fail ("Output directory does not exist");
+        const auto parent = fs::canonical (target.parent_path(), ec);
+        if (ec || parent != root) return Result::fail ("WAV file must be directly inside the specified directory");
+        if (target.filename().empty() || target.filename() == "." || target.filename() == "..") return Result::fail ("WAV file name is invalid");
+        if (lowerAscii (target.extension().string()) != ".wav") return Result::fail ("WAV export path must end in .wav");
+        if (fs::exists (target, ec) || ec) return Result::fail ("Refusing to overwrite an existing file");
+        for (const auto* variable : { "SystemRoot", "ProgramFiles", "ProgramFiles(x86)" })
+        {
+            if (const auto* value = std::getenv (variable); value != nullptr)
+            {
+                const auto forbidden = fs::weakly_canonical (fs::u8path (value), ec);
+                if (! ec && isInsideDirectory (parent, forbidden))
+                    return Result::fail ("Refusing to write to a Windows system or program directory");
+                ec.clear();
+            }
+        }
+        return Result::ok();
+    }
+
+    Result checkExportWav (const engine::EditSession& session, project::ProjectDocument& document, const Json& args)
+    {
+        if (session.isRecording()) return Result::fail ("Cannot export WAV while recording");
+        if (document.getCommandBus().isInTransaction()) return Result::fail ("Cannot export WAV while a transaction is in progress");
+        return validateExportWavPath (args);
+    }
+}
+
+bool isInsideDirectory (const std::filesystem::path& candidate, const std::filesystem::path& directory)
+{
+    if (candidate.root_name() != directory.root_name()) return false;
+    const auto relative = candidate.lexically_relative (directory);
+    return ! relative.empty() && *relative.begin() != "..";
 }
 
 Result resolveTrack (const engine::EditSession& session, const Json& args, engine::TrackId& out)
@@ -98,9 +144,132 @@ Result resolveTrack (const engine::EditSession& session, const Json& args, engin
     return Result::fail ("No track given");
 }
 
-Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document)
+Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, project::ProjectDocument& document, ProjectActions projectActions)
 {
     std::vector<Tool> tools;
+
+    const auto addAction = [&] (std::string name, std::string description, std::vector<ToolParameter> parameters,
+                                std::function<Result (const Json&, std::string&)> callback,
+                                std::function<Result (const Json&)> check = {})
+    {
+        Tool t;
+        t.spec.name = std::move (name); t.spec.description = std::move (description);
+        t.spec.parameters = std::move (parameters); t.spec.requiresApproval = true; t.spec.modifiesProject = false;
+        t.act = std::move (callback); t.checkAction = std::move (check); tools.push_back (std::move (t));
+    };
+
+    addAction ("undo", "Undo the latest project change.", {}, [&document, &session] (const Json&, std::string& result)
+    {
+        auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot undo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot undo while a transaction is in progress");
+        if (! bus.canUndo()) return Result::fail ("There is no change to undo");
+        const auto name = bus.getUndoDescription();
+        if (auto r = bus.undo(); r.failed()) return r;
+        result = "Undid " + name; return Result::ok();
+    }, [&document, &session] (const Json&)
+    {
+        const auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot undo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot undo while a transaction is in progress");
+        if (! bus.canUndo()) return Result::fail ("There is no change to undo");
+        return Result::ok();
+    });
+    addAction ("redo", "Redo the latest undone project change.", {}, [&document, &session] (const Json&, std::string& result)
+    {
+        auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot redo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot redo while a transaction is in progress");
+        if (! bus.canRedo()) return Result::fail ("There is no change to redo");
+        const auto name = bus.getRedoDescription();
+        if (auto r = bus.redo(); r.failed()) return r;
+        result = "Redid " + name; return Result::ok();
+    }, [&document, &session] (const Json&)
+    {
+        const auto& bus = document.getCommandBus();
+        if (session.isRecording()) return Result::fail ("Cannot redo while recording");
+        if (bus.isInTransaction()) return Result::fail ("Cannot redo while a transaction is in progress");
+        if (! bus.canRedo()) return Result::fail ("There is no change to redo");
+        return Result::ok();
+    });
+    addAction ("export_wav", "Export a WAV file inside the specified existing directory.",
+        { { "path", ParameterType::string, "New WAV file path", true }, { "directory", ParameterType::string, "Existing allowed output directory", true } },
+        [&session, &document] (const Json& args, std::string& result)
+        {
+            namespace fs = std::filesystem;
+            if (auto check = checkExportWav (session, document, args); check.failed()) return check;
+            const fs::path target = fs::u8path (args.at ("path").get<std::string>());
+            const auto utf8 = target.u8string();
+            const std::string targetUtf8 (reinterpret_cast<const char*> (utf8.data()), utf8.size());
+            if (auto r = session.exportWav (engine::fileFromUtf8 (targetUtf8), {}); r.failed()) return r;
+            result = "Exported " + target.string(); return Result::ok();
+        }, [&session, &document] (const Json& args) { return checkExportWav (session, document, args); });
+
+    if (projectActions.createNew)
+        addAction ("new_project", "Create a new project when the current project has no unsaved changes.", {},
+            [&document, action = projectActions.createNew] (const Json&, std::string& result)
+            {
+                if (document.hasUnsavedChanges()) return Result::fail ("Cannot create a project while there are unsaved changes");
+                if (auto r = action(); r.failed()) return r;
+                result = "Created a new project"; return Result::ok();
+            }, [&document] (const Json&)
+            {
+                return document.hasUnsavedChanges()
+                    ? Result::fail ("Cannot create a project while there are unsaved changes") : Result::ok();
+            });
+    if (projectActions.open)
+        addAction ("open_project", "Open a project folder when the current project has no unsaved changes.",
+            { { "path", ParameterType::string, "Project folder", true } },
+            [&document, action = projectActions.open] (const Json& args, std::string& result)
+            {
+                if (document.hasUnsavedChanges()) return Result::fail ("Cannot open a project while there are unsaved changes");
+                const auto path = std::filesystem::u8path (args.at ("path").get<std::string>());
+                if (path.empty() || path.is_relative()) return Result::fail ("Project path must be absolute");
+                if (auto r = action (path); r.failed()) return r;
+                result = "Opened project"; return Result::ok();
+            }, [&document] (const Json&)
+            {
+                return document.hasUnsavedChanges()
+                    ? Result::fail ("Cannot open a project while there are unsaved changes") : Result::ok();
+            });
+    if (projectActions.save)
+    {
+        const auto checkSavePath = [&document] (const Json& args)
+        {
+            namespace fs = std::filesystem;
+            if (! args.contains ("path")) return Result::ok();
+            const auto value = args.at ("path").get<std::string>();
+            const auto p = fs::u8path (value);
+            if (p.empty()) return Result::ok();
+            if (p.is_relative()) return Result::fail ("Project path must be absolute");
+            if (document.getFolder() && p == *document.getFolder()) return Result::ok();
+            auto effective = p;
+            if (lowerAscii (effective.extension().string()) != ".aurora") effective += ".aurora";
+            std::error_code ec;
+            if (fs::exists (p, ec) || ec)
+                return Result::fail ("Refusing to overwrite an existing project path");
+            ec.clear();
+            if (fs::exists (effective, ec) || ec)
+                return Result::fail ("Refusing to overwrite an existing project path");
+            return Result::ok();
+        };
+        addAction ("save_project", "Save to the current location or a new location that does not exist.",
+            { { "path", ParameterType::string, "Optional new project folder", false } },
+            [&document, action = projectActions.save, checkSavePath] (const Json& args, std::string& result)
+            {
+                std::optional<std::filesystem::path> path;
+                if (auto r = checkSavePath (args); r.failed()) return r;
+                if (args.contains ("path"))
+                {
+                    auto p = std::filesystem::u8path (args.at ("path").get<std::string>());
+                    if (p.is_relative()) return Result::fail ("Project path must be absolute");
+                    if (document.getFolder() && p == *document.getFolder()) p.clear();
+                    if (! p.empty()) path = std::move (p);
+                }
+                if (auto r = action (path); r.failed()) return r;
+                result = "Saved project"; return Result::ok();
+            }, checkSavePath);
+    }
 
     //==============================================================================
     {
@@ -131,12 +300,67 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                     { "audio_clips", audioClips[track.trackId] },
                                     { "midi_clips", midiClips[track.trackId] } });
 
+            Json midiClipList = Json::array();
+            for (const auto& clip : session.getMidiClips())
+                midiClipList.push_back ({ { "clip_id", clip.clipId }, { "track", clip.trackIndex + 1 },
+                                          { "start_beat", clip.startBeat }, { "length_beats", clip.lengthBeats },
+                                          { "name", clip.name } });
+
             answer = { { "name", settings.name },
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
-                       { "tracks", std::move (tracks) } };
+                       { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) } };
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    for (const bool volume : { true, false })
+    {
+        Tool t;
+        t.spec.name = volume ? "set_track_volume" : "set_track_pan";
+        t.spec.description = volume ? "Set one track's level in dB." : "Set one track's pan from -1 (left) to +1 (right).";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { volume ? "db" : "pan", ParameterType::number,
+                                volume ? "Track level in dB" : "Pan position", true,
+                                volume ? std::optional<double> (engine::EditSession::minTrackVolumeDb) : std::optional<double> (-1.0),
+                                volume ? std::optional<double> (engine::EditSession::maxTrackVolumeDb) : std::optional<double> (1.0), {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session, volume] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            const auto value = static_cast<float> (args.at (volume ? "db" : "pan").get<double>());
+            if (volume) command = std::make_unique<engine::SetTrackVolumeCommand> (session, track, value);
+            else command = std::make_unique<engine::SetTrackPanCommand> (session, track, value);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "import_audio";
+        t.spec.description = "Import an audio file as a clip on a new track.";
+        t.spec.parameters = { { "path", ParameterType::string, "Path to an existing audio file", true, std::nullopt, std::nullopt, {} },
+                              { "start_seconds", ParameterType::number, "Timeline start in seconds", false, 0.0, 100000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto path = args.at ("path").get<std::string>();
+            if (path.empty()) return Result::fail ("Audio path must not be empty");
+            const juce::File file (engine::fileFromUtf8 (path));
+            const auto extension = lowerAscii (file.getFileExtension().toStdString());
+            if (extension != ".wav" && extension != ".aif" && extension != ".aiff"
+                && extension != ".flac" && extension != ".mp3" && extension != ".ogg")
+                return Result::fail ("Unsupported audio file extension '" + extension
+                                     + "'; supported extensions are .wav, .aif, .aiff, .flac, .mp3 and .ogg");
+            if (! file.existsAsFile())
+                return Result::fail ("Audio file does not exist: " + path);
+            command = std::make_unique<engine::ImportAudioClipCommand> (session, engine::fileFromUtf8 (path),
+                args.value ("start_seconds", 0.0));
             return Result::ok();
         };
         tools.push_back (std::move (t));
@@ -336,6 +560,99 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 return r;
 
             command = std::make_unique<engine::SetTrackFlagCommand> (session, track, flag, args.at (valueName).get<bool>());
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    // MIDI clips and notes use the existing undoable engine commands. Times for
+    // clips are project beats; note starts are relative to the clip content.
+    {
+        Tool t;
+        t.spec.name = "add_midi_clip";
+        t.spec.description = "Add an empty MIDI clip to an instrument track at a project beat position.";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { "start_beat", ParameterType::number, "Project beat where the clip starts", true, 0.0, 1000000.0, {} },
+                              { "length_beats", ParameterType::number, "Clip length in beats", true, 0.001, 1000000.0, {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            if (! session.isInstrumentTrack (track)) return Result::fail ("MIDI clips require an instrument track");
+            const auto start = args.at ("start_beat").get<double>();
+            const auto length = args.at ("length_beats").get<double>();
+            if (! std::isfinite (start) || ! std::isfinite (length)) return Result::fail ("Beat positions must be finite");
+            command = std::make_unique<engine::CreateMidiClipCommand> (session, track, start, length);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    const auto noteParameters = []
+    {
+        return std::vector<ToolParameter> { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} },
+            { "pitch", ParameterType::integer, "MIDI pitch (0-127)", true, 0.0, 127.0, {} },
+            { "start_beat", ParameterType::number, "Beat offset from the clip content start", true, 0.0, 1000000.0, {} },
+            { "length_beats", ParameterType::number, "Note length in beats", true, 0.001, 1000000.0, {} },
+            { "velocity", ParameterType::integer, "MIDI velocity (1-127)", true, 1.0, 127.0, {} } };
+    };
+    {
+        Tool t;
+        t.spec.name = "add_notes";
+        t.spec.description = "Add one MIDI note to a clip; the change is undoable.";
+        t.spec.parameters = noteParameters();
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto clips = session.getMidiClips();
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clip = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (clip == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            const auto start = args.at ("start_beat").get<double>();
+            const auto length = args.at ("length_beats").get<double>();
+            if (! std::isfinite (start) || ! std::isfinite (length)) return Result::fail ("Beat positions must be finite");
+            if (start + length > clip->lengthBeats)
+                return Result::fail ("The note ends after the MIDI clip length of "
+                                     + std::to_string (clip->lengthBeats) + " beats");
+            command = std::make_unique<engine::AddNotesCommand> (session, id, std::vector { engine::MidiNoteInfo {
+                args.at ("pitch").get<int>(), start, length, args.at ("velocity").get<int>() } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "remove_notes";
+        t.spec.description = "Remove one MIDI note matching pitch and start beat from a clip; the change is undoable.";
+        t.spec.parameters = { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} },
+                              { "pitch", ParameterType::integer, "MIDI pitch (0-127)", true, 0.0, 127.0, {} },
+                              { "start_beat", ParameterType::number, "Beat offset from the clip content start", true, 0.0, 1000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clips = session.getMidiClips();
+            const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            command = std::make_unique<engine::DeleteNotesCommand> (session, id, std::vector { engine::MidiNoteInfo {
+                args.at ("pitch").get<int>(), args.at ("start_beat").get<double>(), 1.0, 100 } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "get_clip_notes";
+        t.spec.description = "Read a MIDI clip's notes with pitch, start, length and velocity.";
+        t.spec.modifiesProject = false;
+        t.spec.parameters = { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} } };
+        t.read = [&session] (const Json& args, Json& answer)
+        {
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clips = session.getMidiClips();
+            const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            answer = Json::array();
+            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", n.startBeat }, { "length_beats", n.lengthBeats }, { "velocity", n.velocity } });
             return Result::ok();
         };
         tools.push_back (std::move (t));
