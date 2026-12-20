@@ -213,29 +213,43 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                     ? Result::fail ("Cannot open a project while there are unsaved changes") : Result::ok();
             });
     if (projectActions.save)
+    {
+        const auto checkSavePath = [&document] (const Json& args)
+        {
+            namespace fs = std::filesystem;
+            if (! args.contains ("path")) return Result::ok();
+            const auto value = args.at ("path").get<std::string>();
+            const auto p = fs::u8path (value);
+            if (p.empty()) return Result::ok();
+            if (p.is_relative()) return Result::fail ("Project path must be absolute");
+            if (document.getFolder() && p == *document.getFolder()) return Result::ok();
+            auto effective = p;
+            if (lowerAscii (effective.extension().string()) != ".aurora") effective += ".aurora";
+            std::error_code ec;
+            if (fs::exists (p, ec) || ec)
+                return Result::fail ("Refusing to overwrite an existing project path");
+            ec.clear();
+            if (fs::exists (effective, ec) || ec)
+                return Result::fail ("Refusing to overwrite an existing project path");
+            return Result::ok();
+        };
         addAction ("save_project", "Save to the current location or a new location that does not exist.",
             { { "path", ParameterType::string, "Optional new project folder", false } },
             [&document, action = projectActions.save] (const Json& args, std::string& result)
             {
                 std::optional<std::filesystem::path> path;
+                if (auto r = checkSavePath (args); r.failed()) return r;
                 if (args.contains ("path"))
                 {
                     auto p = std::filesystem::u8path (args.at ("path").get<std::string>());
-                    if (p.empty() || p.is_relative()) return Result::fail ("Project path must be absolute");
+                    if (p.is_relative()) return Result::fail ("Project path must be absolute");
                     if (document.getFolder() && p == *document.getFolder()) p.clear();
-                    else
-                    {
-                        auto effective = p;
-                        if (lowerAscii (effective.extension().string()) != ".aurora") effective += ".aurora";
-                        std::error_code ec;
-                        if (std::filesystem::exists (effective, ec) || ec)
-                            return Result::fail ("Refusing to overwrite an existing project path");
-                    }
                     if (! p.empty()) path = std::move (p);
                 }
                 if (auto r = action (path); r.failed()) return r;
                 result = "Saved project"; return Result::ok();
-            });
+            }, checkSavePath);
+    }
 
     //==============================================================================
     {

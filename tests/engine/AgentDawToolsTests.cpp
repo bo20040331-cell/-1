@@ -20,6 +20,7 @@
 
 #include <vector>
 #include <cstdlib>
+#include <chrono>
 
 using namespace aurora;
 using agent::Json;
@@ -117,9 +118,18 @@ TEST_CASE ("Project lifecycle actions use injected callbacks and protect unsaved
     CHECK (p.lifecycleCalls == 3);
     REQUIRE (p.agent.prepareAction ("open_project", Json { { "path", "relative-project" } }, pending).wasOk());
     CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
-    REQUIRE (p.agent.prepareAction ("save_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).wasOk());
-    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded); // an existing location is never overwritten
+    CHECK (p.agent.prepareAction ("save_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed()); // an existing location is never overwritten
     CHECK (p.lifecycleCalls == 3);
+    const auto uniqueSuffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto appearsAfterPreview = std::filesystem::temp_directory_path()
+                                     / ("aurora-save-action-appears-after-preview-" + std::to_string (uniqueSuffix));
+    std::error_code pathError;
+    REQUIRE_FALSE (std::filesystem::exists (appearsAfterPreview, pathError));
+    REQUIRE (p.agent.prepareAction ("save_project", Json { { "path", appearsAfterPreview.string() } }, pending).wasOk());
+    REQUIRE (std::filesystem::create_directory (appearsAfterPreview, pathError));
+    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.lifecycleCalls == 3);
+    std::filesystem::remove_all (appearsAfterPreview, pathError);
     REQUIRE (p.document.execute (std::make_unique<project::RenameProjectCommand> (p.document.getSettingsForCommands(), "Changed")).wasOk());
     CHECK (p.agent.prepareAction ("new_project", Json::object(), pending).failed());
     CHECK (p.agent.prepareAction ("open_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed());
@@ -175,11 +185,19 @@ TEST_CASE ("Undo and redo actions refuse while recording", "[engine][agent][reco
     for (const auto* name : { "undo", "redo" })
     {
         agent::PendingChange pending;
-        REQUIRE (p.agent.prepareAction (name, Json::object(), pending).wasOk());
-        const auto report = p.agent.approve (std::move (pending));
-        CHECK_FALSE (report.succeeded);
-        CHECK (report.error.find ("recording") != std::string::npos);
+        const auto prepared = p.agent.prepareAction (name, Json::object(), pending);
+        CHECK (prepared.failed());
+        CHECK (prepared.getError().find ("recording") != std::string::npos);
     }
+    (void) p.session.stopRecording();
+
+    REQUIRE (p.document.getCommandBus().execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepareAction ("undo", Json::object(), pending).wasOk());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto report = p.agent.approve (std::move (pending));
+    CHECK_FALSE (report.succeeded);
+    CHECK (report.error.find ("recording") != std::string::npos);
     (void) p.session.stopRecording();
 }
 
