@@ -87,7 +87,8 @@ public:
     static constexpr int recordingInputMenuBase = 0x3000;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
-    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave);
+    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
+                   bool playtestAutoApprove = false);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -443,6 +444,7 @@ private:
     void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;
 
     project::Autosave* autosave = nullptr;
+    bool playtestAutoApprove = false;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
     juce::uint32 lastAutosaveCheckMs = 0;

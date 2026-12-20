@@ -39,6 +39,8 @@ namespace
         int requests = 0;
         std::uint64_t ticket = 0;
         std::vector<std::string> withdrawn;
+        bool autoApprove = false;
+        agent::Agent* agentToApprove = nullptr;
 
         void requestApproval (std::uint64_t t, agent::PendingChange change, const std::string& clientName,
                               std::function<void (const agent::ExecutionReport&)> callback) override
@@ -48,6 +50,12 @@ namespace
             done = std::move (callback);
             client = clientName;
             ++requests;
+            if (autoApprove && agentToApprove != nullptr)
+            {
+                auto report = agentToApprove->approve (std::move (*pending));
+                pending.reset();
+                std::exchange (done, nullptr) (report);
+            }
         }
 
         void withdrawApproval (std::uint64_t t, const std::string& reason) override
@@ -91,6 +99,7 @@ namespace
             get.spec.modifiesProject = false;
             get.read = [this] (const Json&, Json& answer) { answer = { { "value", value } }; return Result::ok(); };
             REQUIRE (tools.add (std::move (get)).wasOk());
+            approvals.agentToApprove = &agentCore;
         }
 
         void send (const Json& message, std::uint64_t session = 0)
@@ -111,6 +120,19 @@ namespace
         std::string lastText() const   { return replies.back()["result"]["content"][0]["text"].get<std::string>(); }
         bool lastIsError() const       { return replies.back()["result"]["isError"].get<bool>(); }
     };
+}
+
+TEST_CASE ("MCP: playtest auto-approval executes and reports through normal approval", "[agent][mcp]")
+{
+    Fixture f;
+    f.approvals.autoApprove = true;
+    f.send (f.call (9, "set_value", { { "value", 7 } }));
+    REQUIRE (f.replies.size() == 1);
+    CHECK_FALSE (f.lastIsError());
+    CHECK (f.lastText().find ("Applied") != std::string::npos);
+    CHECK (f.value == 7);
+    CHECK (f.bus.getNumUndoSteps() == 1);
+    CHECK_FALSE (f.approvals.pending.has_value());
 }
 
 TEST_CASE ("MCP: initialize negotiates the version and remembers the client", "[agent][mcp]")

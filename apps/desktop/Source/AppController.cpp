@@ -75,9 +75,10 @@ namespace
 
 //==============================================================================
 AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
-                              project::Autosave* autosaveSlot)
-    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot)
+                              project::Autosave* autosaveSlot, bool autoApprove)
+    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), playtestAutoApprove (autoApprove)
 {
+    view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
     analyser = std::make_unique<ClipAnalyser> (analysisStore);
     analysisStore.onChange = [this] { refreshAnalysisPanel(); };
 
@@ -739,7 +740,13 @@ void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange 
     const auto client = juce::String::fromUTF8 (clientName.c_str());
     showAiPreview (client);
     view.getWorkspaces().showWorkspace (Workspace::aiStudio);
-    view.showStatusMessage (client + " proposes a change: check it in AI Studio and press Apply or Cancel");
+    if (playtestAutoApprove)
+    {
+        view.showStatusMessage (client + " proposes a change: applying automatically for playtest");
+        (void) applyAiChange();   // follows the same validation, stale-project and CommandBus path as Apply
+    }
+    else
+        view.showStatusMessage (client + " proposes a change: check it in AI Studio and press Apply or Cancel");
 }
 
 void AppController::withdrawApproval (std::uint64_t ticket, const std::string& reason)

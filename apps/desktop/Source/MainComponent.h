@@ -15,6 +15,7 @@ class MainComponent final : public juce::Component
 {
 public:
     explicit MainComponent (juce::String buildAndAudioStatus);
+    void setPlaytestAutoApproveBannerVisible (bool visible);
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
@@ -36,6 +37,7 @@ private:
     juce::String buildStatus, statusMessage;
     bool statusIsError = false;
     juce::Rectangle<int> statusBarArea;
+    bool playtestAutoApproveBannerVisible = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

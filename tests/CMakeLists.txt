@@ -2,6 +2,7 @@ include(Catch)
 
 add_executable(aurora_tests
     core/BuildInfoTests.cpp
+    core/LaunchOptionsTests.cpp
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
     project/ProjectFileTests.cpp

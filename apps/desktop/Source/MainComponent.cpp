@@ -30,9 +30,25 @@ void MainComponent::showStatusMessage (const juce::String& message, bool isError
     repaint (statusBarArea);
 }
 
+void MainComponent::setPlaytestAutoApproveBannerVisible (bool visible)
+{
+    playtestAutoApproveBannerVisible = visible;
+    repaint();
+}
+
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
+
+    if (playtestAutoApproveBannerVisible)
+    {
+        auto banner = getLocalBounds().removeFromTop (34);
+        g.setColour (juce::Colour (0xffa83d18));
+        g.fillRect (banner);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (16.0f).withStyle ("Bold"));
+        g.drawText (juce::String::fromUTF8 ("试玩自动确认已开启"), banner, juce::Justification::centred, false);
+    }
 
     g.setColour (theme::statusBar);
     g.fillRect (statusBarArea);
@@ -51,6 +67,8 @@ void MainComponent::resized()
 {
     auto area = getLocalBounds();
     statusBarArea = area.removeFromBottom (26);
+    if (playtestAutoApproveBannerVisible)
+        area.removeFromTop (34);
     transportBar.setBounds (area.removeFromTop (56));
     workspaces.setBounds (area);
 }

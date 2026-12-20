@@ -7,6 +7,7 @@
 
 #include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/core/BuildInfo.h"
+#include "aurora/core/LaunchOptions.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/EngineHost.h"
 #include "aurora/engine/testing/HostedAudio.h"
@@ -17,6 +18,9 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cmath>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace aurora::desktop
 {
@@ -58,9 +62,20 @@ public:
             autosave = std::make_unique<project::Autosave> (toPath (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                                                                        .getChildFile ("AURORA/Autosave/Current.aurora")));
 
+        const auto commandLineArguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        std::vector<std::string> argumentStorage;
+        std::vector<std::string_view> argumentViews;
+        argumentStorage.reserve (static_cast<std::size_t> (commandLineArguments.size()));
+        for (const auto& argument : commandLineArguments)
+            argumentStorage.push_back (argument.toStdString());
+        argumentViews.reserve (argumentStorage.size());
+        for (const auto& argument : argumentStorage)
+            argumentViews.emplace_back (argument);
+        const bool playtestAutoApprove = core::hasPlaytestAutoApproveArgument (argumentViews);
+
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get());
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
