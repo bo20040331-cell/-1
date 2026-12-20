@@ -261,7 +261,9 @@ TEST_CASE ("Copying a MIDI clip keeps its notes and is one undo step", "[engine]
     CHECK (copyInfo->startSeconds == Approx (4.0));
     CHECK (copyInfo->lengthBeats == Approx (sourceInfo->lengthBeats));
     CHECK (copyInfo->notes == sourceInfo->notes);
-    CHECK (session.measureOutputPeak (0.1, 1.9) == Approx (session.measureOutputPeak (4.1, 5.9)).margin (0.01));
+    // 4OSC starts oscillators at random phases, so two renders of the same
+    // notes differ by a few percent in peak level.
+    CHECK (session.measureOutputPeak (0.1, 1.9) == Approx (session.measureOutputPeak (4.1, 5.9)).epsilon (0.1));
 
     REQUIRE (bus.undo().wasOk());
     CHECK_FALSE (session.findMidiClip (copyId).has_value());
