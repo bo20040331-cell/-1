@@ -1913,7 +1913,14 @@ core::Result AppController::toggleRecording()
         recordingInput = 0;
 
     updateRecordingFolder();
+    recordingStartSeconds = session.getPositionSeconds();
+    if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
+        recordingTargetTrack = 0;
+    if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
+        recordingTargetTrack = selectedClip->trackId;
     const auto result = session.startRecording (recordingInput);
+    if (result.failed())
+        recordingTargetTrack = 0;
     refreshViews();
     reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
                               + "... (R or Space to stop)");
@@ -1923,6 +1930,7 @@ core::Result AppController::toggleRecording()
 core::Result AppController::finishRecording()
 {
     const auto takes = session.stopRecording();
+    const auto stoppedAt = session.getPositionSeconds();
     if (takes.empty())
     {
         refreshViews();
@@ -1937,7 +1945,15 @@ core::Result AppController::finishRecording()
     {
         if (result.failed())
             break;
-        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, take.file, take.startSeconds));
+        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (
+            session, take.file, recordingStartSeconds, recordingTargetTrack));
+    }
+
+    if (result.wasOk() && recordingTargetTrack == 0)
+    {
+        const auto tracks = session.getAudioTracks();
+        if (! tracks.empty())
+            recordingTargetTrack = tracks.back().trackId;   // ImportAudioClipCommand appended the new track.
     }
 
     if (result.wasOk())
@@ -1946,6 +1962,8 @@ core::Result AppController::finishRecording()
         bus.rollbackTransaction();
 
     refreshViews();
+    session.setPositionSeconds (stoppedAt);
+    refreshPosition();
     reportResult (result, "Recorded " + takes.front().file.getFileName() + " (Ctrl+Z removes it)");
     return result;
 }

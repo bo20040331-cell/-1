@@ -244,8 +244,9 @@ public:
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
-    /** Starts recording from the chosen input, or stops it and adds what was
-        recorded as clips on new tracks (one undo step, "Record"). */
+    /** Starts recording from the chosen input, or stops it and adds the take
+        at the captured playhead on the selected/last recording track (one
+        undo step, "Record"). */
     core::Result toggleRecording();
     bool isRecording() const;
 
@@ -378,6 +379,8 @@ private:
     bool shownAsPlaying = false;
     bool shownAsRecording = false;
     int recordingInput = 0;
+    engine::TrackId recordingTargetTrack = 0;
+    double recordingStartSeconds = 0.0;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
     engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)

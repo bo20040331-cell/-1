@@ -122,6 +122,31 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     CHECK (session.getAudioClips().size() == 1);
 }
 
+TEST_CASE ("Consecutive recording clips can share a track and undo only the later take", "[engine][record][commands]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    const auto first = tests::writeSineWav (temp.folder.getChildFile ("first.wav"), 0.5);
+    const auto second = tests::writeSineWav (temp.folder.getChildFile ("second.wav"), 0.4);
+    commands::CommandBus bus;
+
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, first, 0.0)).wasOk());
+    const auto track = session.getAudioClips().front().trackId;
+    REQUIRE (session.getNumAudioTracks() == 1);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, second, 0.5, track)).wasOk());
+
+    const auto clips = session.getAudioClips();
+    REQUIRE (clips.size() == 2);
+    CHECK (clips[0].trackId == track);
+    CHECK (clips[1].trackId == track);
+    CHECK (clips[1].startSeconds == Approx (clips[0].startSeconds + clips[0].lengthSeconds).margin (0.001));
+
+    REQUIRE (bus.undo().wasOk());
+    CHECK (session.getNumAudioTracks() == 1);
+    REQUIRE (session.getAudioClips().size() == 1);
+    CHECK (session.getAudioClips().front().trackId == track);
+}
+
 TEST_CASE ("Repeated recordings remove their temporary tracks and input targets", "[engine][record]")
 {
     TempFolder temp;

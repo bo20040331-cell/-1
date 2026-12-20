@@ -120,3 +120,6 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - `measureOutputPeak` 量的是各軌混合後、套用總音量**之前**的聲音；要確認最後聽到的聲音請用 `exportWav`。
 - 輸出 WAV 沒有進度視窗也不能取消，長的專案輸出時介面會停住直到完成。
 - 存檔時複製大型聲音檔是在 UI 執行緒同步進行，介面會短暫停頓。
+# Recording continuation
+
+The desktop controller captures the playhead and destination track when recording starts. It uses the selected audio clip's track when available, otherwise it reuses the last recording track; if neither exists, `ImportAudioClipCommand` creates a track. Stopping restores the playhead to its stop position. Each completed take is committed through the CommandBus as one undoable Record transaction.
