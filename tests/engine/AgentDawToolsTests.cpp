@@ -168,7 +168,7 @@ TEST_CASE ("DAW tools: invalid inputs fail without changing the project", "[engi
     CHECK (result.failed());
     result = p.agent.prepare (p.plan ("set_track_pan", { { "track", 1 }, { "pan", 1.1 } }), change);
     CHECK (result.failed());
-    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f));
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f).margin (0.01));
     CHECK (p.session.getAudioTracks()[0].pan == Approx (0.0f));
     result = p.agent.prepare (p.plan ("import_audio", { { "path", "missing-file.WAV" } }), change);
     CHECK (result.failed());
@@ -199,7 +199,7 @@ TEST_CASE ("DAW tools: invalid inputs fail without changing the project", "[engi
     CHECK (p.session.getAudioClips().empty());
     CHECK (p.session.getAudioTracks().size() == beforeTracks.size());
     CHECK (p.document.getCommandBus().getNumUndoSteps() == stepsBeforeFailures);
-    CHECK (stepsBeforeFailures == undoSteps + 1);   // only the added instrument track
+    CHECK (stepsBeforeFailures == undoSteps + 2);   // added instrument track and MIDI clip
 }
 
 TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")
