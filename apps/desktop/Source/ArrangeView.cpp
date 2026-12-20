@@ -18,7 +18,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
 {
     auto sameTrack = [] (const Track& a, const Track& b)
     {
-        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
+        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo && a.recordArmed == b.recordArmed
             && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
@@ -130,7 +130,9 @@ public:
 
         muteButton.setTooltip ("Mute this track");
         armButton.setTooltip ("Arm this track for recording");
-        armButton.setColour (juce::TextButton::buttonOnColourId, theme::record);
+        armButton.setColour (juce::TextButton::buttonColourId, theme::panel);
+        armButton.setColour (juce::TextButton::buttonOnColourId, theme::panel);
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
         armButton.onClick = [this] { if (owner.onSetRecordArmed) owner.onSetRecordArmed (track.trackId, ! track.recordArmed); };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
@@ -179,7 +181,8 @@ public:
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
         armButton.setToggleState (t.recordArmed, juce::dontSendNotification);
         armButton.setButtonText (t.recordArmed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
-        armButton.setColour (juce::TextButton::textColourOffId, t.recordArmed ? theme::record : theme::dimText);
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
+        armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
         int presetId = 1;
         const auto preset = t.instrumentPreset.toLowerCase();
@@ -199,6 +202,7 @@ public:
         g.fillAll (theme::panel);
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
+        g.setColour (owner.getSelectedTrackId() == track.trackId ? theme::accent : theme::outline);
         g.fillRect (0, 0, 3, getHeight() - 1);
 
         g.setColour (track.muted ? theme::dimText : theme::text);
@@ -230,6 +234,12 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (! e.mods.isPopupMenu())
+        {
+            owner.selectedTrackId = track.trackId;
+            for (auto& header : owner.headers)
+                header->repaint();
+        }
         if (! e.mods.isPopupMenu())
             return;
 
@@ -906,6 +916,8 @@ void ArrangeView::setContent (const TimelineContent& newContent)
         return;
 
     content = newContent;
+    if (std::none_of (content.tracks.begin(), content.tracks.end(), [this] (const auto& t) { return t.trackId == selectedTrackId; }))
+        selectedTrackId = 0;
 
     selectedClipIds.erase (std::remove_if (selectedClipIds.begin(), selectedClipIds.end(), [this] (auto id)
     {

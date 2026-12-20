@@ -9,11 +9,11 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 | 類別 | 責任 |
 |---|---|
 | `EngineHost` | 建立並擁有整個程序唯一的 `tracktion::Engine`（AGENTS.md §12）。提供 `describeAudioDevice()` 給狀態列、`getAudioDeviceManager()`（JUCE 型別）給音訊設定視窗與裝置變更通知；Tracktion Engine 本身只能經由私有的 `EngineHostAccess`（`src/EngineHostImpl.h`）取得。安裝 `AuroraUIBehaviour`：Tracktion 的長時間工作（離線渲染等）在呼叫的執行緒上同步跑完，沒有進度視窗。 |
-| `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的內容變更：`insertAudioClip`、音軌（`getAudioTracks`、`insertAudioTrack`、`removeTrack`、`setTrackMute`／`setTrackSolo`）、快照（`snapshotTrack`／`restoreTrack`、`snapshotClip`／`removeClip`／`restoreClip`）。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
+| `EditSession` | 包裝目前專案的 `tracktion::Edit`。Transport（`play`／`stop`／`isPlaying`／位置、`playFromStartIfAtEnd`、`stopIfPastEnd`）、`measureOutputPeak`（離線渲染峰值）、`applySettings`（Tempo、拍號）、片段查詢（`getAudioClips`、`getContentEndSeconds`），以及只給命令呼叫的內容變更：`insertAudioClip`、音軌（`getAudioTracks`、`insertAudioTrack`、`removeTrack`、`setTrackMute`／`setTrackSolo`／`setTrackRecordArmed`）、快照（`snapshotTrack`／`restoreTrack`、`snapshotClip`／`removeClip`／`restoreClip`）。錄音可指定既有音軌，未指定時保留新增暫存錄音軌的行為。`reset()` 換成空的 Edit（新建、開啟專案時）。 |
 | `SetMasterVolumeCommand` | 命令名稱 `set_master_volume`（`MixerCommands.h`）。驗證範圍 -60 到 +6 dB；`apply()` 記下原本的值再設定 Edit 的總音量；`revert()` 還原。推桿拖動時 `AppController` 開一個 CommandBus 交易，拖動中的每個值都是一個命令，放開時 commit，所以一次拖動只有一個 Undo 步驟。 |
 | `ImportAudioClipCommand` | 命令名稱 `import_audio`。驗證檔案存在、是引擎讀得懂的音訊、起點 ≥ 0；`apply()` 在最後面加一條新音軌並放入整個檔案；`revert()` 移除這條新音軌；Redo 放回同一條音軌與片段（id 相同）。 |
 | `MoveClipCommand`／`TrimClipCommand`／`SplitClipCommand`／`DeleteClipCommand` | 命令名稱 `move_clip`、`trim_clip`、`split_clip`、`delete_clip`（`AudioClipCommands.h`，M2b）。移動（可換音軌）、修剪（聲音留在原時間位置，範圍不得超出檔案）、在片段內部分割、刪除單一片段（音軌保留）。Undo 一律放回執行前的片段快照；分割的 Redo 放回第一次分割後的兩段，所以右半邊 id 不變。錄音中拒絕。`ImportAudioClipCommand` 可指定目標音軌（拖入檔案時），此時只加片段、Undo 只移除片段。 |
-| `AddTrackCommand`／`DeleteTrackCommand`／`SetTrackFlagCommand` | 命令名稱 `add_track`、`delete_track`、`set_track_mute`、`set_track_solo`（`TrackCommands.h`）。新增空音軌（沒有自己的名稱，顯示為「Track 位置」）；刪除音軌連同片段，Undo 放回原位；靜音／獨奏記下原值以便還原。驗證音軌存在。 |
+| `AddTrackCommand`／`DeleteTrackCommand`／`SetTrackFlagCommand` | 命令名稱 `add_track`、`delete_track`、`set_track_mute`、`set_track_solo`、`set_track_record_arm`（`TrackCommands.h`）。新增空音軌（沒有自己的名稱，顯示為「Track 位置」）；刪除音軌連同片段，Undo 放回原位；靜音／獨奏／錄音準備記下原值以便還原。錄音準備狀態寫入 Tracktion 音軌狀態，隨 Edit 存檔。驗證音軌存在，錄音期間拒絕切換。 |
 
 ## 規則
 

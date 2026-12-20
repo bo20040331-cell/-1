@@ -17,6 +17,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <cmath>
+#include <algorithm>
 
 using namespace aurora;
 using Catch::Approx;
@@ -120,6 +121,35 @@ TEST_CASE ("Record an input, add the take as an undoable clip", "[engine][record
     INFO (redone.getError());
     REQUIRE (redone.wasOk());
     CHECK (session.getAudioClips().size() == 1);
+}
+
+TEST_CASE ("Recording into an existing target preserves the track and records only new clips", "[engine][record][tracks]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto tracks = session.getAudioTracks();
+    const auto target = tracks[1].trackId;
+    const auto existingWav = tests::writeSineWav (temp.folder.getChildFile ("existing.wav"), 0.25);
+    REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, existingWav, 0.0, target)).wasOk());
+    const auto existingClip = session.getAudioClips().front().clipId;
+    const auto input = session.getAudioInputs();
+    REQUIRE_FALSE (input.empty());
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    double phase = 0.0;
+    feedSine (audio, 2, 0.1, phase);
+    REQUIRE (session.startRecording (0, target).wasOk());
+    feedSine (audio, 2, 0.7, phase);
+    const auto takes = session.stopRecording();
+    REQUIRE (takes.size() == 1);
+    CHECK (session.getNumAudioTracks() == 2);
+    const auto clips = session.getAudioClips();
+    REQUIRE (clips.size() == 2);
+    CHECK (std::any_of (clips.begin(), clips.end(), [existingClip] (const auto& clip) { return clip.clipId == existingClip; }));
+    CHECK (std::all_of (clips.begin(), clips.end(), [target] (const auto& clip) { return clip.trackId == target; }));
 }
 
 TEST_CASE ("Consecutive recording clips can share a track and undo only the later take", "[engine][record][commands]")
@@ -254,6 +284,7 @@ TEST_CASE ("Track and clip commands are refused while recording, even through th
     CHECK (bus.execute (std::make_unique<engine::DeleteTrackCommand> (session, existing)).failed());
     CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::mute, true)).failed());
     CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::solo, true)).failed());
+    CHECK (bus.execute (std::make_unique<engine::SetTrackFlagCommand> (session, existing, Flag::recordArm, true)).failed());
     CHECK (bus.execute (std::make_unique<engine::MoveClipCommand> (session, clip, existing, 1.0)).failed());
     CHECK (bus.execute (std::make_unique<engine::TrimClipCommand> (session, clip, 0.0, 1.0)).failed());
     CHECK (bus.execute (std::make_unique<engine::SplitClipCommand> (session, clip, 0.5)).failed());

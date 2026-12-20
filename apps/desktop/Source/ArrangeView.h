@@ -133,6 +133,8 @@ public:
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
+    /** Track selected by clicking its header, 0 when none. */
+    juce::uint64 getSelectedTrackId() const noexcept  { return selectedTrackId; }
     const std::vector<juce::uint64>& getSelectedClipIds() const noexcept { return selectedClipIds; }
     void setSelectedClipId (juce::uint64);
     void setSelectedClipIds (std::vector<juce::uint64>);
@@ -227,6 +229,7 @@ private:
     double playheadSeconds = 0.0;
     double recordingStartSeconds = -1.0;
     juce::uint64 selectedClipId = 0;
+    juce::uint64 selectedTrackId = 0;
     std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 

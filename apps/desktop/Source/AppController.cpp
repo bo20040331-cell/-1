@@ -162,6 +162,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    arrange.onSetRecordArmed = [this] (juce::uint64 id, bool on)
+    {
+        const auto result = document.execute (std::make_unique<engine::SetTrackFlagCommand> (
+            session, id, engine::SetTrackFlagCommand::Flag::recordArm, on));
+        if (result.failed())
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        refreshViews();
+    };
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
@@ -341,7 +349,7 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo,
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.recordArmed,
                                     t.instrument, juce::String::fromUTF8 (t.instrumentPreset.c_str()) });
 
     for (const auto& c : session.getAudioClips())
@@ -1922,10 +1930,30 @@ core::Result AppController::toggleRecording()
     recordingStartSeconds = session.getPositionSeconds();
     if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
         recordingTargetTrack = 0;
-    if (! recordingPaused || recordingTargetTrack == 0)
-        if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
-            recordingTargetTrack = selectedClip->trackId;
-    const auto result = session.startRecording (recordingInput);
+    if (! recordingPaused)
+    {
+        recordingTargetTrack = 0;
+        for (const auto& track : session.getAudioTracks())
+            if (track.recordArmed && ! track.bus)
+            {
+                recordingTargetTrack = track.trackId;
+                break; // recording currently accepts one target
+            }
+        if (recordingTargetTrack == 0)
+        {
+            const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+            for (const auto& track : session.getAudioTracks())
+                if (track.trackId == selectedTrack && ! track.bus)
+                {
+                    recordingTargetTrack = track.trackId;
+                    break;
+                }
+        }
+        if (recordingTargetTrack == 0)
+            if (const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId()))
+                recordingTargetTrack = selectedClip->trackId;
+    }
+    const auto result = session.startRecording (recordingInput, recordingTargetTrack);
     if (result.failed())
         recordingTargetTrack = 0;
     refreshViews();
