@@ -15,7 +15,9 @@ namespace aurora::agent
 
     Tools (see docs/AI_AGENT.md for the arguments):
       get_project (read only), set_tempo, set_time_signature, rename_project,
-      set_master_volume, add_track, delete_track, set_track_mute, set_track_solo.
+      set_master_volume, add_track, delete_track, set_track_mute, set_track_solo,
+      set_track_volume, set_track_pan, import_audio,
+      add_midi_clip, add_notes, remove_notes, get_clip_notes.
 
     Tracks are named by "track" (1 = top track, as in the Arrange view) or
     "track_name" (case-insensitive, must match exactly one track).

@@ -3,6 +3,7 @@
 
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/MixerCommands.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/project/ProjectCommands.h"
 
@@ -131,12 +132,67 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                     { "audio_clips", audioClips[track.trackId] },
                                     { "midi_clips", midiClips[track.trackId] } });
 
+            Json midiClipList = Json::array();
+            for (const auto& clip : session.getMidiClips())
+                midiClipList.push_back ({ { "clip_id", clip.clipId }, { "track", clip.trackIndex + 1 },
+                                          { "start_beat", clip.startBeat }, { "length_beats", clip.lengthBeats },
+                                          { "name", clip.name } });
+
             answer = { { "name", settings.name },
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
-                       { "tracks", std::move (tracks) } };
+                       { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) } };
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    for (const bool volume : { true, false })
+    {
+        Tool t;
+        t.spec.name = volume ? "set_track_volume" : "set_track_pan";
+        t.spec.description = volume ? "Set one track's level in dB." : "Set one track's pan from -1 (left) to +1 (right).";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { volume ? "db" : "pan", ParameterType::number,
+                                volume ? "Track level in dB" : "Pan position", true,
+                                volume ? std::optional<double> (engine::EditSession::minTrackVolumeDb) : std::optional<double> (-1.0),
+                                volume ? std::optional<double> (engine::EditSession::maxTrackVolumeDb) : std::optional<double> (1.0), {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session, volume] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            const auto value = static_cast<float> (args.at (volume ? "db" : "pan").get<double>());
+            if (volume) command = std::make_unique<engine::SetTrackVolumeCommand> (session, track, value);
+            else command = std::make_unique<engine::SetTrackPanCommand> (session, track, value);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "import_audio";
+        t.spec.description = "Import an audio file as a clip on a new track.";
+        t.spec.parameters = { { "path", ParameterType::string, "Path to an existing audio file", true, std::nullopt, std::nullopt, {} },
+                              { "start_seconds", ParameterType::number, "Timeline start in seconds", false, 0.0, 100000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto path = args.at ("path").get<std::string>();
+            if (path.empty()) return Result::fail ("Audio path must not be empty");
+            const juce::File file (engine::fileFromUtf8 (path));
+            const auto extension = lowerAscii (file.getFileExtension().toStdString());
+            if (extension != ".wav" && extension != ".aif" && extension != ".aiff"
+                && extension != ".flac" && extension != ".mp3" && extension != ".ogg")
+                return Result::fail ("Unsupported audio file extension '" + extension
+                                     + "'; supported extensions are .wav, .aif, .aiff, .flac, .mp3 and .ogg");
+            if (! file.existsAsFile())
+                return Result::fail ("Audio file does not exist: " + path);
+            command = std::make_unique<engine::ImportAudioClipCommand> (session, engine::fileFromUtf8 (path),
+                args.value ("start_seconds", 0.0));
             return Result::ok();
         };
         tools.push_back (std::move (t));
@@ -336,6 +392,99 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                 return r;
 
             command = std::make_unique<engine::SetTrackFlagCommand> (session, track, flag, args.at (valueName).get<bool>());
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    // MIDI clips and notes use the existing undoable engine commands. Times for
+    // clips are project beats; note starts are relative to the clip content.
+    {
+        Tool t;
+        t.spec.name = "add_midi_clip";
+        t.spec.description = "Add an empty MIDI clip to an instrument track at a project beat position.";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { "start_beat", ParameterType::number, "Project beat where the clip starts", true, 0.0, 1000000.0, {} },
+                              { "length_beats", ParameterType::number, "Clip length in beats", true, 0.001, 1000000.0, {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            if (! session.isInstrumentTrack (track)) return Result::fail ("MIDI clips require an instrument track");
+            const auto start = args.at ("start_beat").get<double>();
+            const auto length = args.at ("length_beats").get<double>();
+            if (! std::isfinite (start) || ! std::isfinite (length)) return Result::fail ("Beat positions must be finite");
+            command = std::make_unique<engine::CreateMidiClipCommand> (session, track, start, length);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    const auto noteParameters = []
+    {
+        return std::vector<ToolParameter> { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} },
+            { "pitch", ParameterType::integer, "MIDI pitch (0-127)", true, 0.0, 127.0, {} },
+            { "start_beat", ParameterType::number, "Beat offset from the clip content start", true, 0.0, 1000000.0, {} },
+            { "length_beats", ParameterType::number, "Note length in beats", true, 0.001, 1000000.0, {} },
+            { "velocity", ParameterType::integer, "MIDI velocity (1-127)", true, 1.0, 127.0, {} } };
+    };
+    {
+        Tool t;
+        t.spec.name = "add_notes";
+        t.spec.description = "Add one MIDI note to a clip; the change is undoable.";
+        t.spec.parameters = noteParameters();
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto clips = session.getMidiClips();
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clip = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (clip == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            const auto start = args.at ("start_beat").get<double>();
+            const auto length = args.at ("length_beats").get<double>();
+            if (! std::isfinite (start) || ! std::isfinite (length)) return Result::fail ("Beat positions must be finite");
+            if (start + length > clip->lengthBeats)
+                return Result::fail ("The note ends after the MIDI clip length of "
+                                     + std::to_string (clip->lengthBeats) + " beats");
+            command = std::make_unique<engine::AddNotesCommand> (session, id, std::vector { engine::MidiNoteInfo {
+                args.at ("pitch").get<int>(), start, length, args.at ("velocity").get<int>() } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "remove_notes";
+        t.spec.description = "Remove one MIDI note matching pitch and start beat from a clip; the change is undoable.";
+        t.spec.parameters = { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} },
+                              { "pitch", ParameterType::integer, "MIDI pitch (0-127)", true, 0.0, 127.0, {} },
+                              { "start_beat", ParameterType::number, "Beat offset from the clip content start", true, 0.0, 1000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clips = session.getMidiClips();
+            const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            command = std::make_unique<engine::DeleteNotesCommand> (session, id, std::vector { engine::MidiNoteInfo {
+                args.at ("pitch").get<int>(), args.at ("start_beat").get<double>(), 1.0, 100 } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "get_clip_notes";
+        t.spec.description = "Read a MIDI clip's notes with pitch, start, length and velocity.";
+        t.spec.modifiesProject = false;
+        t.spec.parameters = { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} } };
+        t.read = [&session] (const Json& args, Json& answer)
+        {
+            const auto id = args.at ("clip_id").get<std::uint64_t>();
+            const auto clips = session.getMidiClips();
+            const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
+            if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
+            answer = Json::array();
+            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", n.startBeat }, { "length_beats", n.lengthBeats }, { "velocity", n.velocity } });
             return Result::ok();
         };
         tools.push_back (std::move (t));
