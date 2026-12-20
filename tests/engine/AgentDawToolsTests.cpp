@@ -71,7 +71,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 10);
+    CHECK (specs.size() == 11);
 
     for (const auto* spec : specs)
     {
