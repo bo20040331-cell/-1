@@ -1496,20 +1496,22 @@ private:
                 check (fourTracks.size() == 4, "four tracks exist for UI selection test");
                 auto recordUiTake = [&] (int row, double start)
                 {
-                    writeSmokeLogLine ("record-selection: set position");
-                    editSession->setPositionSeconds (start);
                     writeSmokeLogLine ("record-selection: mouseDown selection");
                     const auto selected = selectRow (row);
+                    writeSmokeLogLine ("record-selection: set position after selection");
+                    editSession->setPositionSeconds (start);
+                    const auto positionMatches = std::abs (editSession->getPositionSeconds() - start) < 0.01;
                     writeSmokeLogLine ("record-selection: inspect arm state");
                     const auto armed = armedOnlySelected();
                     writeSmokeLogLine ("record-selection: start recording");
-                    const auto began = selected && armed && controller->toggleRecording().wasOk();
+                    const auto began = selected && armed && positionMatches && controller->toggleRecording().wasOk();
                     if (began) { writeSmokeLogLine ("record-selection: feed audio"); feed (0.25); }
                     writeSmokeLogLine ("record-selection: stop recording");
                     const auto ended = began && controller->toggleRecording().wasOk();
                     writeSmokeLogLine ("record-selection: verify take");
                     if (! ended) failTakeState();
                     check (selected && armed && ended, "UI selected target is uniquely armed before recording");
+                    check (positionMatches, "UI recording starts at the requested position");
                     return ended;
                 };
                 writeSmokeLogLine ("record-selection: take 1 on row 1");
