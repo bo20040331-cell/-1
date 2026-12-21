@@ -39,9 +39,11 @@ namespace
         if (smokeLogFile == juce::File()) return;
         juce::FileOutputStream stream (smokeLogFile);
         if (! stream.openedOk()) return;
-        if (truncate) stream.setPosition (0);
-        else stream.setPosition (stream.getTotalLength());
-        if (truncate) stream.truncate();
+        if (truncate)
+        {
+            stream.setPosition (0);
+            stream.truncate();
+        }
         stream.writeText (line + "\n", false, false, nullptr);
         stream.flush();
     }
