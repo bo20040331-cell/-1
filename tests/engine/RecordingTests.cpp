@@ -157,7 +157,9 @@ TEST_CASE ("Live recording thumbnail contains the HostedAudio sine and releases 
     };
     for (int attempt = 0; attempt < 100 && (waveform.lengthSeconds <= 0.0 || ! hasSignal()); ++attempt)
     {
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        // The thumbnail is populated by the engine while it processes audio.
+        // Feed one more bounded block per attempt; no message loop is needed.
+        feedSine (audio, 2, (double) audio.getBlockSize() / audio.getSampleRate(), phase);
         waveform = session.getRecordingWaveform();
     }
     REQUIRE_FALSE (waveform.peaks.empty());
