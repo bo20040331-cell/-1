@@ -36,10 +36,9 @@ AuroraLookAndFeel::AuroraLookAndFeel()
 }
 
 void AuroraLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& buttonComponent,
-                                               const juce::Colour&, bool highlighted, bool down)
+                                               const juce::Colour& backgroundColour, bool highlighted, bool down)
 {
-    const auto colour = down || buttonComponent.getToggleState() ? buttonPressed
-                       : highlighted ? buttonHover : button;
+    const auto colour = buttonBackground (backgroundColour, highlighted, down, buttonComponent.isEnabled());
     g.setColour (colour);
     g.fillRoundedRectangle (buttonComponent.getLocalBounds().toFloat(), 3.0f);
 }

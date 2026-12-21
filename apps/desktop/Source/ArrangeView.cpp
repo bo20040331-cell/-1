@@ -127,6 +127,8 @@ public:
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
         soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
+        muteButton.setColour (juce::TextButton::textColourOnId, theme::background);
+        soloButton.setColour (juce::TextButton::textColourOnId, theme::background);
 
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };

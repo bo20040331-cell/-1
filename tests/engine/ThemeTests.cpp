@@ -40,6 +40,18 @@ TEST_CASE ("Track palette assignment is stable and wraps after ten colours", "[u
     CHECK (trackColour (10) == trackColour (0));
 }
 
+TEST_CASE ("Button backgrounds preserve semantic on-colours and show default states", "[ui][theme]")
+{
+    const auto semanticOn = theme::muteActive;
+    CHECK (theme::buttonBackground (semanticOn, false, false) == semanticOn);
+    CHECK (theme::buttonBackground (semanticOn, false, true) != theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::button, false, false) == theme::button);
+    CHECK (theme::buttonBackground (theme::button, true, false) == theme::buttonHover);
+    CHECK (theme::buttonBackground (theme::button, false, true) == theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::buttonPressed, true, false) == theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::button, false, false, false).getAlpha() < theme::button.getAlpha());
+}
+
 TEST_CASE ("Theme text meets WCAG AA on every interface surface", "[ui][theme]")
 {
     const juce::Colour surfaces[] { theme::background, theme::lane, theme::laneAlternate, theme::ruler,
@@ -57,6 +69,15 @@ TEST_CASE ("Theme text meets WCAG AA on every interface surface", "[ui][theme]")
         INFO ("button #" << surface.toString().toStdString());
         CHECK (contrast (theme::text, surface) >= 4.5);
     }
+}
+
+TEST_CASE ("Button on-state labels meet their contrast targets", "[ui][theme]")
+{
+    CHECK (contrast (theme::background, theme::muteActive) >= 4.5);
+    CHECK (contrast (theme::background, theme::soloActive) >= 4.5);
+    CHECK (contrast (theme::background, theme::accent) >= 4.5);
+    CHECK (contrast (theme::text, theme::recordActive) >= 4.5);
+    CHECK (contrast (theme::text, theme::playing.darker (0.5f)) >= 4.5);
 }
 
 TEST_CASE ("Theme uses the approved palette and 35 percent clip fills", "[ui][theme]")

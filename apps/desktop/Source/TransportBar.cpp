@@ -9,6 +9,7 @@ namespace aurora::desktop
 TransportBar::TransportBar()
 {
     playStopButton.setTooltip ("Play / Stop (Space)");
+    playStopButton.setColour (juce::TextButton::textColourOnId, theme::text);
     playStopButton.onClick = [this] { if (onPlayStopClicked) onPlayStopClicked(); };
     addAndMakeVisible (playStopButton);
 

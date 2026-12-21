@@ -30,7 +30,7 @@ namespace aurora::desktop::theme
     inline const juce::Colour barLine { 0xff423c4e };
     inline const juce::Colour playhead { 0xfff2eef8 };
     inline const juce::Colour record { 0xffe0565b };
-    inline const juce::Colour recordActive { 0xffb8444a };
+    inline const juce::Colour recordActive { 0xff9d3037 };
     inline const juce::Colour playing { 0xff5cc08a };
     inline const juce::Colour playingActive { 0xff3f8f64 };
     inline const juce::Colour stopped { 0xff8a8494 };
@@ -64,6 +64,23 @@ namespace aurora::desktop::theme
     {
         constexpr auto paletteSize = sizeof (trackPalette) / sizeof (trackPalette[0]);
         return trackPalette[static_cast<std::size_t> (trackId % paletteSize)];
+    }
+
+    // TextButton supplies the selected off/on colour and the interaction flags
+    // separately. Keep the default palette states distinct while preserving
+    // semantic on-colours chosen by individual buttons.
+    inline juce::Colour buttonBackground (juce::Colour backgroundColour,
+                                          bool highlighted, bool down,
+                                          bool enabled = true)
+    {
+        auto result = backgroundColour;
+        if (backgroundColour == button)
+            result = down ? buttonPressed : highlighted ? buttonHover : button;
+        else if (backgroundColour != buttonPressed)
+            result = down ? backgroundColour.darker (0.12f)
+                          : highlighted ? backgroundColour.brighter (0.12f) : backgroundColour;
+
+        return enabled ? result : result.withMultipliedAlpha (0.5f);
     }
 
     class AuroraLookAndFeel final : public juce::LookAndFeel_V4
