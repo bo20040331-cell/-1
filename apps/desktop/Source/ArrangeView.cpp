@@ -128,9 +128,12 @@ public:
         armButton.setColour (juce::TextButton::textColourOnId, theme::record);
         armButton.onClick = [this]
         {
-            owner.selectedTrackId = track.trackId;
-            if (owner.onTrackSelected) owner.onTrackSelected (track.trackId);
-            for (auto& header : owner.headers) header->repaint();
+            const auto id = track.trackId;
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = id;
+            if (owner.onTrackSelected) owner.onTrackSelected (id);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
         };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
@@ -177,8 +180,7 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
-        armButton.setToggleState (t.recordArmed, juce::dontSendNotification);
-        armButton.setButtonText (t.recordArmed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
+        refreshRecordIndicator();
         armButton.setColour (juce::TextButton::textColourOnId, theme::record);
         armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
@@ -192,6 +194,14 @@ public:
         else if (preset == "drum kit") presetId = 7;
         instrumentBox.setSelectedId (presetId, juce::dontSendNotification);
         resized();
+        repaint();
+    }
+
+    void refreshRecordIndicator()
+    {
+        const bool armed = owner.isTrackVisuallyArmed (track.trackId);
+        armButton.setToggleState (armed, juce::dontSendNotification);
+        armButton.setButtonText (armed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
         repaint();
     }
 
@@ -239,10 +249,13 @@ public:
     {
         if (! e.mods.isPopupMenu())
         {
-            owner.selectedTrackId = track.trackId;
-            if (owner.onTrackSelected) owner.onTrackSelected (track.trackId);
-            for (auto& header : owner.headers)
-                header->repaint();
+            const auto id = track.trackId;
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = id;
+            if (owner.onTrackSelected) owner.onTrackSelected (id);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers)
+                header->refreshRecordIndicator();
         }
         if (! e.mods.isPopupMenu())
             return;
@@ -440,9 +453,12 @@ public:
             const auto laneIndex = owner.trackIndexAtLaneY ((int) e.position.y);
             if (laneIndex >= 0)
             {
-                owner.selectedTrackId = owner.content.tracks[(size_t) laneIndex].trackId;
-                if (owner.onTrackSelected) owner.onTrackSelected (owner.selectedTrackId);
-                for (auto& header : owner.headers) header->repaint();
+                const auto id = owner.content.tracks[(size_t) laneIndex].trackId;
+                juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+                owner.selectedTrackId = id;
+                if (owner.onTrackSelected) owner.onTrackSelected (id);
+                if (safeOwner == nullptr) return;
+                for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
             }
             const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
             auto keep = extend ? owner.selectedClipIds : std::vector<juce::uint64>{};
@@ -452,31 +468,38 @@ public:
             return;
         }
 
+        // Selection callbacks may rebuild TimelineContent and invalidate the
+        // hit-test pointer. Keep the clip and destination track by value.
+        const auto hitClip = *clip;
+        const auto hitTrackId = hitClip.trackIndex >= 0 && hitClip.trackIndex < (int) owner.content.tracks.size()
+            ? owner.content.tracks[(size_t) hitClip.trackIndex].trackId : juce::uint64{};
         const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
         if (extend)
         {
             auto selected = owner.selectedClipIds;
-            const auto found = std::find (selected.begin(), selected.end(), clip->clipId);
+            const auto found = std::find (selected.begin(), selected.end(), hitClip.clipId);
             if (found != selected.end())
             {
                 selected.erase (found);
                 owner.setSelectedClipIds (std::move (selected));
                 return;
             }
-            selected.push_back (clip->clipId);
+            selected.push_back (hitClip.clipId);
             owner.setSelectedClipIds (std::move (selected));
         }
-        else if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip->clipId)
+        else if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), hitClip.clipId)
                  == owner.selectedClipIds.end())
         {
-            owner.setSelectedClipId (clip->clipId);
+            owner.setSelectedClipId (hitClip.clipId);
         }
 
-        if (clip->trackIndex >= 0 && clip->trackIndex < (int) owner.content.tracks.size())
+        if (hitTrackId != 0)
         {
-            owner.selectedTrackId = owner.content.tracks[(size_t) clip->trackIndex].trackId;
-            if (owner.onTrackSelected) owner.onTrackSelected (owner.selectedTrackId);
-            for (auto& header : owner.headers) header->repaint();
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = hitTrackId;
+            if (owner.onTrackSelected) owner.onTrackSelected (hitTrackId);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
         }
 
         std::vector<TimelineContent::Clip> moving;
@@ -487,8 +510,8 @@ public:
                     moving.push_back (item);
         }
         if (moving.empty())
-            moving.push_back (*clip);
-        drag = Drag { mode, *clip, moving, moving, false };
+            moving.push_back (hitClip);
+        drag = Drag { mode, hitClip, moving, moving, false };
         repaint();
     }
 
