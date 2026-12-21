@@ -2796,9 +2796,10 @@ RecordingWaveform EditSession::getRecordingWaveform (int numPoints) const
     result.peaks.reserve ((size_t) count);
     for (int i = 0; i < count; ++i)
     {
-        juce::Range<float> range;
-        thumbnail.getApproximateMinMax (length * i / count, length * (i + 1) / count, 0, range);
-        result.peaks.emplace_back (range.getStart(), range.getEnd());
+        float minimum = 0.0f;
+        float maximum = 0.0f;
+        thumbnail.getApproximateMinMax (length * i / count, length * (i + 1) / count, 0, minimum, maximum);
+        result.peaks.emplace_back (minimum, maximum);
     }
     return result;
 }
