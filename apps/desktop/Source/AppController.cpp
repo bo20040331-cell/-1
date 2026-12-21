@@ -71,6 +71,19 @@ namespace
     }
 
     constexpr int positionRefreshHz = 30;
+    juce::PropertiesFile::Options recentOptions()
+    {
+        juce::PropertiesFile::Options o; o.applicationName = "Assistant"; o.folderName = "AURORA";
+        o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support"; return o;
+    }
+    void rememberRecentProject (const juce::File& folder)
+    {
+        juce::PropertiesFile settings (recentOptions()); juce::StringArray paths;
+        paths.add (folder.getFullPathName());
+        for (int i = 0; i < 3; ++i) { auto p = settings.getValue ("recentProject" + juce::String (i)); if (p.isNotEmpty() && p != folder.getFullPathName()) paths.add (p); }
+        for (int i = 0; i < 3; ++i) settings.setValue ("recentProject" + juce::String (i), i < paths.size() ? paths[i] : juce::String());
+        settings.saveIfNeeded();
+    }
 }
 
 //==============================================================================
@@ -79,6 +92,21 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), playtestAutoApprove (autoApprove)
 {
     view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
+    {
+        juce::PropertiesFile settings (recentOptions()); juce::StringArray paths;
+        for (int i = 0; i < 3; ++i) { auto p = settings.getValue ("recentProject" + juce::String (i)); if (p.isNotEmpty() && juce::File (p).getChildFile ("project.json").existsAsFile()) paths.add (p); }
+        view.setRecentProjects (paths);
+    }
+    view.onHomeNew = [this] { startNewProject(); };
+    view.onHomeOpen = [this] { openProjectWithChooser(); };
+    view.onHomeSettings = [this] { view.showHomeScreen (false); openAudioSettings(); };
+    view.onHomeRecent = [this] (const juce::File& folder)
+    {
+        confirmDiscardChanges ([this, folder]
+        {
+            if (openProjectFolder (folder).wasOk()) view.showHomeScreen (false);
+        });
+    };
     analyser = std::make_unique<ClipAnalyser> (analysisStore);
     analysisStore.onChange = [this] { refreshAnalysisPanel(); };
 
@@ -2724,6 +2752,8 @@ core::Result AppController::openProjectFolder (const juce::File& folder)
     }
 
     afterProjectReplaced();
+    rememberRecentProject (folder);
+    view.showHomeScreen (false);
 
     const auto missing = session.getMissingAudioFiles();
     if (missing.empty())
@@ -2779,6 +2809,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
 
     const auto result = document.save();
     updateRecordingFolder();
+    if (result.wasOk() && document.hasFile()) rememberRecentProject (toFile (*document.getFolder()));
     reportResult (result, "Saved");
 
     if (result.wasOk() && afterSave)
@@ -2805,6 +2836,7 @@ void AppController::saveProjectAsThen (std::function<void()> afterSave)
         {
             const auto result = document.saveAs (toPath (target));
             updateRecordingFolder();
+            if (result.wasOk() && document.hasFile()) rememberRecentProject (toFile (*document.getFolder()));
             reportResult (result, "Saved as " + (document.hasFile() ? toFile (*document.getFolder()).getFileName() : juce::String()));
 
             if (result.wasOk() && afterSave)

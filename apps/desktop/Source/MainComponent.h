@@ -17,6 +17,13 @@ class MainComponent final : public juce::Component, private juce::MouseListener
 public:
     explicit MainComponent (juce::String buildAndAudioStatus);
     void setPlaytestAutoApproveBannerVisible (bool visible);
+    void showHomeScreen (bool visible = true);
+    bool isHomeScreenVisible() const noexcept { return homeVisible; }
+    void clickHomeNew() { homeNew.triggerClick(); }
+    std::function<void()> onHomeNew, onHomeOpen, onHomeSettings;
+    std::function<void (const juce::File&)> onHomeRecent;
+    void setBrainConnected (bool connected);
+    void setRecentProjects (const juce::StringArray& paths);
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
@@ -37,6 +44,10 @@ private:
     TransportBar transportBar;
     WorkspaceTabs workspaces;
     ParticleOrb orb { true };
+    ParticleOrb homeOrb { false };
+    juce::TextButton homeNew { "✚\n新建" }, homeOpen { "▱\n開啟" }, homeRecent { "◷\n接著做" }, homeSettings { "⚙\n設定" };
+    bool homeVisible = true, brainConnected = false;
+    juce::StringArray recentPaths;
 
     juce::String buildStatus, statusMessage;
     bool statusIsError = false;

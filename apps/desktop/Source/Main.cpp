@@ -291,6 +291,11 @@ private:
                 failures.add (diagnostic);
             };
 
+            check (view.isHomeScreenVisible(), "start screen appears at launch");
+            view.clickHomeNew();
+            check (! view.isHomeScreenVisible(), "New enters the arrangement workspace");
+            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange, "New opens Arrange");
+
             try
             {
             writeSmokeLogLine ("startup: inspect window");
