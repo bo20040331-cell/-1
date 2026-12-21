@@ -380,13 +380,26 @@ private:
                         const auto undoStepsAfterUndo = document->getCommandBus().getNumUndoSteps();
                         const auto dirtyAfterUndo = document->hasUnsavedChanges();
                         auto& lanesForSelection = arrange.getLaneComponentForTesting();
+                        int secondTrackY = 0;
+                        while (secondTrackY < lanesForSelection.getHeight()
+                               && arrange.trackIndexAtLaneY (secondTrackY) != 1)
+                            ++secondTrackY;
+                        check (secondTrackY < lanesForSelection.getHeight(), "find Track 2 lane for selection undo regression");
+                        const auto positionBeforeTrackSelection = editSession->getPositionSeconds();
                         auto source = juce::Desktop::getInstance().getMainMouseSource();
                         const auto now = juce::Time::getCurrentTime();
-                        juce::MouseEvent selectOther (source, { 12.0f, 80.0f }, {}, juce::MouseInputSource::defaultPressure,
+                        juce::MouseEvent selectOther (source, { 12.0f, (float) secondTrackY }, {}, juce::MouseInputSource::defaultPressure,
                             juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
                             juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
-                            &lanesForSelection, &lanesForSelection, now, { 12.0f, 80.0f }, now, 1, false);
+                            &lanesForSelection, &lanesForSelection, now, { 12.0f, (float) secondTrackY }, now, 1, false);
                         lanesForSelection.mouseDown (selectOther);
+                        juce::MouseEvent releaseOther (source, { 12.0f, (float) secondTrackY }, {}, juce::MouseInputSource::defaultPressure,
+                            juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                            juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                            &lanesForSelection, &lanesForSelection, now, { 12.0f, (float) secondTrackY }, now, 1, false);
+                        lanesForSelection.mouseUp (releaseOther);
+                        check (arrange.getSelectedTrackId() == second, "selecting another track targets Track 2");
+                        editSession->setPositionSeconds (positionBeforeTrackSelection);
                         check (document->getCommandBus().getNumUndoSteps() == undoStepsAfterUndo
                                  && document->getCommandBus().canRedo() && document->hasUnsavedChanges() == dirtyAfterUndo,
                                "selecting another track preserves undo count, redo and dirty state");
@@ -396,6 +409,7 @@ private:
                                  && std::abs (editSession->findAudioClip (clipId)->lengthSeconds - originalLength) < 0.001,
                                "undo after track selection still undoes the clip edit");
                     }
+                    arrange.setSelectedClipId (clipId);
                     const auto steps = document->getCommandBus().getNumUndoSteps();
                     arrange.onMoveClip (clipId, second, 2.0);
                     auto clip = editSession->findAudioClip (clipId);
@@ -1454,6 +1468,7 @@ private:
                                              juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
                                              &lanes, &lanes, now, { 12.0f, (float) y }, now, 1, false);
                     lanes.mouseDown (event);
+                    lanes.mouseUp (event);
                     return true;
                 };
                 auto armedOnlySelected = [&]
