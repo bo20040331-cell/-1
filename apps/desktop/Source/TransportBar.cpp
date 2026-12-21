@@ -117,24 +117,20 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
-    auto controls = juce::Rectangle<int> (128, 8, 132, 40);
-    g.setColour (theme::controlStrip);
+    auto controls = juce::Rectangle<int> (8, 8, 132, 40);
+    g.setColour (theme::background);
     g.fillRoundedRectangle (controls.toFloat(), 8.0f);
-
-    g.setColour (theme::text);
-    g.setFont (juce::FontOptions (16.0f, juce::Font::bold));
-    g.drawText ("AURORA", getLocalBounds().removeFromLeft (120).withTrimmedLeft (14), juce::Justification::centredLeft);
+    g.setColour (theme::outline);
+    g.drawRoundedRectangle (controls.toFloat().reduced (0.5f), 8.0f, 1.0f);
 }
 
 void TransportBar::resized()
 {
     auto area = getLocalBounds().reduced (8);
-    area.removeFromLeft (120);   // brand
-
     area.removeFromLeft (132); // joined transport controls
-    stopButton.setBounds (128, 8, 44, 40);
-    playButton.setBounds (172, 8, 44, 40);
-    recordButton.setBounds (216, 8, 44, 40);
+    recordButton.setBounds (8, 8, 44, 40);
+    playButton.setBounds (52, 8, 44, 40);
+    stopButton.setBounds (96, 8, 44, 40);
     area.removeFromLeft (12);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);

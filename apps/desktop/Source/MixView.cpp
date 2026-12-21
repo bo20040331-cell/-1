@@ -263,6 +263,12 @@ public:
         g.setColour (theme::outline);
         g.drawVerticalLine (getWidth() - 1, 0.0f, (float) getHeight());
 
+        if (! master)
+        {
+            g.setColour (theme::trackColour (strip.trackId));
+            g.fillRect (getLocalBounds().removeFromBottom (4));
+        }
+
         g.setColour (strip.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText (strip.name, nameArea, juce::Justification::centred, true);
