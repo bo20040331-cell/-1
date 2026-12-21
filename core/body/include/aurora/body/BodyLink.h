@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 #include <vector>
+#include <string>
 
 namespace aurora::body
 {
@@ -15,9 +16,39 @@ enum class Type : std::uint16_t { hello = 1, microphone = 2, transport = 3, note
 enum class AiState : std::uint8_t { resting, listening, thinking, speaking, playing };
 struct Header { Type type {}; std::uint32_t length = 0; std::uint64_t timestamp = 0; };
 struct Frame { Header header; std::vector<std::byte> payload; };
+struct ScheduledNote;
+struct Hello { std::uint16_t minimumVersion = 1, maximumVersion = 1; std::string token; };
+struct Microphone { std::uint32_t sampleRate = 48000; std::vector<float> samples; };
+struct Transport { double beat = 0, bpm = 120; bool playing = false; };
+struct CancelFuture {};
+struct Voice { std::uint32_t sampleRate = 48000; std::vector<float> samples; };
+struct State { AiState value = AiState::resting; };
+struct UserSpeaking { bool speaking = false; };
+struct Heartbeat { std::uint64_t sequence = 0; };
+struct VersionReply { std::uint16_t selectedVersion = 1; };
 inline constexpr std::uint32_t maxPayloadBytes = 1u << 20;
 std::vector<std::byte> encode(const Frame&);
 bool decode(std::span<const std::byte>, Frame&) noexcept;
+std::vector<std::byte> encodePayload(const Hello&);
+std::vector<std::byte> encodePayload(const Microphone&);
+std::vector<std::byte> encodePayload(const Transport&);
+std::vector<std::byte> encodePayload(const ScheduledNote&);
+std::vector<std::byte> encodePayload(const CancelFuture&);
+std::vector<std::byte> encodePayload(const Voice&);
+std::vector<std::byte> encodePayload(const State&);
+std::vector<std::byte> encodePayload(const UserSpeaking&);
+std::vector<std::byte> encodePayload(const Heartbeat&);
+std::vector<std::byte> encodePayload(const VersionReply&);
+bool decodePayload(std::span<const std::byte>, Hello&) noexcept;
+bool decodePayload(std::span<const std::byte>, Microphone&) noexcept;
+bool decodePayload(std::span<const std::byte>, Transport&) noexcept;
+bool decodePayload(std::span<const std::byte>, ScheduledNote&) noexcept;
+bool decodePayload(std::span<const std::byte>, CancelFuture&) noexcept;
+bool decodePayload(std::span<const std::byte>, Voice&) noexcept;
+bool decodePayload(std::span<const std::byte>, State&) noexcept;
+bool decodePayload(std::span<const std::byte>, UserSpeaking&) noexcept;
+bool decodePayload(std::span<const std::byte>, Heartbeat&) noexcept;
+bool decodePayload(std::span<const std::byte>, VersionReply&) noexcept;
 
 template <typename T, std::size_t Capacity>
 class SpscFifo

@@ -10,7 +10,7 @@ Little-endian 固定 20-byte 標頭：`AURB` magic (u32)、版本 (u16)、類型
 
 音訊 callback 僅可讀寫預先配置的 SPSC FIFO；socket I/O 留在背景執行緒。滿載丟棄並計數。心跳逾時或斷線時丟棄未來音符並淡出 AI 聲音。速度、播放頭跳轉或停止都使尚未發聲的排程失效。排程音符預設試聽；寫入軌道只能經 CommandBus，保留 undo。
 
-目前純 C++ 實作提供訊框 encode/decode、FIFO 與失聯/取消排程骨架。樣本級 Tracktion MIDI 注入、callback FIFO 接線與心跳計時器尚未實作。
+純 C++ 核心提供訊框與 hello、音訊塊、transport、note、cancel、AI state、userSpeaking、heartbeat、版本回覆 payload 的 encode/decode，以及 FIFO 與失聯/取消排程骨架。TCP listener、桌面生命週期、樣本級 Tracktion MIDI 注入、callback FIFO 接線與心跳計時器仍未實作；假大腦 client 需要 listener 才能實際連線。
 
 ## 延遲測量
 
