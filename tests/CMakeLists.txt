@@ -17,6 +17,8 @@ add_executable(aurora_tests
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
     analysis/ClipAnalysisStoreTests.cpp)
+target_sources(aurora_tests PRIVATE body/BodyLinkTests.cpp)
+target_link_libraries(aurora_tests PRIVATE aurora::body)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation

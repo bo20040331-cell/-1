@@ -29,6 +29,12 @@ jobs:
           git --version
           & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName
 
+      - name: Body local-only and Python syntax checks
+        shell: pwsh
+        run: |
+          python -m py_compile examples/fake_brain/fake_brain.py
+          python scripts/check_body_local_only.py
+
       - name: Configure
         run: cmake --preset windows-msvc
 
