@@ -90,6 +90,84 @@ TEST_CASE ("Recording target prefers armed, selected, last used, then existing t
     CHECK (chooseRecordingTargetTrack (buses, 0, 44, 0) == 0);
 }
 
+TEST_CASE ("Recording selected tracks preserves takes and appends on the selected track", "[engine][record][tracks]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    for (int i = 0; i < 4; ++i)
+        REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto tracks = session.getAudioTracks();
+    REQUIRE (tracks.size() == 4);
+    session.setRecordingFolder (temp.folder.getChildFile ("rec"));
+    const auto input = session.getAudioInputs();
+    REQUIRE_FALSE (input.empty());
+    double phase = 0.0;
+    auto take = [&] (engine::TrackId target, double start)
+    {
+        session.setPositionSeconds (start);
+        feedSine (audio, 2, 0.1, phase);
+        REQUIRE (session.startRecording (0, target).wasOk());
+        feedSine (audio, 2, 0.5, phase);
+        const auto files = session.stopRecording();
+        REQUIRE (files.size() == 1);
+        REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (session, files.front().file,
+                                                                                 files.front().startSeconds, target)).wasOk());
+    };
+    take (tracks[1].trackId, 0.0);
+    auto clips = session.getAudioClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].trackId == tracks[1].trackId);
+    const auto old = clips[0];
+    take (tracks[3].trackId, 2.0);
+    clips = session.getAudioClips();
+    REQUIRE (clips.size() == 2);
+    CHECK (std::any_of (clips.begin(), clips.end(), [&old] (const auto& c) { return c.clipId == old.clipId && c.trackId == old.trackId && c.startSeconds == Approx (old.startSeconds); }));
+    CHECK (std::any_of (clips.begin(), clips.end(), [&tracks] (const auto& c) { return c.trackId == tracks[3].trackId; }));
+    const auto end = old.startSeconds + old.lengthSeconds;
+    take (tracks[1].trackId, end);
+    clips = session.getAudioClips();
+    REQUIRE (clips.size() == 3);
+    const auto appended = std::find_if (clips.begin(), clips.end(), [&old] (const auto& c) { return c.clipId != old.clipId && c.trackId == old.trackId; });
+    REQUIRE (appended != clips.end());
+    CHECK (appended->startSeconds == Approx (end).margin (0.03));
+    CHECK (session.getNumAudioTracks() == 4);
+}
+
+TEST_CASE ("Live recording thumbnail contains the HostedAudio sine and releases on stop", "[engine][record][waveform]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder);
+    REQUIRE_FALSE (session.getAudioInputs().empty());
+
+    REQUIRE (session.startRecording (0).wasOk());
+    double phase = 0.0;
+    feedSine (audio, 2, 0.5, phase);
+
+    auto waveform = session.getRecordingWaveform();
+    auto hasSignal = [&]
+    {
+        return std::any_of (waveform.peaks.begin(), waveform.peaks.end(), [] (const auto& p)
+        {
+            return p.first < -0.01f || p.second > 0.01f;
+        });
+    };
+    for (int attempt = 0; attempt < 100 && (waveform.lengthSeconds <= 0.0 || ! hasSignal()); ++attempt)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        waveform = session.getRecordingWaveform();
+    }
+    REQUIRE_FALSE (waveform.peaks.empty());
+    CHECK (waveform.lengthSeconds > 0.0);
+    CHECK (hasSignal());
+
+    (void) session.stopRecording();
+    CHECK (session.getRecordingWaveform().peaks.empty());
+}
+
 TEST_CASE ("Recording without an input fails and changes nothing", "[engine][record]")
 {
     TempFolder temp;

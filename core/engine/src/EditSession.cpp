@@ -138,6 +138,7 @@ struct EditSession::Impl
     std::vector<ClipId> recordExistingClipIds;
     te::WaveInputDevice* recordInput = nullptr;
     double recordStartSeconds = -1.0;
+    te::RecordingThumbnailManager::Thumbnail::Ptr recordingThumbnail;
 
     /** Meter clients, one per track's level meter plugin and one for the
         master, registered while the measurer exists (weak references: a
@@ -2758,6 +2759,16 @@ Result EditSession::startRecording (int inputIndex, TrackId targetTrack)
         return Result::fail ("Recording could not start (is the audio device running?)");
     }
 
+    if (auto* currentContext = transport.getCurrentPlaybackContext())
+        for (auto* currentInput : currentContext->getAllInputs())
+            if (&currentInput->owner == input)
+            {
+                const auto recordingFile = currentInput->getRecordingFile (track->itemID);
+                if (recordingFile != juce::File())
+                    impl->recordingThumbnail = impl->engine.getRecordingThumbnailManager().getThumbnailFor (recordingFile);
+                break;
+            }
+
     impl->recordStartSeconds = transport.getPosition().inSeconds();
     impl->clearEngineUndoHistory();
     return Result::ok();
@@ -2766,6 +2777,31 @@ Result EditSession::startRecording (int inputIndex, TrackId targetTrack)
 double EditSession::getRecordingStartSeconds() const
 {
     return isRecording() ? impl->recordStartSeconds : -1.0;
+}
+
+RecordingWaveform EditSession::getRecordingWaveform (int numPoints) const
+{
+    RecordingWaveform result;
+    if (! isRecording() || impl->recordingThumbnail == nullptr || impl->recordingThumbnail->thumb == nullptr)
+        return result;
+
+    const auto& thumbnail = *impl->recordingThumbnail->thumb;
+    const auto length = thumbnail.getTotalLength();
+    if (length <= 0.0)
+        return result;
+
+    result.startSeconds = impl->recordStartSeconds;
+    result.lengthSeconds = length;
+    const auto count = juce::jlimit (1, 1024, numPoints);
+    result.peaks.reserve ((size_t) count);
+    for (int i = 0; i < count; ++i)
+    {
+        float minimum = 0.0f;
+        float maximum = 0.0f;
+        thumbnail.getApproximateMinMax (length * i / count, length * (i + 1) / count, 0, minimum, maximum);
+        result.peaks.emplace_back (minimum, maximum);
+    }
+    return result;
 }
 
 std::vector<RecordedTake> EditSession::stopRecording()
@@ -2778,6 +2814,7 @@ std::vector<RecordedTake> EditSession::stopRecording()
     auto& transport = edit.getTransport();
     const auto recordingStart = impl->recordStartSeconds;
     transport.stop (false, true);   // finishes the files and adds their clips
+    impl->recordingThumbnail = nullptr;
 
     const auto trackId = impl->recordTrackId;
     impl->recordTrackId = {};

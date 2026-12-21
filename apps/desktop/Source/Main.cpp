@@ -17,7 +17,9 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
 #include <cmath>
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1344,6 +1346,78 @@ private:
                 controller->startNewProject();
                 check (! controller->isRecording() && editSession->getNumAudioTracks() == 0
                          && ! view.getTransportBar().isShowingRecording(), "New while recording stops and empties the project");
+
+                // Selection callback smoke: choose rows through ArrangeView's
+                // lane mouse handler, then record across four persistent tracks.
+                for (int i = 0; i < 4; ++i)
+                    check (controller->addTrack().wasOk(), "add track for UI recording selection");
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                auto& lanes = arrange.getLaneComponentForTesting();
+                auto selectRow = [&] (int row)
+                {
+                    int y = 0;
+                    while (y < lanes.getHeight() && arrange.trackIndexAtLaneY (y) != row) ++y;
+                    if (y >= lanes.getHeight()) return false;
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    juce::MouseEvent event (source, { 12.0f, (float) y }, {}, juce::MouseInputSource::defaultPressure,
+                                             juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                             juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                                             &lanes, &lanes, now, { 12.0f, (float) y }, now, 1, false);
+                    lanes.mouseDown (event);
+                    return true;
+                };
+                auto armedOnlySelected = [&]
+                {
+                    const auto tracksNow = editSession->getAudioTracks();
+                    const auto selected = arrange.getSelectedTrackId();
+                    return std::count_if (tracksNow.begin(), tracksNow.end(), [] (const auto& t) { return t.recordArmed; }) == 1
+                        && std::any_of (tracksNow.begin(), tracksNow.end(), [selected] (const auto& t)
+                           { return t.trackId == selected && t.recordArmed; });
+                };
+                auto failTakeState = [&]
+                {
+                    const auto tracksNow = editSession->getAudioTracks();
+                    const auto clipsNow = editSession->getAudioClips();
+                    juce::String message = "record selection state: tracks=" + juce::String ((int) tracksNow.size())
+                                         + " clips=" + juce::String ((int) clipsNow.size());
+                    for (const auto& c : clipsNow)
+                        message += " [track=" + juce::String ((juce::int64) c.trackId) + " start="
+                                 + juce::String (c.startSeconds, 3) + "]";
+                    std::cerr << message.toStdString() << std::endl;
+                };
+                const auto fourTracks = editSession->getAudioTracks();
+                check (fourTracks.size() == 4, "four tracks exist for UI selection test");
+                auto recordUiTake = [&] (int row, double start)
+                {
+                    editSession->setPositionSeconds (start);
+                    const auto selected = selectRow (row);
+                    const auto armed = armedOnlySelected();
+                    const auto began = selected && armed && controller->toggleRecording().wasOk();
+                    if (began) feed (0.25);
+                    const auto ended = began && controller->toggleRecording().wasOk();
+                    if (! ended) failTakeState();
+                    check (selected && armed && ended, "UI selected target is uniquely armed before recording");
+                    return ended;
+                };
+                recordUiTake (1, 0.0);
+                const auto firstUiTake = editSession->getAudioClips();
+                const auto originalFirstUiTake = firstUiTake.empty() ? engine::AudioClipInfo{} : firstUiTake.front();
+                recordUiTake (3, 1.0);
+                recordUiTake (1, originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds);
+                const auto finalUiTakes = editSession->getAudioClips();
+                const auto firstOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
+                    { return c.trackId == fourTracks[1].trackId && std::abs (c.startSeconds - originalFirstUiTake.startSeconds) < 0.001; });
+                const auto onFourth = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
+                    { return c.trackId == fourTracks[3].trackId; });
+                const auto appendedOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
+                    { return c.trackId == fourTracks[1].trackId && std::abs (c.startSeconds - (originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds)) < 0.02; });
+                const bool uiTakeChecks = editSession->getNumAudioTracks() == 4 && finalUiTakes.size() == 3
+                    && firstOnSecond != finalUiTakes.end() && onFourth != finalUiTakes.end() && appendedOnSecond != finalUiTakes.end()
+                    && std::abs (firstOnSecond->lengthSeconds - originalFirstUiTake.lengthSeconds) < 0.001;
+                if (! uiTakeChecks) failTakeState();
+                check (uiTakeChecks, "UI recording uses selected tracks and appends without moving old takes");
+                controller->startNewProject();
             }
             controller->startNewProject();
 

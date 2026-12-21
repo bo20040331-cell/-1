@@ -81,7 +81,6 @@ void WaveformCache::keepOnly (const std::vector<juce::File>& files)
 //==============================================================================
 namespace
 {
-
     double secondsPerBeat (const TimelineContent& c)
     {
         return (60.0 / std::max (1.0, c.tempoBpm)) * (4.0 / std::max (1, c.beatUnit));
@@ -127,7 +126,12 @@ public:
         armButton.setColour (juce::TextButton::buttonColourId, theme::panel);
         armButton.setColour (juce::TextButton::buttonOnColourId, theme::panel);
         armButton.setColour (juce::TextButton::textColourOnId, theme::record);
-        armButton.onClick = [this] { if (owner.onSetRecordArmed) owner.onSetRecordArmed (track.trackId, ! track.recordArmed); };
+        armButton.onClick = [this]
+        {
+            owner.selectedTrackId = track.trackId;
+            if (owner.onTrackSelected) owner.onTrackSelected (track.trackId);
+            for (auto& header : owner.headers) header->repaint();
+        };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
@@ -236,6 +240,7 @@ public:
         if (! e.mods.isPopupMenu())
         {
             owner.selectedTrackId = track.trackId;
+            if (owner.onTrackSelected) owner.onTrackSelected (track.trackId);
             for (auto& header : owner.headers)
                 header->repaint();
         }
@@ -432,6 +437,13 @@ public:
 
         if (clip == nullptr)
         {
+            const auto laneIndex = owner.trackIndexAtLaneY ((int) e.position.y);
+            if (laneIndex >= 0)
+            {
+                owner.selectedTrackId = owner.content.tracks[(size_t) laneIndex].trackId;
+                if (owner.onTrackSelected) owner.onTrackSelected (owner.selectedTrackId);
+                for (auto& header : owner.headers) header->repaint();
+            }
             const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
             auto keep = extend ? owner.selectedClipIds : std::vector<juce::uint64>{};
             if (! extend)
@@ -458,6 +470,13 @@ public:
                  == owner.selectedClipIds.end())
         {
             owner.setSelectedClipId (clip->clipId);
+        }
+
+        if (clip->trackIndex >= 0 && clip->trackIndex < (int) owner.content.tracks.size())
+        {
+            owner.selectedTrackId = owner.content.tracks[(size_t) clip->trackIndex].trackId;
+            if (owner.onTrackSelected) owner.onTrackSelected (owner.selectedTrackId);
+            for (auto& header : owner.headers) header->repaint();
         }
 
         std::vector<TimelineContent::Clip> moving;
@@ -735,12 +754,33 @@ private:
         if (start < 0.0 || owner.content.tracks.empty())
             return;
 
-        const auto lane = laneBounds ((int) owner.content.tracks.size() - 1);
+        const auto it = std::find_if (owner.content.tracks.begin(), owner.content.tracks.end(), [this] (const auto& t)
+        {
+            return t.trackId == owner.recordingTrackId;
+        });
+        if (it == owner.content.tracks.end()) return;
+        const auto lane = laneBounds ((int) std::distance (owner.content.tracks.begin(), it));
         const auto x1 = owner.secondsToX (start);
         const auto x2 = std::max (x1 + 2.0f, owner.secondsToX (owner.playheadSeconds));
         const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
         g.setColour (theme::recordingTake.withAlpha (0.55f));
         g.fillRoundedRectangle (box, 4.0f);
+        if (! owner.recordingPeaks.empty())
+        {
+            juce::Path waveform;
+            const auto middle = box.getCentreY();
+            const auto amplitude = std::max (2.0f, box.getHeight() * 0.38f);
+            const auto usableWidth = std::max (1.0f, box.getWidth() - 8.0f);
+            for (size_t i = 0; i < owner.recordingPeaks.size(); ++i)
+            {
+                const auto x = box.getX() + 4.0f + usableWidth * (float) i / (float) owner.recordingPeaks.size();
+                const auto peak = owner.recordingPeaks[i];
+                waveform.startNewSubPath (x, middle - juce::jlimit (0.0f, 1.0f, peak.second) * amplitude);
+                waveform.lineTo (x, middle - juce::jlimit (-1.0f, 0.0f, peak.first) * amplitude);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (waveform, juce::PathStrokeType (1.0f));
+        }
         g.setColour (theme::recordingText);
         g.drawRoundedRectangle (box, 4.0f, 1.5f);
 
@@ -780,13 +820,13 @@ private:
 
         const auto alpha = silent ? 0.4f : 1.0f;
 
-        const auto trackColour = theme::trackColour (track.trackId);
         const bool drums = clip.midi && track.instrumentPreset.equalsIgnoreCase ("Drum Kit");
-        g.setColour (trackColour.darker (0.48f).withMultipliedAlpha (alpha));
+        const auto clipColour = (clip.midi ? theme::clipMidi : theme::clipAudio);
+        g.setColour (clipColour.withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);
 
         auto title = box.withHeight (16.0f);
-        g.setColour (trackColour.brighter (0.16f).withMultipliedAlpha (alpha));
+        g.setColour (clipColour.brighter (0.16f).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (title, 4.0f);
         g.fillRect (title.withTrimmedTop (4.0f));
 
@@ -803,14 +843,14 @@ private:
             {
                 const auto from = clip.offsetSeconds + owner.xToSeconds (visible.getX()) - clip.startSeconds;
                 const auto to = clip.offsetSeconds + owner.xToSeconds (visible.getRight()) - clip.startSeconds;
-                g.setColour (trackColour.brighter (0.45f).withMultipliedAlpha (alpha));
+                g.setColour (clipColour.brighter (0.48f).withMultipliedAlpha (alpha));
                 thumb.drawChannels (g, visible.toNearestInt(), from, to, 1.0f);
             }
         }
 
         if (drums)
         {
-            g.setColour (trackColour.brighter (0.28f).withMultipliedAlpha (0.42f * alpha));
+            g.setColour (clipColour.brighter (0.32f).withMultipliedAlpha (0.72f * alpha));
             for (float x = box.getX() + 4.0f; x < box.getRight(); x += 8.0f)
                 g.drawVerticalLine ((int) x, box.getY() + 18.0f, box.getBottom() - 3.0f);
         }
@@ -987,11 +1027,20 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
     }
 }
 
-void ArrangeView::setRecordingStartSeconds (double seconds)
+void ArrangeView::setRecordingStartSeconds (double seconds, juce::uint64 trackId)
 {
-    if (juce::exactlyEqual (seconds, recordingStartSeconds))
+    if (juce::exactlyEqual (seconds, recordingStartSeconds) && trackId == recordingTrackId)
         return;
     recordingStartSeconds = seconds;
+    recordingTrackId = trackId;
+    lanes->repaint();
+}
+
+void ArrangeView::setRecordingPeaks (std::vector<std::pair<float, float>> peaks)
+{
+    if (recordingPeaks == peaks)
+        return;
+    recordingPeaks = std::move (peaks);
     lanes->repaint();
 }
 
