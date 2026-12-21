@@ -138,7 +138,7 @@ public:
             owner.selectedTrackId = id;
             if (owner.onTrackSelected) owner.onTrackSelected (id);
             if (safeOwner == nullptr) return;
-            for (auto& header : safeOwner->headers) header->repaint();
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
         };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
@@ -185,8 +185,7 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
-        armButton.setToggleState (t.recordArmed, juce::dontSendNotification);
-        armButton.setButtonText (t.recordArmed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
+        refreshRecordIndicator();
         armButton.setColour (juce::TextButton::textColourOnId, theme::record);
         armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
@@ -200,6 +199,14 @@ public:
         else if (preset == "drum kit") presetId = 7;
         instrumentBox.setSelectedId (presetId, juce::dontSendNotification);
         resized();
+        repaint();
+    }
+
+    void refreshRecordIndicator()
+    {
+        const bool armed = owner.isTrackVisuallyArmed (track.trackId);
+        armButton.setToggleState (armed, juce::dontSendNotification);
+        armButton.setButtonText (armed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
         repaint();
     }
 
@@ -251,7 +258,7 @@ public:
             if (owner.onTrackSelected) owner.onTrackSelected (id);
             if (safeOwner == nullptr) return;
             for (auto& header : safeOwner->headers)
-                header->repaint();
+                header->refreshRecordIndicator();
         }
         if (! e.mods.isPopupMenu())
             return;
@@ -454,7 +461,7 @@ public:
                 owner.selectedTrackId = id;
                 if (owner.onTrackSelected) owner.onTrackSelected (id);
                 if (safeOwner == nullptr) return;
-                for (auto& header : safeOwner->headers) header->repaint();
+                for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
             }
             const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
             auto keep = extend ? owner.selectedClipIds : std::vector<juce::uint64>{};
@@ -495,7 +502,7 @@ public:
             owner.selectedTrackId = hitTrackId;
             if (owner.onTrackSelected) owner.onTrackSelected (hitTrackId);
             if (safeOwner == nullptr) return;
-            for (auto& header : safeOwner->headers) header->repaint();
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
         }
 
         std::vector<TimelineContent::Clip> moving;

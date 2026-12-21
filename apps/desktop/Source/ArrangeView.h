@@ -7,6 +7,7 @@
 #include "AutomationLane.h"
 
 #include <functional>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -138,6 +139,27 @@ public:
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
     /** Track selected by clicking its header, 0 when none. */
     juce::uint64 getSelectedTrackId() const noexcept  { return selectedTrackId; }
+    /** Track whose record indicator is lit in the UI: selection wins, otherwise a stored armed track. */
+    juce::uint64 getVisuallyArmedTrackId() const noexcept
+    {
+        if (selectedTrackId != 0)
+            return selectedTrackId;
+        const auto it = std::find_if (content.tracks.begin(), content.tracks.end(), [] (const auto& t) { return t.recordArmed; });
+        return it == content.tracks.end() ? 0 : it->trackId;
+    }
+    bool isTrackVisuallyArmed (juce::uint64 id) const noexcept
+    {
+        if (selectedTrackId != 0)
+            return selectedTrackId == id;
+        return std::any_of (content.tracks.begin(), content.tracks.end(), [id] (const auto& t)
+                            { return t.trackId == id && t.recordArmed; });
+    }
+    /** Independent UI-facing query used to verify the displayed record indicators. */
+    size_t getNumVisuallyArmedTracks() const noexcept
+    {
+        return (size_t) std::count_if (content.tracks.begin(), content.tracks.end(), [this] (const auto& t)
+                                       { return isTrackVisuallyArmed (t.trackId); });
+    }
     const std::vector<juce::uint64>& getSelectedClipIds() const noexcept { return selectedClipIds; }
     void setSelectedClipId (juce::uint64);
     void setSelectedClipIds (std::vector<juce::uint64>);

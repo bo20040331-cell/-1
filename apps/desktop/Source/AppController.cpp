@@ -162,32 +162,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
-    const auto armOnlyTrack = [this] (juce::uint64 id)
-    {
-        auto& bus = document.getCommandBus();
-        if (session.isRecording() || bus.isInTransaction()) return;
-        const auto tracks = session.getAudioTracks();
-        const auto needsChange = std::any_of (tracks.begin(), tracks.end(), [id] (const auto& track)
-        {
-            return track.recordArmed != (track.trackId == id && ! track.bus);
-        });
-        if (! needsChange) return;
-        auto result = bus.beginTransaction ("Select Recording Track");
-        for (const auto& track : tracks)
-        {
-            const bool shouldArm = track.trackId == id && ! track.bus;
-            if (track.recordArmed != shouldArm && result.wasOk())
-                result = document.execute (std::make_unique<engine::SetTrackFlagCommand> (
-                    session, track.trackId, engine::SetTrackFlagCommand::Flag::recordArm, shouldArm));
-        }
-        if (result.wasOk()) result = bus.commitTransaction();
-        else if (bus.isInTransaction()) bus.rollbackTransaction();
-        if (result.failed())
-            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
-        refreshViews();
-    };
-    arrange.onTrackSelected = armOnlyTrack;
-    arrange.onSetRecordArmed = [armOnlyTrack] (juce::uint64 id, bool on) { if (on) armOnlyTrack (id); };
+    // Track selection and the displayed record indicator are view state. Recording
+    // targets the selected track directly in toggleRecording(); do not mutate Edit here.
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };

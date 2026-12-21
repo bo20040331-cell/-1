@@ -31,9 +31,11 @@ namespace aurora::desktop
 namespace
 {
     juce::File smokeLogFile;
+    juce::String smokeLastStep { "startup" };
 
     void writeSmokeLogLine (const juce::String& line, bool truncate = false)
     {
+        smokeLastStep = line;
         if (smokeLogFile == juce::File()) return;
         juce::FileOutputStream stream (smokeLogFile);
         if (! stream.openedOk()) return;
@@ -287,6 +289,8 @@ private:
                 failures.add (diagnostic);
             };
 
+            try
+            {
             writeSmokeLogLine ("startup: inspect window");
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
@@ -365,8 +369,34 @@ private:
                 {
                     // M2b: select, move to the other track, trim, split, delete, drop files; each undone again.
                     const auto clipId = arrange.getContent().clips.at (0).clipId;
-                    const auto steps = document->getCommandBus().getNumUndoSteps();
                     arrange.setSelectedClipId (clipId);
+                    {
+                        const auto before = editSession->findAudioClip (clipId);
+                        const auto originalLength = before ? before->lengthSeconds : 0.0;
+                        check (before.has_value() && arrange.onTrimClip != nullptr, "prepare clip selection undo regression");
+                        arrange.onTrimClip (clipId, 0.1, std::max (0.1, originalLength - 0.1));
+                        const auto editedLength = editSession->findAudioClip (clipId)->lengthSeconds;
+                        check (commands.invokeDirectly (AppController::undo, false), "undo clip edit before selecting another track");
+                        const auto undoStepsAfterUndo = document->getCommandBus().getNumUndoSteps();
+                        const auto dirtyAfterUndo = document->hasUnsavedChanges();
+                        auto& lanesForSelection = arrange.getLaneComponentForTesting();
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        juce::MouseEvent selectOther (source, { 12.0f, 80.0f }, {}, juce::MouseInputSource::defaultPressure,
+                            juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                            juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                            &lanesForSelection, &lanesForSelection, now, { 12.0f, 80.0f }, now, 1, false);
+                        lanesForSelection.mouseDown (selectOther);
+                        check (document->getCommandBus().getNumUndoSteps() == undoStepsAfterUndo
+                                 && document->getCommandBus().canRedo() && document->hasUnsavedChanges() == dirtyAfterUndo,
+                               "selecting another track preserves undo count, redo and dirty state");
+                        check (commands.invokeDirectly (AppController::redo, false)
+                                 && std::abs (editSession->findAudioClip (clipId)->lengthSeconds - editedLength) < 0.001
+                                 && commands.invokeDirectly (AppController::undo, false)
+                                 && std::abs (editSession->findAudioClip (clipId)->lengthSeconds - originalLength) < 0.001,
+                               "undo after track selection still undoes the clip edit");
+                    }
+                    const auto steps = document->getCommandBus().getNumUndoSteps();
                     arrange.onMoveClip (clipId, second, 2.0);
                     auto clip = editSession->findAudioClip (clipId);
                     check (clip && clip->trackId == second && std::abs (clip->startSeconds - 2.0) < 0.001, "move clip to Track 2 at 2 s");
@@ -1430,9 +1460,10 @@ private:
                 {
                     const auto tracksNow = editSession->getAudioTracks();
                     const auto selected = arrange.getSelectedTrackId();
-                    return std::count_if (tracksNow.begin(), tracksNow.end(), [] (const auto& t) { return t.recordArmed; }) == 1
-                        && std::any_of (tracksNow.begin(), tracksNow.end(), [selected] (const auto& t)
-                           { return t.trackId == selected && t.recordArmed; });
+                    const auto visiblyArmed = arrange.getVisuallyArmedTrackId();
+                    return arrange.getNumVisuallyArmedTracks() == 1 && visiblyArmed == selected
+                        && std::any_of (tracksNow.begin(), tracksNow.end(), [visiblyArmed] (const auto& t)
+                           { return t.trackId == visiblyArmed; });
                 };
                 auto failTakeState = [&]
                 {
@@ -1500,6 +1531,22 @@ private:
             check (document->hasUnsavedChanges(), "dirty after edit");
             check (commands.invokeDirectly (AppController::undo, false), "invoke undo");
             check (document->getSettings() == project::ProjectSettings {} && ! document->hasUnsavedChanges(), "undo restores tempo");
+
+            }
+            catch (const std::exception& e)
+            {
+                const auto failure = juce::String ("AURORA smoke test: FAIL exception: ") + e.what()
+                    + " [last step: " + smokeLastStep + "]";
+                writeSmokeLogLine (failure);
+                failures.add (failure);
+            }
+            catch (...)
+            {
+                const auto failure = juce::String ("AURORA smoke test: FAIL unknown exception [last step: ")
+                    + smokeLastStep + "]";
+                writeSmokeLogLine (failure);
+                failures.add (failure);
+            }
 
             juce::String report;
             for (auto& f : failures)
