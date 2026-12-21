@@ -51,6 +51,8 @@ TEST_CASE ("Track clip palette gives light audio and dark MIDI fills with readab
               << " MIDI #" << midi.toString().toStdString());
         CHECK (audio.getAlpha() == 255);
         CHECK (midi.getAlpha() == 255);
+        CHECK (std::abs (audio.getLightness() - 0.66f) < 0.02f);
+        CHECK (std::abs (midi.getLightness() - 0.29f) < 0.02f);
         CHECK (luminance (audio) / luminance (midi) >= 2.0);
         CHECK (contrast (theme::clipText (i, false), audio) >= 4.5);
         CHECK (contrast (theme::clipDetail (i, false), audio) >= 3.0);
@@ -58,9 +60,16 @@ TEST_CASE ("Track clip palette gives light audio and dark MIDI fills with readab
         CHECK (contrast (theme::clipDetail (i, true), midi) >= 3.0);
         CHECK (contrast (theme::clipBorder (i, true), theme::lane) >= 2.0);
         CHECK (contrast (theme::clipBorder (i, true), theme::laneAlternate) >= 2.0);
+        CHECK (luminance (theme::clipBorder (i, false)) > luminance (audio));
         CHECK (audio != theme::clipFill (i + 1, false));
         CHECK (midi != theme::clipFill (i + 1, true));
     }
+    const auto fifthAudio = theme::clipFill (4, false);
+    const auto tenthAudio = theme::clipFill (9, false);
+    const auto redDelta = (int) fifthAudio.getRed() - (int) tenthAudio.getRed();
+    const auto greenDelta = (int) fifthAudio.getGreen() - (int) tenthAudio.getGreen();
+    const auto blueDelta = (int) fifthAudio.getBlue() - (int) tenthAudio.getBlue();
+    CHECK (std::sqrt (redDelta * redDelta + greenDelta * greenDelta + blueDelta * blueDelta) >= 20.0);
 }
 
 TEST_CASE ("Button backgrounds preserve semantic on-colours and show default states", "[ui][theme]")
@@ -73,7 +82,7 @@ TEST_CASE ("Button backgrounds preserve semantic on-colours and show default sta
     CHECK (theme::buttonBackground (theme::button, false, true) == theme::buttonPressed);
     CHECK (theme::buttonBackground (theme::buttonPressed, true, false) == theme::buttonPressed);
     CHECK (theme::buttonBackground (theme::wine, false, false) == theme::wine);
-    CHECK (theme::buttonBackground (theme::wine, true, false) == theme::wine);
+    CHECK (theme::buttonBackground (theme::wine, true, false) == theme::wine.brighter (0.12f));
     CHECK (theme::buttonBackground (theme::wine, false, true) == theme::buttonPressed);
     CHECK (theme::buttonBackground (theme::button, false, false, false).getAlpha() < theme::button.getAlpha());
 }
@@ -124,7 +133,8 @@ TEST_CASE ("Theme uses approved base and wine colours", "[ui][theme]")
     CHECK (theme::wine == juce::Colour (0xff8e3b54));
     CHECK (theme::wineSoft == juce::Colour (0xffc98a9e));
     CHECK (contrast (theme::text, theme::wine) >= 4.5);
-    CHECK (contrast (theme::wineSoft, theme::panel) >= 3.0);
+    CHECK (contrast (theme::wineSoft, theme::panel) >= 4.5);
+    CHECK (contrast (theme::tabFrontText, theme::panel) >= 4.5);
     CHECK (theme::wine != theme::record);
     CHECK (theme::wine != theme::recordActive);
 }

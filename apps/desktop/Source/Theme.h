@@ -23,6 +23,7 @@ namespace aurora::desktop::theme
     inline const juce::Colour buttonPressed { 0xff524866 };
     inline const juce::Colour wine { 0xff8e3b54 };
     inline const juce::Colour wineSoft { 0xffc98a9e };
+    inline const juce::Colour tabFrontText { wineSoft };
     inline const juce::Colour outline { 0xff3d3748 };
     inline const juce::Colour accent { 0xffb9a3e3 };
     inline const juce::Colour text { 0xffe8e4ef };
@@ -55,7 +56,7 @@ namespace aurora::desktop::theme
         juce::Colour { 0xffa889b1 }, juce::Colour { 0xffb9827d },
         juce::Colour { 0xffb99a6a }, juce::Colour { 0xff8da873 },
         juce::Colour { 0xff719eaa }, juce::Colour { 0xffad7f96 },
-        juce::Colour { 0xff8c91b4 }, juce::Colour { 0xffa39475 }
+        juce::Colour { 0xff8c91b4 }, juce::Colour { 0xffa3a26f }
     };
 
     inline juce::Colour trackColour (juce::uint64 trackId)
@@ -69,20 +70,25 @@ namespace aurora::desktop::theme
     inline juce::Colour clipFill (juce::uint64 trackId, bool isMidi)
     {
         const auto source = trackColour (trackId);
-        return juce::Colour::fromHSL (source.getHue(), 0.28f, isMidi ? 0.20f : 0.78f, 1.0f);
+        return juce::Colour::fromHSL (source.getHue(), isMidi ? 0.28f : 0.32f, isMidi ? 0.29f : 0.66f, 1.0f);
     }
     inline juce::Colour clipText (juce::uint64, bool isMidi)
     {
         return isMidi ? text : background;
     }
-    inline juce::Colour clipDetail (juce::uint64, bool isMidi)
+    inline juce::Colour clipDetail (juce::uint64 trackId, bool isMidi)
     {
-        return isMidi ? text : background;
+        const auto source = trackColour (trackId);
+        return juce::Colour::fromHSL (source.getHue(), isMidi ? 0.38f : 0.32f,
+                                      isMidi ? 0.78f : 0.22f, 1.0f);
     }
     inline juce::Colour clipBorder (juce::uint64 trackId, bool isMidi)
     {
         if (! isMidi)
-            return accent;
+        {
+            const auto source = trackColour (trackId);
+            return juce::Colour::fromHSL (source.getHue(), 0.32f, 0.78f, 1.0f);
+        }
         const auto source = trackColour (trackId);
         return juce::Colour::fromHSL (source.getHue(), 0.28f, 0.42f, 1.0f);
     }
@@ -98,7 +104,7 @@ namespace aurora::desktop::theme
         if (backgroundColour == button)
             result = down ? buttonPressed : highlighted ? buttonHover : button;
         else if (backgroundColour == wine)
-            result = down ? buttonPressed : wine;
+            result = down ? buttonPressed : highlighted ? wine.brighter (0.12f) : wine;
         else if (backgroundColour != buttonPressed)
             result = down ? backgroundColour.darker (0.12f)
                           : highlighted ? backgroundColour.brighter (0.12f) : backgroundColour;

@@ -29,7 +29,7 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::TabbedComponent::backgroundColourId, panel);
     setColour (juce::TabbedComponent::outlineColourId, outline);
     setColour (juce::TabbedButtonBar::tabTextColourId, dimText);
-    setColour (juce::TabbedButtonBar::frontTextColourId, wine);
+    setColour (juce::TabbedButtonBar::frontTextColourId, tabFrontText);
 
     setColour (juce::PopupMenu::backgroundColourId, panel);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));
