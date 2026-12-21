@@ -4,11 +4,61 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
 using aurora::desktop::theme::trackColour;
+namespace theme = aurora::desktop::theme;
+
+namespace
+{
+    double linearChannel (juce::uint8 channel)
+    {
+        const auto value = channel / 255.0;
+        return value <= 0.04045 ? value / 12.92 : std::pow ((value + 0.055) / 1.055, 2.4);
+    }
+
+    double luminance (juce::Colour colour)
+    {
+        return 0.2126 * linearChannel (colour.getRed()) + 0.7152 * linearChannel (colour.getGreen())
+             + 0.0722 * linearChannel (colour.getBlue());
+    }
+
+    double contrast (juce::Colour a, juce::Colour b)
+    {
+        const auto light = std::max (luminance (a), luminance (b));
+        const auto dark = std::min (luminance (a), luminance (b));
+        return (light + 0.05) / (dark + 0.05);
+    }
+}
 
 TEST_CASE ("Track palette assignment is stable and wraps after ten colours", "[ui][theme]")
 {
     CHECK (trackColour (17) == trackColour (17));
     CHECK (trackColour (0) != trackColour (1));
     CHECK (trackColour (10) == trackColour (0));
+}
+
+TEST_CASE ("Theme text meets WCAG AA on every interface surface", "[ui][theme]")
+{
+    const juce::Colour surfaces[] { theme::background, theme::statusBar, theme::lane, theme::laneAlternate,
+                                    theme::panel, theme::panelRaised, theme::controlStrip, theme::button,
+                                    theme::buttonHover };
+    for (const auto surface : surfaces)
+    {
+        INFO ("surface #" << surface.toString().toStdString());
+        CHECK (contrast (theme::text, surface) >= 4.5);
+        CHECK (contrast (theme::dimText, surface) >= 4.5);
+    }
+}
+
+TEST_CASE ("Theme area colours are distinct", "[ui][theme]")
+{
+    const juce::Colour surfaces[] { theme::background, theme::statusBar, theme::lane, theme::laneAlternate,
+                                    theme::panel, theme::panelRaised, theme::controlStrip, theme::button,
+                                    theme::buttonHover, theme::outline };
+    for (size_t i = 0; i < std::size (surfaces); ++i)
+        for (size_t j = i + 1; j < std::size (surfaces); ++j)
+            CHECK (surfaces[i] != surfaces[j]);
 }

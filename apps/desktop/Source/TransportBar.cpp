@@ -16,7 +16,7 @@ TransportBar::TransportBar()
     recordButton.setClickingTogglesState (false);
     recordButton.setColour (juce::TextButton::textColourOffId, theme::record);
     recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordActive);
-    recordButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    recordButton.setColour (juce::TextButton::textColourOnId, theme::text);
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
     addAndMakeVisible (recordButton);
 
@@ -94,7 +94,7 @@ void TransportBar::setPositionText (const juce::String& text)
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::panel);
+    g.fillAll (theme::controlStrip);
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 

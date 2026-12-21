@@ -10,10 +10,15 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::ResizableWindow::backgroundColourId, background);
     setColour (juce::DocumentWindow::backgroundColourId, background);
 
-    setColour (juce::TextButton::buttonColourId, panelRaised);
-    setColour (juce::TextButton::buttonOnColourId, playing.darker (0.3f));
+    setColour (juce::TextButton::buttonColourId, button);
+    setColour (juce::TextButton::buttonOnColourId, buttonHover);
     setColour (juce::TextButton::textColourOffId, text);
     setColour (juce::TextButton::textColourOnId, text);
+    setColour (juce::Slider::thumbColourId, accent);
+    setColour (juce::Slider::trackColourId, outline);
+    setColour (juce::ComboBox::backgroundColourId, button);
+    setColour (juce::ComboBox::textColourId, text);
+    setColour (juce::ComboBox::outlineColourId, outline);
 
     setColour (juce::Label::textColourId, text);
     setColour (juce::Label::textWhenEditingColourId, text);

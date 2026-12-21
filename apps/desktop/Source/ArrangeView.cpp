@@ -725,7 +725,7 @@ private:
         const auto elapsed = std::max (0.0, owner.playheadSeconds - start);
         const auto text = juce::String::fromUTF8 ("\xe2\x97\x8f REC ") + juce::String ((int) elapsed / 60) + ":"
                         + juce::String ((int) elapsed % 60).paddedLeft ('0', 2);
-        g.setColour (juce::Colours::white);
+        g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f));
         g.drawText (text, box.reduced (6.0f, 2.0f).toNearestInt(), juce::Justification::topLeft, false);
     }

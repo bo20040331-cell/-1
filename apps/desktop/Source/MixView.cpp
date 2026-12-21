@@ -93,8 +93,8 @@ public:
                 b->setWantsKeyboardFocus (false);
                 addAndMakeVisible (*b);
             }
-            muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
-            soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc9b23c));
+            muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
+            soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
             muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (strip.trackId, ! strip.muted); };
             soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (strip.trackId, ! strip.solo); };
 
@@ -217,7 +217,7 @@ public:
         {
             auto b = std::make_unique<EffectButton>();
             b->setWantsKeyboardFocus (false);
-            b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3b6fd9));
+            b->setColour (juce::TextButton::buttonOnColourId, theme::accent);
             addAndMakeVisible (*b);
             effectButtons.push_back (std::move (b));
         }
@@ -265,13 +265,13 @@ public:
         g.drawText (strip.name, nameArea, juce::Justification::centred, true);
         if (strip.instrument)
         {
-            g.setColour (juce::Colour (0xffb9bdf5));
+            g.setColour (theme::midiNote);
             g.setFont (juce::FontOptions (10.0f));
             g.drawText ("SYNTH", nameArea.translated (0, 14), juce::Justification::centred, false);
         }
         if (strip.bus)
         {
-            g.setColour (juce::Colour (0xffe0c45c));
+            g.setColour (theme::soloActive);
             g.setFont (juce::FontOptions (10.0f));
             g.drawText ("BUS", nameArea.translated (0, 14), juce::Justification::centred, false);
         }
@@ -293,7 +293,7 @@ public:
             g.fillRect (bar);
             const auto fraction = juce::jlimit (0.0f, 1.0f, (meter[c] + 60.0f) / 66.0f);
             const auto lit = bar.removeFromBottom (bar.getHeight() * fraction);
-            g.setColour (meter[c] > 0.0f ? theme::error : meter[c] > -6.0f ? juce::Colour (0xffe0c45c) : theme::playing);
+            g.setColour (meter[c] > 0.0f ? theme::error : meter[c] > -6.0f ? theme::soloActive : theme::playing);
             g.fillRect (lit);
         }
 

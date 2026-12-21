@@ -45,7 +45,7 @@ void MainComponent::paint (juce::Graphics& g)
         auto banner = getLocalBounds().removeFromTop (34);
         g.setColour (theme::banner);
         g.fillRect (banner);
-        g.setColour (juce::Colours::white);
+        g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f).withStyle ("Bold"));
         g.drawText (juce::String::fromUTF8 ("試玩自動確認已開啟"), banner, juce::Justification::centred, false);
     }

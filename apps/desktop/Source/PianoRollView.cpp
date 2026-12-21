@@ -15,10 +15,10 @@ namespace
 {
     constexpr double tolerance = 1.0e-6;
 
-    const juce::Colour whiteRow  { 0xff1b1e25 };
-    const juce::Colour blackRow  { 0xff16181e };
-    const juce::Colour noteColour { 0xff6fd3c7 };
-    const juce::Colour outsideColour { 0xaa0e0f13 };
+    const juce::Colour whiteRow = theme::pianoWhiteRow;
+    const juce::Colour blackRow = theme::pianoBlackRow;
+    const juce::Colour noteColour = theme::midiNote;
+    const juce::Colour outsideColour = theme::statusBar.withAlpha (0.67f);
 
     bool isBlackKey (int pitch)
     {
@@ -120,12 +120,12 @@ public:
                 continue;
 
             const juce::Rectangle<float> key (0.0f, y, (float) getWidth(), (float) rowHeight);
-            g.setColour (isBlackKey (pitch) ? juce::Colour (0xff2a2d35) : juce::Colour (0xffcfd5e0));
+            g.setColour (isBlackKey (pitch) ? theme::pianoBlackKey : theme::pianoWhiteKey);
             g.fillRect (key.reduced (0.0f, 0.5f));
 
             if (pitch % 12 == 0)
             {
-                g.setColour (juce::Colour (0xff15171c));
+                g.setColour (theme::statusBar);
                 g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
                 g.drawText (pitchName (pitch), key.withTrimmedRight (4.0f), juce::Justification::centredRight, false);
             }
@@ -210,7 +210,7 @@ public:
             const auto shade = 0.45f + 0.55f * (float) n.velocity / 127.0f;   // louder notes are brighter
             g.setColour (noteColour.withMultipliedBrightness (shade).withMultipliedAlpha (inside ? 1.0f : 0.4f));
             g.fillRoundedRectangle (box, 2.0f);
-            g.setColour (isSelected ? theme::text : juce::Colour (0xff0e0f13));
+            g.setColour (isSelected ? theme::text : theme::noteOutline);
             g.drawRoundedRectangle (box.reduced (0.5f), 2.0f, isSelected ? 2.0f : 1.0f);
         }
 
