@@ -884,10 +884,13 @@ private:
 
         if (selected)
         {
-            g.setColour (theme::background);
-            g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
             g.setColour (theme::text);
             g.drawRoundedRectangle (box.reduced (1.0f), 4.0f, 2.0f);
+            if (box.getWidth() >= 8.0f && box.getHeight() >= 8.0f)
+            {
+                g.setColour (theme::background);
+                g.drawRoundedRectangle (box.reduced (2.5f), 2.5f, 1.0f);
+            }
         }
         else
         {
