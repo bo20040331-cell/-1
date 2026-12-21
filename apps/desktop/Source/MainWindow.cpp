@@ -20,29 +20,37 @@ namespace
     }
 }
 
-MainWindow::MainWindow (const juce::String& title, std::unique_ptr<juce::Component> content)
+MainWindow::MainWindow (const juce::String& title, std::unique_ptr<juce::Component> content, bool shouldPersistState)
     : DocumentWindow (title, juce::Colour (0xff15171c), DocumentWindow::allButtons)
+    , persistState (shouldPersistState)
 {
     setUsingNativeTitleBar (true);
     setContentOwned (content.release(), true);
     setResizable (true, true);
     setResizeLimits (800, 500, 10000, 10000);
     centreWithSize (getWidth(), getHeight());
-    juce::PropertiesFile settings (windowSettingsOptions());
-    const auto state = settings.getValue ("mainWindowState");
-    if (state.isNotEmpty())
+    if (persistState)
     {
-        restoreWindowStateFromString (state);
-        const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
-        auto bounds = getBounds();
-        const int minWidth = juce::jmin (800, area.getWidth());
-        const int minHeight = juce::jmin (500, area.getHeight());
-        const int w = juce::jlimit (minWidth, area.getWidth(), bounds.getWidth());
-        const int h = juce::jlimit (minHeight, area.getHeight(), bounds.getHeight());
-        bounds.setSize (w, h);
-        bounds.setPosition (juce::jlimit (area.getX(), area.getRight() - w, bounds.getX()),
-                            juce::jlimit (area.getY(), area.getBottom() - h, bounds.getY()));
-        setBounds (bounds);
+        juce::PropertiesFile settings (windowSettingsOptions());
+        const auto state = settings.getValue ("mainWindowState");
+        if (state.isNotEmpty())
+        {
+            restoreWindowStateFromString (state);
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (display != nullptr && ! display->userArea.isEmpty())
+            {
+                const auto area = display->userArea;
+                auto bounds = getBounds();
+                const int minWidth = juce::jmin (800, area.getWidth());
+                const int minHeight = juce::jmin (500, area.getHeight());
+                const int w = juce::jlimit (minWidth, area.getWidth(), bounds.getWidth());
+                const int h = juce::jlimit (minHeight, area.getHeight(), bounds.getHeight());
+                bounds.setSize (w, h);
+                bounds.setPosition (juce::jlimit (area.getX(), area.getRight() - w, bounds.getX()),
+                                    juce::jlimit (area.getY(), area.getBottom() - h, bounds.getY()));
+                setBounds (bounds);
+            }
+        }
     }
     setVisible (true);
 }
@@ -54,6 +62,7 @@ void MainWindow::closeButtonPressed()
 
 MainWindow::~MainWindow()
 {
+    if (! persistState) return;
     juce::PropertiesFile settings (windowSettingsOptions());
     settings.setValue ("mainWindowState", getWindowStateAsString());
     settings.saveIfNeeded();

@@ -166,8 +166,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     {
         auto& bus = document.getCommandBus();
         if (session.isRecording() || bus.isInTransaction()) return;
+        const auto tracks = session.getAudioTracks();
+        const auto needsChange = std::any_of (tracks.begin(), tracks.end(), [id] (const auto& track)
+        {
+            return track.recordArmed != (track.trackId == id && ! track.bus);
+        });
+        if (! needsChange) return;
         auto result = bus.beginTransaction ("Select Recording Track");
-        for (const auto& track : session.getAudioTracks())
+        for (const auto& track : tracks)
         {
             const bool shouldArm = track.trackId == id && ! track.bus;
             if (track.recordArmed != shouldArm && result.wasOk())

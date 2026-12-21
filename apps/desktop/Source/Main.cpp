@@ -19,13 +19,42 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <iostream>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace aurora::desktop
 {
+namespace
+{
+    juce::File smokeLogFile;
+
+    void writeSmokeLogLine (const juce::String& line, bool truncate = false)
+    {
+        if (smokeLogFile == juce::File()) return;
+        juce::FileOutputStream stream (smokeLogFile);
+        if (! stream.openedOk()) return;
+        if (truncate) stream.setPosition (0);
+        else stream.setPosition (stream.getTotalLength());
+        if (truncate) stream.truncate();
+        stream.writeText (line + "\n", false, false, nullptr);
+        stream.flush();
+    }
+
+    void smokeTerminateHandler()
+    {
+        juce::String message = "terminate";
+        if (const auto error = std::current_exception())
+            try { std::rethrow_exception (error); }
+            catch (const std::exception& e) { message += ": "; message += e.what(); }
+            catch (...) { message += ": non-std exception"; }
+        writeSmokeLogLine (message);
+        std::abort();
+    }
+}
 
 class AuroraApplication final : public juce::JUCEApplication
 {
@@ -36,6 +65,14 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        const bool smoke = SmokeTest::isRequested (commandLine);
+        smokeMode = smoke;
+        if (smoke)
+        {
+            smokeLogFile = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {});
+            writeSmokeLogLine ("AURORA smoke test: starting", true);
+            std::set_terminate (smokeTerminateHandler);
+        }
         // M4d: started by AURORA itself to scan plug-ins in a separate process:
         // no window, no project; it quits when the scanning AURORA goes away.
         if (engine::EngineHost::runPluginScanProcess (commandLine))
@@ -45,7 +82,7 @@ public:
 
         engine::EngineHost::Options options;
         options.scanPluginsInSeparateProcess = true;
-        if (SmokeTest::isRequested (commandLine))
+        if (smoke)
             options.applicationName = "AURORA Smoke Test";   // own settings: never adds to the user's plug-in list
         engineHost = std::make_unique<engine::EngineHost> (options);
         editSession = std::make_unique<engine::EditSession> (*engineHost);
@@ -57,7 +94,6 @@ public:
 
         // Autosave: one slot per user. Only the first running AURORA uses it, so two
         // windows never overwrite each other's snapshot. The smoke test uses its own slot.
-        const bool smoke = SmokeTest::isRequested (commandLine);
         if (smoke)
             autosave = std::make_unique<project::Autosave> (toPath (getSmokeTestFolder().getChildFile ("Autosave.aurora")));
         else if (autosaveLock.enter (0))
@@ -79,7 +115,7 @@ public:
         auto& mainComponent = *content;
         controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
 
-        mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
+        mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content), ! smoke);
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
 
        #if JUCE_MAC
@@ -101,6 +137,8 @@ public:
 
     void shutdown() override
     {
+        if (smokeMode) writeSmokeLogLine ("shutdown: begin");
+        writeSmokeLogLine ("shutdown: destroy smoke timer");
         smokeTest.reset();
 
        #if JUCE_MAC
@@ -111,19 +149,31 @@ public:
        #endif
 
         if (controller != nullptr)
+        {
+            writeSmokeLogLine ("shutdown: discard autosave");
             controller->discardAutosave();   // normal quit: nothing to recover next time
+        }
 
+        writeSmokeLogLine ("shutdown: destroy controller");
         controller.reset();   // refers to the window content, the document and the Edit
+        writeSmokeLogLine ("shutdown: destroy main window");
         mainWindow.reset();
+        writeSmokeLogLine ("shutdown: destroy document");
         document.reset();     // its undo history holds commands that refer to the Edit
+        writeSmokeLogLine ("shutdown: destroy edit session");
         editSession.reset();
+        writeSmokeLogLine ("shutdown: destroy engine host");
         engineHost.reset();
+        writeSmokeLogLine ("shutdown: destroy autosave");
         autosave.reset();
+        writeSmokeLogLine ("shutdown: release autosave lock");
         autosaveLock.exit();
 
+        writeSmokeLogLine ("shutdown: cleanup smoke folder");
         if (smokeTestFolder != juce::File())
             smokeTestFolder.deleteRecursively();
 
+        writeSmokeLogLine ("shutdown: clear look and feel");
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
@@ -224,6 +274,7 @@ private:
             juce::StringArray failures;
             auto check = [this, &failures] (bool ok, const juce::String& what)
             {
+                writeSmokeLogLine ("check: " + what);
                 if (ok)
                     return;
 
@@ -236,12 +287,15 @@ private:
                 failures.add (diagnostic);
             };
 
+            writeSmokeLogLine ("startup: inspect window");
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
+            writeSmokeLogLine ("workspace: show Mix");
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
 
             // M1a: import a generated WAV, play it, undo the import.
+            writeSmokeLogLine ("audio: write test WAV");
             const auto wav = writeSmokeTestWav();
             check (wav.existsAsFile(), "write test WAV");
             check (controller->importAudioFile (wav).wasOk(), "import audio");
@@ -1349,12 +1403,17 @@ private:
 
                 // Selection callback smoke: choose rows through ArrangeView's
                 // lane mouse handler, then record across four persistent tracks.
+                writeSmokeLogLine ("record-selection: add four tracks");
                 for (int i = 0; i < 4; ++i)
+                {
+                    writeSmokeLogLine ("record-selection: add track " + juce::String (i + 1));
                     check (controller->addTrack().wasOk(), "add track for UI recording selection");
+                }
                 auto& arrange = view.getWorkspaces().getArrangeView();
                 auto& lanes = arrange.getLaneComponentForTesting();
                 auto selectRow = [&] (int row)
                 {
+                    writeSmokeLogLine ("record-selection: select row " + juce::String (row) + " before mouseDown");
                     int y = 0;
                     while (y < lanes.getHeight() && arrange.trackIndexAtLaneY (y) != row) ++y;
                     if (y >= lanes.getHeight()) return false;
@@ -1386,37 +1445,53 @@ private:
                                  + juce::String (c.startSeconds, 3) + "]";
                     std::cerr << message.toStdString() << std::endl;
                 };
+                writeSmokeLogLine ("record-selection: inspect created tracks");
                 const auto fourTracks = editSession->getAudioTracks();
                 check (fourTracks.size() == 4, "four tracks exist for UI selection test");
                 auto recordUiTake = [&] (int row, double start)
                 {
+                    writeSmokeLogLine ("record-selection: set position");
                     editSession->setPositionSeconds (start);
+                    writeSmokeLogLine ("record-selection: mouseDown selection");
                     const auto selected = selectRow (row);
+                    writeSmokeLogLine ("record-selection: inspect arm state");
                     const auto armed = armedOnlySelected();
+                    writeSmokeLogLine ("record-selection: start recording");
                     const auto began = selected && armed && controller->toggleRecording().wasOk();
-                    if (began) feed (0.25);
+                    if (began) { writeSmokeLogLine ("record-selection: feed audio"); feed (0.25); }
+                    writeSmokeLogLine ("record-selection: stop recording");
                     const auto ended = began && controller->toggleRecording().wasOk();
+                    writeSmokeLogLine ("record-selection: verify take");
                     if (! ended) failTakeState();
                     check (selected && armed && ended, "UI selected target is uniquely armed before recording");
                     return ended;
                 };
+                writeSmokeLogLine ("record-selection: take 1 on row 1");
                 recordUiTake (1, 0.0);
+                writeSmokeLogLine ("record-selection: inspect first take");
                 const auto firstUiTake = editSession->getAudioClips();
                 const auto originalFirstUiTake = firstUiTake.empty() ? engine::AudioClipInfo{} : firstUiTake.front();
+                writeSmokeLogLine ("record-selection: take 2 on row 3");
                 recordUiTake (3, 1.0);
+                writeSmokeLogLine ("record-selection: append take on row 1");
                 recordUiTake (1, originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds);
+                writeSmokeLogLine ("record-selection: inspect final takes");
                 const auto finalUiTakes = editSession->getAudioClips();
+                const auto secondTrackId = fourTracks.size() > 1 ? fourTracks[1].trackId : juce::uint64{};
+                const auto fourthTrackId = fourTracks.size() > 3 ? fourTracks[3].trackId : juce::uint64{};
                 const auto firstOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
-                    { return c.trackId == fourTracks[1].trackId && std::abs (c.startSeconds - originalFirstUiTake.startSeconds) < 0.001; });
-                const auto onFourth = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
-                    { return c.trackId == fourTracks[3].trackId; });
+                    { return secondTrackId != 0 && c.trackId == secondTrackId && std::abs (c.startSeconds - originalFirstUiTake.startSeconds) < 0.001; });
+                const auto onFourth = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [fourthTrackId] (const auto& c)
+                    { return fourthTrackId != 0 && c.trackId == fourthTrackId; });
                 const auto appendedOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
-                    { return c.trackId == fourTracks[1].trackId && std::abs (c.startSeconds - (originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds)) < 0.02; });
+                    { return secondTrackId != 0 && c.trackId == secondTrackId && std::abs (c.startSeconds - (originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds)) < 0.02; });
                 const bool uiTakeChecks = editSession->getNumAudioTracks() == 4 && finalUiTakes.size() == 3
                     && firstOnSecond != finalUiTakes.end() && onFourth != finalUiTakes.end() && appendedOnSecond != finalUiTakes.end()
                     && std::abs (firstOnSecond->lengthSeconds - originalFirstUiTake.lengthSeconds) < 0.001;
                 if (! uiTakeChecks) failTakeState();
+                writeSmokeLogLine ("record-selection: check final take routing");
                 check (uiTakeChecks, "UI recording uses selected tracks and appends without moving old takes");
+                writeSmokeLogLine ("record-selection: start new project");
                 controller->startNewProject();
             }
             controller->startNewProject();
@@ -1433,8 +1508,7 @@ private:
             juce::Logger::writeToLog (report);
 
             // A Windows GUI app has no console: CI reads the result from this file.
-            if (const auto logPath = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {}); logPath.isNotEmpty())
-                (void) juce::File (logPath).replaceWithText (report + "\n");
+            writeSmokeLogLine (report);
             setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
             quit();
         });
@@ -1448,6 +1522,7 @@ private:
     std::unique_ptr<AppController> controller;
     std::unique_ptr<SmokeTest> smokeTest;
     juce::File smokeTestFolder;
+    bool smokeMode = false;
     std::unique_ptr<project::Autosave> autosave;
     juce::InterProcessLock autosaveLock { "AURORA-autosave" };
 };
