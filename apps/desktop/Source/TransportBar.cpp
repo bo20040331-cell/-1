@@ -70,6 +70,13 @@ TransportBar::TransportBar()
     masterVolume.onValueChange = [this] { if (onMasterVolumeChanged) onMasterVolumeChanged ((float) masterVolume.getValue()); };
     masterVolume.onDragEnd = [this] { if (onMasterVolumeDragEnded) onMasterVolumeDragEnded(); };
     addAndMakeVisible (masterVolume);
+
+    mixerButton.setTooltip ("Mixer (X)");
+    mixerButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    mixerButton.setColour (juce::TextButton::buttonOnColourId, theme::wine);
+    mixerButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    mixerButton.onClick = [this] { if (onMixerClicked) onMixerClicked(); };
+    addAndMakeVisible (mixerButton);
 }
 
 void TransportBar::setMasterVolumeDb (float db)
@@ -142,6 +149,7 @@ void TransportBar::resized()
 
     masterCaption.setBounds (area.removeFromLeft (60));
     masterVolume.setBounds (area.removeFromLeft (220));
+    mixerButton.setBounds (area.removeFromRight (100).withHeight (36).withY (10));
 }
 
 } // namespace aurora::desktop

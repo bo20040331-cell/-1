@@ -88,9 +88,11 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
     auto& transport = view.getTransportBar();
+    view.getWorkspaces().onWorkspaceChanged = [&transport] (Workspace w) { transport.setMixerOpen (w == Workspace::mix); };
     transport.onPlayClicked = [this] { togglePlayPause(); };
     transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
+    transport.onMixerClicked = [this] { view.getWorkspaces().toggleMixer(); commandManager.commandStatusChanged(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
@@ -1195,7 +1197,7 @@ void AppController::openMidiClip (engine::ClipId clip)
 
     openMidiClipId = clip;
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
-    view.getWorkspaces().showWorkspace (Workspace::compose);
+    view.getWorkspaces().showPianoRoll();
 }
 
 core::Result AppController::addNote (engine::ClipId clip, const PianoRollNote& note)
@@ -3037,7 +3039,9 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             const auto w = workspaceForCommand (id);
             info.setInfo (getWorkspaceName (w), "Show the " + getWorkspaceName (w) + " workspace", "View", 0);
             info.setTicked (view.getWorkspaces().getCurrentWorkspace() == w);
-            info.addDefaultKeypress ('1' + (int) w, cmd);
+            if (id == showMix) info.addDefaultKeypress ('x', 0);
+            else if (id == showCompose) info.setActive (false);
+            else info.addDefaultKeypress ('1' + (int) w, cmd);
             break;
         }
         default:
@@ -3122,7 +3126,8 @@ bool AppController::perform (const InvocationInfo& info)
         case showCompose:
         case showMix:
         case showAIStudio:
-            view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
+            if (info.commandID == showMix) view.getWorkspaces().toggleMixer();
+            else view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
             commandManager.commandStatusChanged();
             return true;
 
@@ -3183,7 +3188,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, analyseClipsCommand);
             break;
         case 2:
-            for (auto id : { showArrange, showCompose, showMix, showAIStudio })
+            for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
             menu.addSeparator();
             for (auto id : { zoomIn, zoomOut, zoomToFit })

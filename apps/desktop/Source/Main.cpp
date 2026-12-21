@@ -513,7 +513,16 @@ private:
 
                 arrange.onOpenMidiClip (clip);
                 check (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && pianoRoll.getContent().clipId == clip,
-                       "double-click opens the piano roll");
+                       "double-click opens the piano roll in the bottom panel");
+
+                auto& workspaces = view.getWorkspaces();
+                workspaces.setPanelHeight (360);
+                check (workspaces.getRememberedPanelHeight() == 360, "bottom panel height is remembered");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && workspaces.getCurrentWorkspace() == Workspace::mix, "X opens the mixer from the piano roll");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && ! workspaces.isBottomPanelVisible(), "X closes the mixer");
+                workspaces.showPianoRoll();
 
                 pianoRoll.onAddNote (clip, { 60, 0.0, 1.0, 100 });
                 pianoRoll.onAddNote (clip, { 64, 1.0, 1.0, 100 });
