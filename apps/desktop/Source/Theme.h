@@ -19,6 +19,9 @@ namespace aurora::desktop::theme
     inline const juce::Colour record       { 0xffe05050 };
     inline const juce::Colour recordButton { 0xffc03030 };
     inline const juce::Colour error        { 0xffe0645c };
+    inline const juce::Colour clipAudio    { 0xff3478b8 };
+    inline const juce::Colour clipMidi     { 0xff3b9b68 };
+    inline const juce::Colour clipVocal    { 0xff9b65b5 };
 
     /** Dark LookAndFeel used by the whole app. */
     class AuroraLookAndFeel final : public juce::LookAndFeel_V4

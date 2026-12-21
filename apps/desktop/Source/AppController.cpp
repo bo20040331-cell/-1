@@ -162,14 +162,26 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
-    arrange.onSetRecordArmed = [this] (juce::uint64 id, bool on)
+    const auto armOnlyTrack = [this] (juce::uint64 id)
     {
-        const auto result = document.execute (std::make_unique<engine::SetTrackFlagCommand> (
-            session, id, engine::SetTrackFlagCommand::Flag::recordArm, on));
+        auto& bus = document.getCommandBus();
+        if (session.isRecording() || bus.isInTransaction()) return;
+        auto result = bus.beginTransaction ("Select Recording Track");
+        for (const auto& track : session.getAudioTracks())
+        {
+            const bool shouldArm = track.trackId == id && ! track.bus;
+            if (track.recordArmed != shouldArm && result.wasOk())
+                result = document.execute (std::make_unique<engine::SetTrackFlagCommand> (
+                    session, track.trackId, engine::SetTrackFlagCommand::Flag::recordArm, shouldArm));
+        }
+        if (result.wasOk()) result = bus.commitTransaction();
+        else if (bus.isInTransaction()) bus.rollbackTransaction();
         if (result.failed())
             view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
         refreshViews();
     };
+    arrange.onTrackSelected = armOnlyTrack;
+    arrange.onSetRecordArmed = [armOnlyTrack] (juce::uint64 id, bool on) { if (on) armOnlyTrack (id); };
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
@@ -1930,14 +1942,15 @@ core::Result AppController::toggleRecording()
     recordingStartSeconds = session.getPositionSeconds();
     if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
         recordingTargetTrack = 0;
-    if (! recordingPaused)
+    const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+    const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId());
+    const auto tracks = session.getAudioTracks();
+    const auto selectedIsRecordable = std::any_of (tracks.begin(), tracks.end(), [selectedTrack] (const auto& track)
     {
-        const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
-        const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId());
-        recordingTargetTrack = engine::chooseRecordingTargetTrack (
-            session.getAudioTracks(), selectedTrack, recordingTargetTrack,
-            selectedClip ? selectedClip->trackId : 0);
-    }
+        return track.trackId == selectedTrack && ! track.bus;
+    });
+    recordingTargetTrack = selectedIsRecordable ? selectedTrack : engine::chooseRecordingTargetTrack (
+        tracks, 0, recordingTargetTrack, selectedClip ? selectedClip->trackId : 0);
     const auto result = session.startRecording (recordingInput, recordingTargetTrack);
     if (result.failed())
         recordingTargetTrack = 0;
@@ -2491,7 +2504,7 @@ void AppController::refreshPosition()
         ? formatPosition (position) + "  REC " + formatPosition (position - recordStart)
         : formatPosition (position));
     auto& arrange = view.getWorkspaces().getArrangeView();
-    arrange.setRecordingStartSeconds (recordStart);
+    arrange.setRecordingStartSeconds (recordStart, session.isRecording() ? recordingTargetTrack : 0);
     arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
 }
 

@@ -117,6 +117,8 @@ public:
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
     std::function<void (juce::uint64 trackId, bool armed)> onSetRecordArmed;
+    /** A track header or lane was selected. Selection itself is view state. */
+    std::function<void (juce::uint64 trackId)> onTrackSelected;
     std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
@@ -173,7 +175,7 @@ public:
 
     /** While recording: where the take started (the bottom track shows it growing
         up to the playback line); -1 when not recording. */
-    void setRecordingStartSeconds (double seconds);
+    void setRecordingStartSeconds (double seconds, juce::uint64 trackId = 0);
 
     //==============================================================================
     // Zoom (horizontal) and scrolling
@@ -228,6 +230,7 @@ private:
     int scrollY = 0;
     double playheadSeconds = 0.0;
     double recordingStartSeconds = -1.0;
+    juce::uint64 recordingTrackId = 0;
     juce::uint64 selectedClipId = 0;
     juce::uint64 selectedTrackId = 0;
     std::vector<juce::uint64> selectedClipIds;
