@@ -9,23 +9,24 @@ namespace aurora::desktop
 TransportBar::TransportBar()
 {
     stopButton.setTooltip ("Stop and return to the transport start");
-    stopButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
-    stopButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    stopButton.setColour (juce::TextButton::textColourOffId, theme::stopped);
+    stopButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    stopButton.setColour (juce::TextButton::buttonOnColourId, theme::buttonPressed);
     stopButton.onClick = [this] { if (onStopClicked) onStopClicked(); };
     addAndMakeVisible (stopButton);
 
     playButton.setTooltip ("Play / Pause (Space)");
     playButton.setColour (juce::TextButton::textColourOffId, theme::playing);
     playButton.setColour (juce::TextButton::textColourOnId, theme::playing);
-    playButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    playButton.setColour (juce::TextButton::buttonOnColourId, theme::playingButton);
+    playButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    playButton.setColour (juce::TextButton::buttonOnColourId, theme::playingActive);
     playButton.onClick = [this] { if (onPlayClicked) onPlayClicked(); };
     addAndMakeVisible (playButton);
 
     recordButton.setTooltip ("Record / Pause recording (R)");
     recordButton.setClickingTogglesState (false);
     recordButton.setColour (juce::TextButton::textColourOffId, theme::record);
-    recordButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    recordButton.setColour (juce::TextButton::buttonColourId, theme::button);
     recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordActive);
     recordButton.setColour (juce::TextButton::textColourOnId, theme::text);
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
@@ -103,7 +104,9 @@ void TransportBar::setPositionText (const juce::String& text)
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::panel);
+    g.setGradientFill (juce::ColourGradient (theme::controlStrip, 0.0f, 0.0f,
+                                             theme::controlStripBottom, 0.0f, (float) getHeight(), false));
+    g.fillAll();
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 

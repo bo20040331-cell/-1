@@ -207,7 +207,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::panel);
+        g.setGradientFill (juce::ColourGradient (theme::trackHeaderTop, 0.0f, 0.0f,
+                                                 theme::trackHeaderBottom, 0.0f, (float) getHeight(), false));
+        g.fillAll();
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
         g.setColour (theme::trackColour (track.trackId));
@@ -810,7 +812,7 @@ private:
         const auto elapsed = std::max (0.0, owner.playheadSeconds - start);
         const auto text = juce::String::fromUTF8 ("\xe2\x97\x8f REC ") + juce::String ((int) elapsed / 60) + ":"
                         + juce::String ((int) elapsed % 60).paddedLeft ('0', 2);
-        g.setColour (juce::Colours::white);
+        g.setColour (theme::text);
         g.setFont (juce::FontOptions (13.0f));
         g.drawText (text, box.reduced (6.0f, 2.0f).toNearestInt(), juce::Justification::topLeft, false);
     }
@@ -845,11 +847,11 @@ private:
 
         const bool drums = clip.midi && track.instrumentPreset.equalsIgnoreCase ("Drum Kit");
         const auto clipColour = (clip.midi ? theme::clipMidi : theme::clipAudio);
-        g.setColour (clipColour.withMultipliedAlpha (alpha));
+        g.setColour (clipColour.withAlpha (0.35f * alpha));
         g.fillRoundedRectangle (box, 4.0f);
 
         auto title = box.withHeight (16.0f);
-        g.setColour (clipColour.brighter (0.16f).withMultipliedAlpha (alpha));
+        g.setColour (clipColour.withAlpha (0.35f * alpha));
         g.fillRoundedRectangle (title, 4.0f);
         g.fillRect (title.withTrimmedTop (4.0f));
 
@@ -866,7 +868,7 @@ private:
             {
                 const auto from = clip.offsetSeconds + owner.xToSeconds (visible.getX()) - clip.startSeconds;
                 const auto to = clip.offsetSeconds + owner.xToSeconds (visible.getRight()) - clip.startSeconds;
-                g.setColour (clipColour.brighter (0.48f).withMultipliedAlpha (alpha));
+                g.setColour ((clip.midi ? theme::clipMidiNote : theme::clipAudioWave).withMultipliedAlpha (alpha));
                 thumb.drawChannels (g, visible.toNearestInt(), from, to, 1.0f);
             }
         }
@@ -915,7 +917,7 @@ private:
 
         g.saveState();
         g.reduceClipRegion (area.toNearestInt());
-        g.setColour (theme::midiNote.withMultipliedAlpha (alpha));
+        g.setColour (theme::clipMidiNote.withMultipliedAlpha (alpha));
         for (const auto& n : clip.notes)
         {
             const auto start = clip.startSeconds + (n.startBeat - clip.contentStartBeat) * spb;

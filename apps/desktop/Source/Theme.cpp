@@ -10,10 +10,15 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::ResizableWindow::backgroundColourId, background);
     setColour (juce::DocumentWindow::backgroundColourId, background);
 
-    setColour (juce::TextButton::buttonColourId, panelRaised);
-    setColour (juce::TextButton::buttonOnColourId, playing.darker (0.3f));
+    setColour (juce::TextButton::buttonColourId, button);
+    setColour (juce::TextButton::buttonOnColourId, buttonPressed);
     setColour (juce::TextButton::textColourOffId, text);
     setColour (juce::TextButton::textColourOnId, text);
+    setColour (juce::Slider::thumbColourId, accent);
+    setColour (juce::Slider::trackColourId, outline);
+    setColour (juce::ComboBox::backgroundColourId, button);
+    setColour (juce::ComboBox::textColourId, text);
+    setColour (juce::ComboBox::outlineColourId, outline);
 
     setColour (juce::Label::textColourId, text);
     setColour (juce::Label::textWhenEditingColourId, text);
@@ -28,6 +33,15 @@ AuroraLookAndFeel::AuroraLookAndFeel()
 
     setColour (juce::PopupMenu::backgroundColourId, panel);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));
+}
+
+void AuroraLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& buttonComponent,
+                                               const juce::Colour&, bool highlighted, bool down)
+{
+    const auto colour = down || buttonComponent.getToggleState() ? buttonPressed
+                       : highlighted ? buttonHover : button;
+    g.setColour (colour);
+    g.fillRoundedRectangle (buttonComponent.getLocalBounds().toFloat(), 3.0f);
 }
 
 } // namespace aurora::desktop::theme

@@ -12,7 +12,7 @@ namespace aurora::desktop
 
 namespace
 {
-    const juce::Colour curveColour { 0xff5fb8e8 };
+    const juce::Colour curveColour = theme::accent;
     constexpr float pointRadius = 4.5f;
     constexpr float margin = 8.0f;   // top and bottom of the curve area
 }

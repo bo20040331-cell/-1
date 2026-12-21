@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MainWindow.h"
+#include "Theme.h"
 
 namespace aurora::desktop
 {
@@ -21,7 +22,7 @@ namespace
 }
 
 MainWindow::MainWindow (const juce::String& title, std::unique_ptr<juce::Component> content, bool shouldPersistState)
-    : DocumentWindow (title, juce::Colour (0xff15171c), DocumentWindow::allButtons)
+    : DocumentWindow (title, theme::statusBar, DocumentWindow::allButtons)
     , persistState (shouldPersistState)
 {
     setUsingNativeTitleBar (true);
