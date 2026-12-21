@@ -17,7 +17,7 @@ TransportBar::TransportBar()
 
     playButton.setTooltip ("Play / Pause (Space)");
     playButton.setColour (juce::TextButton::textColourOffId, theme::playing);
-    playButton.setColour (juce::TextButton::textColourOnId, theme::playing);
+    playButton.setColour (juce::TextButton::textColourOnId, theme::text);
     playButton.setColour (juce::TextButton::buttonColourId, theme::button);
     playButton.setColour (juce::TextButton::buttonOnColourId, theme::playingActive);
     playButton.onClick = [this] { if (onPlayClicked) onPlayClicked(); };

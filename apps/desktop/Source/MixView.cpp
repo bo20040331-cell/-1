@@ -95,6 +95,8 @@ public:
             }
             muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
             soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
+            muteButton.setColour (juce::TextButton::textColourOnId, theme::background);
+            soloButton.setColour (juce::TextButton::textColourOnId, theme::background);
             muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (strip.trackId, ! strip.muted); };
             soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (strip.trackId, ! strip.solo); };
 
@@ -218,6 +220,7 @@ public:
             auto b = std::make_unique<EffectButton>();
             b->setWantsKeyboardFocus (false);
             b->setColour (juce::TextButton::buttonOnColourId, theme::accent);
+            b->setColour (juce::TextButton::textColourOnId, theme::background);
             addAndMakeVisible (*b);
             effectButtons.push_back (std::move (b));
         }
@@ -390,7 +393,8 @@ public:
         note.setColour (juce::Label::textColourId, theme::dimText);
         addChildComponent (note);
         onButton.setClickingTogglesState (false);
-        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.3f));
+        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.5f));
+        onButton.setColour (juce::TextButton::textColourOnId, theme::text);
         onButton.setTooltip ("Effect on (click to bypass)");
         onButton.onClick = [this]
         {

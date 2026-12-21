@@ -139,6 +139,8 @@ public:
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
         soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
+        muteButton.setColour (juce::TextButton::textColourOnId, theme::background);
+        soloButton.setColour (juce::TextButton::textColourOnId, theme::background);
 
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
@@ -851,7 +853,7 @@ private:
         g.fillRoundedRectangle (box, 4.0f);
 
         auto title = box.withHeight (16.0f);
-        g.setColour (clipColour.withAlpha (0.35f * alpha));
+        g.setColour (clipColour.withAlpha (theme::clipTitleOverlayAlpha * alpha));
         g.fillRoundedRectangle (title, 4.0f);
         g.fillRect (title.withTrimmedTop (4.0f));
 

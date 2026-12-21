@@ -59,6 +59,18 @@ TEST_CASE ("Clip colours identify clip type independently of track colours", "[u
     CHECK (theme::clipAudio != theme::clipVocal);
 }
 
+TEST_CASE ("Button backgrounds preserve semantic on-colours and show default states", "[ui][theme]")
+{
+    const auto semanticOn = theme::muteActive;
+    CHECK (theme::buttonBackground (semanticOn, false, false) == semanticOn);
+    CHECK (theme::buttonBackground (semanticOn, false, true) != theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::button, false, false) == theme::button);
+    CHECK (theme::buttonBackground (theme::button, true, false) == theme::buttonHover);
+    CHECK (theme::buttonBackground (theme::button, false, true) == theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::buttonPressed, true, false) == theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::button, false, false, false).getAlpha() < theme::button.getAlpha());
+}
+
 TEST_CASE ("Theme text meets WCAG AA on every interface surface", "[ui][theme]")
 {
     const juce::Colour surfaces[] { theme::background, theme::lane, theme::laneAlternate, theme::ruler,
@@ -76,6 +88,15 @@ TEST_CASE ("Theme text meets WCAG AA on every interface surface", "[ui][theme]")
         INFO ("button #" << surface.toString().toStdString());
         CHECK (contrast (theme::text, surface) >= 4.5);
     }
+}
+
+TEST_CASE ("Button on-state labels meet their contrast targets", "[ui][theme]")
+{
+    CHECK (contrast (theme::background, theme::muteActive) >= 4.5);
+    CHECK (contrast (theme::background, theme::soloActive) >= 4.5);
+    CHECK (contrast (theme::background, theme::accent) >= 4.5);
+    CHECK (contrast (theme::text, theme::recordActive) >= 4.5);
+    CHECK (contrast (theme::text, theme::playing.darker (0.5f)) >= 4.5);
 }
 
 TEST_CASE ("Theme uses the approved palette and 35 percent clip fills", "[ui][theme]")
@@ -108,8 +129,10 @@ TEST_CASE ("Clip title text meets WCAG AA on 35 percent fills composited over tr
     for (const auto row : rowSurfaces)
         for (const auto clip : clipColours)
         {
-            const auto actualFill = composite (clip.withAlpha (0.35f), row);
+            const auto clipBody = composite (clip.withAlpha (0.35f), row);
+            const auto actualFill = composite (clip.withAlpha (theme::clipTitleOverlayAlpha), clipBody);
             INFO ("clip fill #" << actualFill.toString().toStdString());
+            INFO ("text contrast " << contrast (theme::text, actualFill));
             CHECK (contrast (theme::text, actualFill) >= 4.5);
         }
 }
