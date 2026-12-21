@@ -1,7 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include <catch2/catch_test_macros.hpp>
 #include "aurora/body/BodyLink.h"
+#include "aurora/body/LatencyMeasurement.h"
 using namespace aurora::body;
+TEST_CASE("latency probe measures a simulated loop and reports no result without one")
+{
+    LatencyMeasurement probe;
+    probe.arm();
+    for (int sample = 0; sample < 480; ++sample)
+        probe.process (sample == 96 ? 0.5f : 0.0f);
+    REQUIRE (probe.completed());
+    CHECK (probe.roundTripSamples() == 96);
+    CHECK (static_cast<double> (probe.roundTripSamples()) * 1000.0 / 48000.0 == Catch::Approx (2.0));
+
+    probe.arm();
+    for (int sample = 0; sample < 480; ++sample)
+        probe.process (0.0f);
+    CHECK_FALSE (probe.completed());
+}
 TEST_CASE("body frame round trips and rejects malformed data")
 {
     Frame source {{Type::heartbeat,0,1234},{std::byte{1},std::byte{2}}}, decoded;

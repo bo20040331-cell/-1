@@ -1,5 +1,6 @@
 add_library(aurora_body STATIC
     include/aurora/body/BodyLink.h
+    include/aurora/body/LatencyMeasurement.h
     src/BodyLink.cpp)
 add_library(aurora::body ALIAS aurora_body)
 target_include_directories(aurora_body PUBLIC include)
