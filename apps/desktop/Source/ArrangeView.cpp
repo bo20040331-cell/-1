@@ -184,7 +184,9 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        g.fillAll (theme::panel);
+        g.setGradientFill (juce::ColourGradient (theme::trackHeaderTop, 0.0f, 0.0f,
+                                                 theme::trackHeaderBottom, 0.0f, (float) getHeight(), false));
+        g.fillAll();
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
         g.setColour (theme::trackColour (track.trackId));

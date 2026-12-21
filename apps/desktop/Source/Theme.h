@@ -2,42 +2,56 @@
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
-
 #include <cstddef>
 
 namespace aurora::desktop::theme
 {
-    inline const juce::Colour background   { 0xff1e1b24 };
-    inline const juce::Colour statusBar    { 0xff18151d };
-    inline const juce::Colour lane         { 0xff221e29 };
-    inline const juce::Colour laneAlternate { 0xff272230 };
-    inline const juce::Colour panel        { 0xff2d2836 };
-    inline const juce::Colour panelRaised  { 0xff383143 };
-    inline const juce::Colour controlStrip { 0xff2a2230 };
-    inline const juce::Colour button       { 0xff3d3549 };
-    inline const juce::Colour buttonHover  { 0xff494055 };
-    inline const juce::Colour outline      { 0xff463e52 };
-    inline const juce::Colour text         { 0xffece8f2 };
-    inline const juce::Colour dimText      { 0xffb7b0c2 };
-    inline const juce::Colour accent       { 0xffb7a3d0 };
-    inline const juce::Colour playing      { 0xff62ad70 };
-    inline const juce::Colour error        { 0xffe0645c };
-    inline const juce::Colour banner       { 0xffa83d18 };
+    inline const juce::Colour background { 0xff1c1a22 };
+    inline const juce::Colour lane { 0xff221f29 };
+    inline const juce::Colour laneAlternate { 0xff25222d };
+    inline const juce::Colour ruler { 0xff27232f };
+    inline const juce::Colour trackHeader { 0xff2b2734 };
+    inline const juce::Colour trackHeaderTop { 0xff2e2a37 };
+    inline const juce::Colour trackHeaderBottom { 0xff2a2632 };
+    inline const juce::Colour controlStrip { 0xff332d3e };
+    inline const juce::Colour controlStripBottom { 0xff2c2736 };
+    inline const juce::Colour panel { 0xff2e2a37 };
+    inline const juce::Colour panelRaised { 0xff2e2a37 };
+    inline const juce::Colour statusBar { 0xff1c1a22 };
+    inline const juce::Colour button { 0xff3a3446 };
+    inline const juce::Colour buttonHover { 0xff453e54 };
+    inline const juce::Colour buttonPressed { 0xff524866 };
+    inline const juce::Colour outline { 0xff3d3748 };
+    inline const juce::Colour accent { 0xffb9a3e3 };
+    inline const juce::Colour text { 0xffe8e4ef };
+    inline const juce::Colour dimText { 0xffa9a2b6 };
+    inline const juce::Colour disabledText { 0xff6e6879 };
+    inline const juce::Colour grid { 0xff34303d };
+    inline const juce::Colour barLine { 0xff423c4e };
+    inline const juce::Colour playhead { 0xfff2eef8 };
+    inline const juce::Colour record { 0xffe0565b };
+    inline const juce::Colour recordActive { 0xffb8444a };
+    inline const juce::Colour playing { 0xff5cc08a };
+    inline const juce::Colour playingActive { 0xff3f8f64 };
+    inline const juce::Colour stopped { 0xff8a8494 };
+    inline const juce::Colour error { 0xffe0565b };
+    inline const juce::Colour banner { 0xffa83d18 };
+    inline const juce::Colour muteActive { 0xffc78a50 };
+    inline const juce::Colour soloActive { 0xffc5ae5d };
     inline const juce::Colour pianoWhiteRow { 0xff302b39 };
     inline const juce::Colour pianoBlackRow { 0xff282330 };
     inline const juce::Colour pianoWhiteKey { 0xffc9c1d3 };
     inline const juce::Colour pianoBlackKey { 0xff494253 };
-    inline const juce::Colour noteOutline   { 0xff18151d };
-    inline const juce::Colour midiNote      { 0xffb7a3d0 };
-    inline const juce::Colour playhead     { 0xffffd166 };
-    inline const juce::Colour muteActive   { 0xffc78a50 };
-    inline const juce::Colour soloActive   { 0xffc5ae5d };
-    inline const juce::Colour record       { 0xffe05050 };
-    inline const juce::Colour recordActive { 0xffc03030 };
+    inline const juce::Colour noteOutline { 0xff1c1a22 };
+    inline const juce::Colour midiNote { 0xffb5e8cd };
+    inline const juce::Colour clipAudio { 0x595b8bd9 };
+    inline const juce::Colour clipMidi { 0x595db58a };
+    inline const juce::Colour clipAudioWave { 0xffa9c6f5 };
+    inline const juce::Colour clipMidiNote { 0xffb5e8cd };
     inline const juce::Colour recordingTake { 0xffd64545 };
     inline const juce::Colour recordingText { 0xffff6b6b };
 
-    // Track identifiers survive project reopen, so their palette assignment does too.
+    // Stable track IDs retain their muted, distinct track accents.
     inline const juce::Colour trackPalette[] {
         juce::Colour { 0xff6e9d91 }, juce::Colour { 0xff7895b3 },
         juce::Colour { 0xffa889b1 }, juce::Colour { 0xffb9827d },
@@ -52,10 +66,11 @@ namespace aurora::desktop::theme
         return trackPalette[static_cast<std::size_t> (trackId % paletteSize)];
     }
 
-    /** Dark LookAndFeel used by the whole app. */
     class AuroraLookAndFeel final : public juce::LookAndFeel_V4
     {
     public:
         AuroraLookAndFeel();
+        void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&,
+                                   bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown) override;
     };
 }

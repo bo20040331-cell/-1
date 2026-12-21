@@ -11,7 +11,7 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::DocumentWindow::backgroundColourId, background);
 
     setColour (juce::TextButton::buttonColourId, button);
-    setColour (juce::TextButton::buttonOnColourId, buttonHover);
+    setColour (juce::TextButton::buttonOnColourId, buttonPressed);
     setColour (juce::TextButton::textColourOffId, text);
     setColour (juce::TextButton::textColourOnId, text);
     setColour (juce::Slider::thumbColourId, accent);
@@ -33,6 +33,15 @@ AuroraLookAndFeel::AuroraLookAndFeel()
 
     setColour (juce::PopupMenu::backgroundColourId, panel);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));
+}
+
+void AuroraLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& buttonComponent,
+                                               const juce::Colour&, bool highlighted, bool down)
+{
+    const auto colour = down || buttonComponent.getToggleState() ? buttonPressed
+                       : highlighted ? buttonHover : button;
+    g.setColour (colour);
+    g.fillRoundedRectangle (buttonComponent.getLocalBounds().toFloat(), 3.0f);
 }
 
 } // namespace aurora::desktop::theme

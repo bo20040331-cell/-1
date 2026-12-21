@@ -94,7 +94,9 @@ void TransportBar::setPositionText (const juce::String& text)
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::controlStrip);
+    g.setGradientFill (juce::ColourGradient (theme::controlStrip, 0.0f, 0.0f,
+                                             theme::controlStripBottom, 0.0f, (float) getHeight(), false));
+    g.fillAll();
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
