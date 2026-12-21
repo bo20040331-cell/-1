@@ -12,8 +12,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/AppController.cpp
     Source/Theme.h
     Source/Theme.cpp
-    Source/AIParticleOrb.h
-    Source/AIParticleOrb.cpp
+    Source/ParticleOrb.h
+    Source/ParticleOrb.cpp
     Source/TransportBar.h
     Source/TransportBar.cpp
     Source/Workspaces.h
@@ -44,6 +44,7 @@ target_sources(AuroraDesktop PRIVATE
 # JUCE/Tracktion definitions (JUCE_WEB_BROWSER=0 etc.) come from aurora::engine,
 # which also compiles the JUCE and Tracktion modules once for the whole app.
 target_compile_definitions(AuroraDesktop PRIVATE
+    JUCE_MODAL_LOOPS_PERMITTED=0
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_VERSION>")
 

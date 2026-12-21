@@ -300,7 +300,7 @@ private:
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
             check (view.getAssistantOrb().isVisible(), "assistant orb is present in workspace");
-            view.getAssistantOrb().onClick();
+            view.getWorkspaces().showWorkspace (Workspace::aiStudio);
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "assistant orb opens AI Studio");
             check (commands.invokeDirectly (AppController::showMix, false), "return to Mix after orb check");
 

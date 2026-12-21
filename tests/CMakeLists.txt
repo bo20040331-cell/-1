@@ -65,8 +65,8 @@ if(AURORA_BUILD_APP)
         engine/BusTests.cpp
         engine/AudioDecodingTests.cpp
         engine/ThemeTests.cpp
-        engine/AIParticleOrbTests.cpp
-        ../apps/desktop/Source/AIParticleOrb.cpp
+        engine/ParticleOrbTests.cpp
+        ../apps/desktop/Source/ParticleOrb.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
@@ -79,6 +79,7 @@ if(AURORA_BUILD_APP)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)
     target_compile_definitions(aurora_engine_tests PRIVATE
+        JUCE_MODAL_LOOPS_PERMITTED=0
         AURORA_TEST_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:aurora_test_gain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
     aurora_set_warnings(aurora_engine_tests)

@@ -3,7 +3,7 @@
 
 #include "TransportBar.h"
 #include "Workspaces.h"
-#include "AIParticleOrb.h"
+#include "ParticleOrb.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -12,7 +12,7 @@ namespace aurora::desktop
 
 /** Window content: transport bar on top, workspace tabs, status bar at the
     bottom. Layout and drawing only; behaviour lives in AppController. */
-class MainComponent final : public juce::Component
+class MainComponent final : public juce::Component, private juce::MouseListener
 {
 public:
     explicit MainComponent (juce::String buildAndAudioStatus);
@@ -20,7 +20,7 @@ public:
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
-    AIParticleOrb& getAssistantOrb() noexcept { return orb; }
+    ParticleOrb& getAssistantOrb() noexcept { return orb; }
 
     /** Left-hand side of the status bar: build and audio device. */
     void setBuildStatus (const juce::String&);
@@ -31,11 +31,12 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
     TransportBar transportBar;
     WorkspaceTabs workspaces;
-    AIParticleOrb orb;
+    ParticleOrb orb { true };
 
     juce::String buildStatus, statusMessage;
     bool statusIsError = false;

@@ -13,9 +13,15 @@ MainComponent::MainComponent (juce::String status)
     addAndMakeVisible (workspaces);
     addAndMakeVisible (orb);
     orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
-    orb.onClick = [this] { workspaces.showWorkspace (Workspace::aiStudio); };
+    orb.addMouseListener (this, false);
     setWantsKeyboardFocus (true);
     setSize (1280, 800);
+}
+
+void MainComponent::mouseUp (const juce::MouseEvent& event)
+{
+    if (event.eventComponent == &orb && event.mouseWasClicked())
+        workspaces.showWorkspace (Workspace::aiStudio);
 }
 
 void MainComponent::setBuildStatus (const juce::String& status)
