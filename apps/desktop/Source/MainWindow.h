@@ -10,6 +10,7 @@ class MainWindow final : public juce::DocumentWindow
 {
 public:
     MainWindow (const juce::String& title, std::unique_ptr<juce::Component> content);
+    ~MainWindow() override;
 
     void closeButtonPressed() override;
 
