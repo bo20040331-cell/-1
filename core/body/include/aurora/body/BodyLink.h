@@ -90,5 +90,38 @@ public:
 private:
     SpscFifo<ScheduledNote, capacity> notes;
     std::atomic<bool> fadeVoice { false };
+    ScheduledNote pending {};
+    bool hasPending = false;
+};
+
+/** Fixed-storage audio boundary. The callback only copies samples, updates atomics,
+    and renders the private audition oscillator; socket work belongs to its consumer. */
+class AudioBridge
+{
+public:
+    static constexpr std::size_t blockCapacity = 64;
+    static constexpr std::size_t maxBlockSamples = 2048;
+    struct AudioBlock { std::uint32_t count = 0; std::array<float, maxBlockSamples> samples {}; };
+    bool pushMicrophone (const float*, std::size_t) noexcept;
+    bool popMicrophone (AudioBlock& b) noexcept { return microphone.pop (b); }
+    float inputRms() const noexcept { return inRms.load (std::memory_order_relaxed); }
+    float outputRms() const noexcept { return outRms.load (std::memory_order_relaxed); }
+    void renderPreview (float* mono, std::size_t count, double sampleRate, double startBeat,
+                        double bpm, bool playing) noexcept;
+    void schedule (const ScheduledNote& n) noexcept { scheduler.schedule (n); }
+    void transportChanged() noexcept { scheduler.transportChanged(); }
+    void disconnected() noexcept { scheduler.disconnected(); }
+private:
+    SpscFifo<AudioBlock, blockCapacity> microphone;
+    NoteScheduler scheduler;
+    std::atomic<float> inRms { 0.0f }, outRms { 0.0f };
+    std::atomic<int> fadeRemaining { 0 };
+    std::uint64_t renderSample = 0;
+    double phase = 0.0;
+    bool fadingOut = false;
+    bool haveTransport = false;
+    double lastBpm = 0.0, expectedBeat = 0.0;
+    int activePitch = -1;
+    std::uint64_t noteOffSample = 0;
 };
 } // namespace aurora::body

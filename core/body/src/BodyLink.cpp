@@ -61,13 +61,51 @@ bool NoteScheduler::schedule(const ScheduledNote& n) noexcept
     return notes.push(n);
 }
 void NoteScheduler::cancelFuture() noexcept { notes.clear(); }
-void NoteScheduler::transportChanged() noexcept { notes.clear(); }
-void NoteScheduler::disconnected() noexcept { notes.clear(); fadeVoice.store(true,std::memory_order_release); }
+void NoteScheduler::transportChanged() noexcept { notes.clear(); hasPending=false; }
+void NoteScheduler::disconnected() noexcept { notes.clear(); hasPending=false; fadeVoice.store(true,std::memory_order_release); }
 bool NoteScheduler::popDue(double beat, ScheduledNote& out) noexcept
 {
-    // Preserve future head by staging it in the fixed FIFO; no allocation or locks.
-    ScheduledNote n; if (!notes.pop(n)) return false;
-    if (n.beat<=beat) { out=n; return true; }
-    (void) notes.push(n); return false;
+    if (!hasPending) hasPending=notes.pop(pending);
+    if (!hasPending || pending.beat>beat) return false;
+    out=pending; hasPending=false; return true;
+}
+
+bool AudioBridge::pushMicrophone (const float* samples, std::size_t count) noexcept
+{
+    if (samples==nullptr || count==0 || count>maxBlockSamples) return false;
+    AudioBlock block; block.count=static_cast<std::uint32_t>(count); double sum=0.0;
+    for(std::size_t i=0;i<count;++i) { const float x=std::isfinite(samples[i])?samples[i]:0.0f; block.samples[i]=x; sum+=double(x)*x; }
+    inRms.store(static_cast<float>(std::sqrt(sum/double(count))),std::memory_order_relaxed);
+    return microphone.push(block);
+}
+
+void AudioBridge::renderPreview (float* output, std::size_t count, double rate, double beat,
+                                 double bpm, bool playing) noexcept
+{
+    if(output==nullptr || count==0 || !std::isfinite(rate) || rate<8000 || !std::isfinite(bpm) || bpm<=0 || !std::isfinite(beat)) return;
+    const auto begin=renderSample; const double samplesPerBeat=rate*60.0/bpm;
+    const double tolerance=double(count)/samplesPerBeat+1.0e-6;
+    if (haveTransport && playing && (std::abs(bpm-lastBpm)>1.0e-9 || std::abs(beat-expectedBeat)>tolerance))
+    { scheduler.transportChanged(); activePitch=-1; }
+    haveTransport=playing; lastBpm=bpm; expectedBeat=beat+double(count)/samplesPerBeat;
+    if (!playing) { scheduler.transportChanged(); if(activePitch>=0) { activePitch=-1; phase=0; } }
+    double sum=0.0; int fade=fadeRemaining.load(std::memory_order_relaxed);
+    if(scheduler.voiceShouldFade()) { fade=static_cast<int>(rate*0.05); fadingOut=true; scheduler.voiceStarted(); }
+    for(std::size_t i=0;i<count;++i)
+    {
+        const double sampleBeat=beat+double(i)/samplesPerBeat;
+        ScheduledNote note;
+        if(playing && scheduler.popDue(sampleBeat,note))
+        { activePitch=note.pitch; phase=0.0; noteOffSample=begin+i+static_cast<std::uint64_t>(note.length*samplesPerBeat); }
+        float value=0.0f;
+        if(activePitch>=0 && begin+i<noteOffSample)
+        { const double hz=440.0*std::pow(2.0,(activePitch-69)/12.0); value=static_cast<float>(std::sin(phase)*0.12); phase+=6.283185307179586*hz/rate; if(phase>6.283185307179586)phase-=6.283185307179586; }
+        else if(activePitch>=0) activePitch=-1;
+        if(fade>0) { value*=static_cast<float>(fade)/static_cast<float>(std::max(1,int(rate*0.05))); --fade; }
+        output[i]=value; sum+=double(value)*value;
+    }
+    fadeRemaining.store(fade,std::memory_order_relaxed); renderSample+=count;
+    if (fadingOut && fade==0) { activePitch=-1; fadingOut=false; }
+    outRms.store(static_cast<float>(std::sqrt(sum/double(count))),std::memory_order_relaxed);
 }
 } // namespace aurora::body

@@ -34,3 +34,27 @@ TEST_CASE("body scheduler drops stale notes on disconnect or transport change")
     REQUIRE(s.schedule(n)); s.transportChanged(); CHECK_FALSE(s.popDue(10,out));
     REQUIRE(s.schedule(n)); s.disconnected(); CHECK(s.voiceShouldFade()); CHECK_FALSE(s.popDue(10,out));
 }
+TEST_CASE("audio bridge copies microphone blocks and publishes RMS")
+{
+    AudioBridge bridge; const std::array<float,4> input {1.0f,-1.0f,1.0f,-1.0f};
+    REQUIRE(bridge.pushMicrophone(input.data(),input.size()));
+    CHECK(std::abs(bridge.inputRms()-1.0f)<1.0e-6f);
+    AudioBridge::AudioBlock block; REQUIRE(bridge.popMicrophone(block));
+    CHECK(block.count==4); CHECK(block.samples[2]==1.0f);
+}
+TEST_CASE("preview renders notes at beat sample and cancels on tempo change and disconnect")
+{
+    AudioBridge bridge; constexpr double rate=48000.0; std::array<float,256> out {};
+    bridge.schedule(ScheduledNote{0,69,100,0.01,0.2});
+    bridge.renderPreview(out.data(),256,rate,0.0,120.0,true);
+    auto first=std::find_if(out.begin(),out.end(),[](float x){return std::abs(x)>0.001f;});
+    REQUIRE(first!=out.end()); CHECK(std::distance(out.begin(),first)>=239 && std::distance(out.begin(),first)<=241);
+    bridge.schedule(ScheduledNote{0,60,100,10.0,1.0}); bridge.transportChanged();
+    out.fill(0); bridge.renderPreview(out.data(),256,rate,10.0,120.0,true);
+    CHECK(std::all_of(out.begin(),out.end(),[](float x){return x==0.0f;}));
+    bridge.schedule(ScheduledNote{0,60,100,0.0,2.0}); bridge.renderPreview(out.data(),256,rate,0,120,true);
+    bridge.disconnected(); out.fill(0); bridge.renderPreview(out.data(),256,rate,0,120,true);
+    CHECK(std::any_of(out.begin(),out.end(),[](float x){return std::abs(x)>0.0f;}));
+    for(int i=0;i<10;++i) bridge.renderPreview(out.data(),256,rate,0,120,true);
+    CHECK(std::all_of(out.begin(),out.end(),[](float x){return x==0.0f;}));
+}
