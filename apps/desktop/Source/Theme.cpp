@@ -11,11 +11,11 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::DocumentWindow::backgroundColourId, background);
 
     setColour (juce::TextButton::buttonColourId, button);
-    setColour (juce::TextButton::buttonOnColourId, buttonPressed);
+    setColour (juce::TextButton::buttonOnColourId, wine);
     setColour (juce::TextButton::textColourOffId, text);
     setColour (juce::TextButton::textColourOnId, text);
-    setColour (juce::Slider::thumbColourId, accent);
-    setColour (juce::Slider::trackColourId, outline);
+    setColour (juce::Slider::thumbColourId, wineSoft);
+    setColour (juce::Slider::trackColourId, wineSoft);
     setColour (juce::ComboBox::backgroundColourId, button);
     setColour (juce::ComboBox::textColourId, text);
     setColour (juce::ComboBox::outlineColourId, outline);
@@ -29,7 +29,7 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::TabbedComponent::backgroundColourId, panel);
     setColour (juce::TabbedComponent::outlineColourId, outline);
     setColour (juce::TabbedButtonBar::tabTextColourId, dimText);
-    setColour (juce::TabbedButtonBar::frontTextColourId, text);
+    setColour (juce::TabbedButtonBar::frontTextColourId, wine);
 
     setColour (juce::PopupMenu::backgroundColourId, panel);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));

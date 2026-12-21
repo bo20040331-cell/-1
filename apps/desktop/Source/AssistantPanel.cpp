@@ -59,7 +59,7 @@ AssistantPanel::AssistantPanel()
         }
     };
 
-    applyButton.setColour (juce::TextButton::buttonColourId, theme::accent.withAlpha (0.35f));
+    applyButton.setColour (juce::TextButton::buttonColourId, theme::wine);
 
     mcpToggle.setColour (juce::ToggleButton::textColourId, theme::text);
     mcpToggle.setTooltip ("Lets AI apps that support MCP (Claude Desktop, OpenCode, ...) read this project and propose changes. "

@@ -848,17 +848,17 @@ private:
         const auto alpha = silent ? 0.4f : 1.0f;
 
         const bool drums = clip.midi && track.instrumentPreset.equalsIgnoreCase ("Drum Kit");
-        const auto clipColour = (clip.midi ? theme::clipMidi : theme::clipAudio);
-        g.setColour (clipColour.withAlpha (0.35f * alpha));
+        const auto clipColour = theme::clipFill (track.trackId, clip.midi);
+        g.setColour (clipColour.withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);
 
         auto title = box.withHeight (16.0f);
-        g.setColour (clipColour.withAlpha (theme::clipTitleOverlayAlpha * alpha));
+        g.setColour (clipColour.withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (title, 4.0f);
         g.fillRect (title.withTrimmedTop (4.0f));
 
         if (clip.midi)
-            paintMidiNotes (g, clip, box.withTrimmedTop (16.0f).reduced (0.0f, 3.0f), alpha);
+            paintMidiNotes (g, clip, track.trackId, box.withTrimmedTop (16.0f).reduced (0.0f, 3.0f), alpha);
 
         // Waveform of the part of the source file the clip plays, only where visible.
         const auto body = box.withTrimmedTop (16.0f).reduced (0.0f, 2.0f);
@@ -870,7 +870,7 @@ private:
             {
                 const auto from = clip.offsetSeconds + owner.xToSeconds (visible.getX()) - clip.startSeconds;
                 const auto to = clip.offsetSeconds + owner.xToSeconds (visible.getRight()) - clip.startSeconds;
-                g.setColour ((clip.midi ? theme::clipMidiNote : theme::clipAudioWave).withMultipliedAlpha (alpha));
+                g.setColour (theme::clipDetail (track.trackId, clip.midi).withMultipliedAlpha (alpha));
                 thumb.drawChannels (g, visible.toNearestInt(), from, to, 1.0f);
             }
         }
@@ -889,11 +889,11 @@ private:
         }
         else
         {
-            g.setColour (theme::accent.withMultipliedAlpha (0.8f * alpha));
+            g.setColour (theme::clipBorder (track.trackId, clip.midi).withMultipliedAlpha (0.8f * alpha));
             g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
         }
 
-        g.setColour (theme::text.withMultipliedAlpha (alpha));
+        g.setColour (theme::clipText (track.trackId, clip.midi).withMultipliedAlpha (alpha));
         g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
         const auto textX = std::max (box.getX(), 0.0f) + 6.0f;
         g.drawText (clip.name, juce::Rectangle<float> (textX, box.getY() + 1.0f, std::max (0.0f, box.getRight() - textX - 4.0f), 15.0f),
@@ -901,7 +901,8 @@ private:
     }
 
     /** Small bars for the notes the clip plays, scaled to the clip's pitch range. */
-    void paintMidiNotes (juce::Graphics& g, const TimelineContent::Clip& clip, juce::Rectangle<float> area, float alpha)
+    void paintMidiNotes (juce::Graphics& g, const TimelineContent::Clip& clip, juce::uint64 trackId,
+                         juce::Rectangle<float> area, float alpha)
     {
         if (clip.notes.empty() || area.getHeight() < 4.0f)
             return;
@@ -919,7 +920,7 @@ private:
 
         g.saveState();
         g.reduceClipRegion (area.toNearestInt());
-        g.setColour (theme::clipMidiNote.withMultipliedAlpha (alpha));
+        g.setColour (theme::clipDetail (trackId, true).withMultipliedAlpha (alpha));
         for (const auto& n : clip.notes)
         {
             const auto start = clip.startSeconds + (n.startBeat - clip.contentStartBeat) * spb;

@@ -21,6 +21,8 @@ namespace aurora::desktop::theme
     inline const juce::Colour button { 0xff3a3446 };
     inline const juce::Colour buttonHover { 0xff453e54 };
     inline const juce::Colour buttonPressed { 0xff524866 };
+    inline const juce::Colour wine { 0xff8e3b54 };
+    inline const juce::Colour wineSoft { 0xffc98a9e };
     inline const juce::Colour outline { 0xff3d3748 };
     inline const juce::Colour accent { 0xffb9a3e3 };
     inline const juce::Colour text { 0xffe8e4ef };
@@ -44,11 +46,6 @@ namespace aurora::desktop::theme
     inline const juce::Colour pianoBlackKey { 0xff494253 };
     inline const juce::Colour noteOutline { 0xff1c1a22 };
     inline const juce::Colour midiNote { 0xffb5e8cd };
-    inline const juce::Colour clipAudio { 0xff5b8bd9 };
-    inline const juce::Colour clipMidi { 0xff5db58a };
-    inline const juce::Colour clipAudioWave { 0xffa9c6f5 };
-    inline const juce::Colour clipMidiNote { 0xffb5e8cd };
-    inline constexpr float clipTitleOverlayAlpha = 0.28f;
     inline const juce::Colour recordingTake { 0xffd64545 };
     inline const juce::Colour recordingText { 0xffff6b6b };
 
@@ -66,8 +63,29 @@ namespace aurora::desktop::theme
         constexpr auto paletteSize = sizeof (trackPalette) / sizeof (trackPalette[0]);
         return trackPalette[static_cast<std::size_t> (trackId % paletteSize)];
     }
-    // Clip colours are intentionally independent of the per-track header palette.
-    inline const juce::Colour clipVocal    { 0xff9b65b5 };
+
+    // Opaque clip fills preserve each track's hue while separating audio (light)
+    // from MIDI (dark). Details and labels switch to high contrast per fill.
+    inline juce::Colour clipFill (juce::uint64 trackId, bool isMidi)
+    {
+        const auto source = trackColour (trackId);
+        return juce::Colour::fromHSL (source.getHue(), 0.28f, isMidi ? 0.20f : 0.78f, 1.0f);
+    }
+    inline juce::Colour clipText (juce::uint64, bool isMidi)
+    {
+        return isMidi ? text : background;
+    }
+    inline juce::Colour clipDetail (juce::uint64, bool isMidi)
+    {
+        return isMidi ? text : background;
+    }
+    inline juce::Colour clipBorder (juce::uint64 trackId, bool isMidi)
+    {
+        if (! isMidi)
+            return accent;
+        const auto source = trackColour (trackId);
+        return juce::Colour::fromHSL (source.getHue(), 0.28f, 0.42f, 1.0f);
+    }
 
     // TextButton supplies the selected off/on colour and the interaction flags
     // separately. Keep the default palette states distinct while preserving
@@ -79,6 +97,8 @@ namespace aurora::desktop::theme
         auto result = backgroundColour;
         if (backgroundColour == button)
             result = down ? buttonPressed : highlighted ? buttonHover : button;
+        else if (backgroundColour == wine)
+            result = down ? buttonPressed : wine;
         else if (backgroundColour != buttonPressed)
             result = down ? backgroundColour.darker (0.12f)
                           : highlighted ? backgroundColour.brighter (0.12f) : backgroundColour;

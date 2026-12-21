@@ -65,7 +65,7 @@ TransportBar::TransportBar()
     masterVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
     masterVolume.setTooltip ("Master volume (double-click: back to 0 dB)");
     masterVolume.setValue (0.0, juce::dontSendNotification);
-    masterVolume.setColour (juce::Slider::thumbColourId, theme::accent);
+    masterVolume.setColour (juce::Slider::thumbColourId, theme::wineSoft);
     masterVolume.onDragStart = [this] { if (onMasterVolumeDragStarted) onMasterVolumeDragStarted(); };
     masterVolume.onValueChange = [this] { if (onMasterVolumeChanged) onMasterVolumeChanged ((float) masterVolume.getValue()); };
     masterVolume.onDragEnd = [this] { if (onMasterVolumeDragEnded) onMasterVolumeDragEnded(); };

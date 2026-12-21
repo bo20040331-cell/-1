@@ -32,17 +32,6 @@ namespace
         return (light + 0.05) / (dark + 0.05);
     }
 
-    juce::Colour composite (juce::Colour foreground, juce::Colour background)
-    {
-        const auto alpha = (double) foreground.getAlpha() / 255.0;
-        const auto channel = [alpha] (juce::uint8 front, juce::uint8 back)
-        {
-            return (juce::uint8) juce::jlimit (0, 255, juce::roundToInt (front * alpha + back * (1.0 - alpha)));
-        };
-        return juce::Colour::fromRGB (channel (foreground.getRed(), background.getRed()),
-                                      channel (foreground.getGreen(), background.getGreen()),
-                                      channel (foreground.getBlue(), background.getBlue()));
-    }
 }
 
 TEST_CASE ("Track palette assignment is stable and wraps after ten colours", "[ui][theme]")
@@ -52,11 +41,26 @@ TEST_CASE ("Track palette assignment is stable and wraps after ten colours", "[u
     CHECK (trackColour (10) == trackColour (0));
 }
 
-TEST_CASE ("Clip colours identify clip type independently of track colours", "[ui][theme]")
+TEST_CASE ("Track clip palette gives light audio and dark MIDI fills with readable details", "[ui][theme]")
 {
-    CHECK (theme::clipAudio != theme::clipMidi);
-    CHECK (theme::clipMidi != theme::clipVocal);
-    CHECK (theme::clipAudio != theme::clipVocal);
+    for (std::size_t i = 0; i < std::size (theme::trackPalette); ++i)
+    {
+        const auto audio = theme::clipFill (i, false);
+        const auto midi = theme::clipFill (i, true);
+        INFO ("track " << i << " audio #" << audio.toString().toStdString()
+              << " MIDI #" << midi.toString().toStdString());
+        CHECK (audio.getAlpha() == 255);
+        CHECK (midi.getAlpha() == 255);
+        CHECK (luminance (audio) / luminance (midi) >= 2.0);
+        CHECK (contrast (theme::clipText (i, false), audio) >= 4.5);
+        CHECK (contrast (theme::clipDetail (i, false), audio) >= 3.0);
+        CHECK (contrast (theme::clipText (i, true), midi) >= 4.5);
+        CHECK (contrast (theme::clipDetail (i, true), midi) >= 3.0);
+        CHECK (contrast (theme::clipBorder (i, true), theme::lane) >= 2.0);
+        CHECK (contrast (theme::clipBorder (i, true), theme::laneAlternate) >= 2.0);
+        CHECK (audio != theme::clipFill (i + 1, false));
+        CHECK (midi != theme::clipFill (i + 1, true));
+    }
 }
 
 TEST_CASE ("Button backgrounds preserve semantic on-colours and show default states", "[ui][theme]")
@@ -68,6 +72,9 @@ TEST_CASE ("Button backgrounds preserve semantic on-colours and show default sta
     CHECK (theme::buttonBackground (theme::button, true, false) == theme::buttonHover);
     CHECK (theme::buttonBackground (theme::button, false, true) == theme::buttonPressed);
     CHECK (theme::buttonBackground (theme::buttonPressed, true, false) == theme::buttonPressed);
+    CHECK (theme::buttonBackground (theme::wine, false, false) == theme::wine);
+    CHECK (theme::buttonBackground (theme::wine, true, false) == theme::wine);
+    CHECK (theme::buttonBackground (theme::wine, false, true) == theme::buttonPressed);
     CHECK (theme::buttonBackground (theme::button, false, false, false).getAlpha() < theme::button.getAlpha());
 }
 
@@ -99,7 +106,7 @@ TEST_CASE ("Button on-state labels meet their contrast targets", "[ui][theme]")
     CHECK (contrast (theme::text, theme::playing.darker (0.5f)) >= 4.5);
 }
 
-TEST_CASE ("Theme uses the approved palette and 35 percent clip fills", "[ui][theme]")
+TEST_CASE ("Theme uses approved base and wine colours", "[ui][theme]")
 {
     CHECK (theme::background == juce::Colour (0xff1c1a22));
     CHECK (theme::lane == juce::Colour (0xff221f29));
@@ -114,27 +121,12 @@ TEST_CASE ("Theme uses the approved palette and 35 percent clip fills", "[ui][th
     CHECK (theme::buttonHover == juce::Colour (0xff453e54));
     CHECK (theme::buttonPressed == juce::Colour (0xff524866));
     CHECK (theme::accent == juce::Colour (0xffb9a3e3));
-    CHECK (theme::clipAudio == juce::Colour (0xff5b8bd9));
-    CHECK (theme::clipMidi == juce::Colour (0xff5db58a));
-    CHECK (theme::clipAudio.withAlpha (0.35f).getAlpha() == 89);
-    CHECK (theme::clipMidi.withAlpha (0.35f).getAlpha() == 89);
-    CHECK (theme::clipAudioWave == juce::Colour (0xffa9c6f5));
-    CHECK (theme::clipMidiNote == juce::Colour (0xffb5e8cd));
-}
-
-TEST_CASE ("Clip title text meets WCAG AA on 35 percent fills composited over track rows", "[ui][theme]")
-{
-    const juce::Colour rowSurfaces[] { theme::lane, theme::laneAlternate };
-    const juce::Colour clipColours[] { theme::clipAudio, theme::clipMidi };
-    for (const auto row : rowSurfaces)
-        for (const auto clip : clipColours)
-        {
-            const auto clipBody = composite (clip.withAlpha (0.35f), row);
-            const auto actualFill = composite (clip.withAlpha (theme::clipTitleOverlayAlpha), clipBody);
-            INFO ("clip fill #" << actualFill.toString().toStdString());
-            INFO ("text contrast " << contrast (theme::text, actualFill));
-            CHECK (contrast (theme::text, actualFill) >= 4.5);
-        }
+    CHECK (theme::wine == juce::Colour (0xff8e3b54));
+    CHECK (theme::wineSoft == juce::Colour (0xffc98a9e));
+    CHECK (contrast (theme::text, theme::wine) >= 4.5);
+    CHECK (contrast (theme::wineSoft, theme::panel) >= 3.0);
+    CHECK (theme::wine != theme::record);
+    CHECK (theme::wine != theme::recordActive);
 }
 
 TEST_CASE ("Theme area colours are distinct", "[ui][theme]")
