@@ -14,7 +14,14 @@ namespace aurora::desktop::theme
     inline const juce::Colour dimText      { 0xff8a93a6 };
     inline const juce::Colour accent       { 0xff6fd3c7 };
     inline const juce::Colour playing      { 0xff58c46b };
+    inline const juce::Colour playingButton { 0xff193b25 };
+    inline const juce::Colour controlStrip { 0xff111318 };
+    inline const juce::Colour record       { 0xffe05050 };
+    inline const juce::Colour recordButton { 0xffc03030 };
     inline const juce::Colour error        { 0xffe0645c };
+    inline const juce::Colour clipAudio    { 0xff3478b8 };
+    inline const juce::Colour clipMidi     { 0xff3b9b68 };
+    inline const juce::Colour clipVocal    { 0xff9b65b5 };
 
     /** Dark LookAndFeel used by the whole app. */
     class AuroraLookAndFeel final : public juce::LookAndFeel_V4

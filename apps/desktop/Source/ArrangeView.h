@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -7,9 +7,11 @@
 #include "AutomationLane.h"
 
 #include <functional>
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace aurora::desktop
@@ -25,6 +27,7 @@ struct TimelineContent
         juce::String name;
         bool muted = false;
         bool solo = false;
+        bool recordArmed = false;
         bool instrument = false;   ///< has the built-in synth (MIDI clips go here)
         juce::String instrumentPreset; ///< display name shown in the instrument selector
     };
@@ -115,6 +118,9 @@ public:
     std::function<void (juce::uint64 trackId)> onDeleteTrack;
     std::function<void (juce::uint64 trackId, bool muted)> onSetMute;
     std::function<void (juce::uint64 trackId, bool solo)> onSetSolo;
+    std::function<void (juce::uint64 trackId, bool armed)> onSetRecordArmed;
+    /** A track header or lane was selected. Selection itself is view state. */
+    std::function<void (juce::uint64 trackId)> onTrackSelected;
     std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
@@ -131,6 +137,29 @@ public:
 
     /** The selected clip (click on a clip), 0 if none. Cleared when that clip disappears. */
     juce::uint64 getSelectedClipId() const noexcept   { return selectedClipId; }
+    /** Track selected by clicking its header, 0 when none. */
+    juce::uint64 getSelectedTrackId() const noexcept  { return selectedTrackId; }
+    /** Track whose record indicator is lit in the UI: selection wins, otherwise a stored armed track. */
+    juce::uint64 getVisuallyArmedTrackId() const noexcept
+    {
+        if (selectedTrackId != 0)
+            return selectedTrackId;
+        const auto it = std::find_if (content.tracks.begin(), content.tracks.end(), [] (const auto& t) { return t.recordArmed; });
+        return it == content.tracks.end() ? 0 : it->trackId;
+    }
+    bool isTrackVisuallyArmed (juce::uint64 id) const noexcept
+    {
+        if (selectedTrackId != 0)
+            return selectedTrackId == id;
+        return std::any_of (content.tracks.begin(), content.tracks.end(), [id] (const auto& t)
+                            { return t.trackId == id && t.recordArmed; });
+    }
+    /** Independent UI-facing query used to verify the displayed record indicators. */
+    size_t getNumVisuallyArmedTracks() const noexcept
+    {
+        return (size_t) std::count_if (content.tracks.begin(), content.tracks.end(), [this] (const auto& t)
+                                       { return isTrackVisuallyArmed (t.trackId); });
+    }
     const std::vector<juce::uint64>& getSelectedClipIds() const noexcept { return selectedClipIds; }
     void setSelectedClipId (juce::uint64);
     void setSelectedClipIds (std::vector<juce::uint64>);
@@ -169,7 +198,8 @@ public:
 
     /** While recording: where the take started (the bottom track shows it growing
         up to the playback line); -1 when not recording. */
-    void setRecordingStartSeconds (double seconds);
+    void setRecordingStartSeconds (double seconds, juce::uint64 trackId = 0);
+    void setRecordingPeaks (std::vector<std::pair<float, float>> peaks);
 
     //==============================================================================
     // Zoom (horizontal) and scrolling
@@ -224,7 +254,10 @@ private:
     int scrollY = 0;
     double playheadSeconds = 0.0;
     double recordingStartSeconds = -1.0;
+    juce::uint64 recordingTrackId = 0;
+    std::vector<std::pair<float, float>> recordingPeaks;
     juce::uint64 selectedClipId = 0;
+    juce::uint64 selectedTrackId = 0;
     std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
@@ -240,3 +273,5 @@ private:
 };
 
 } // namespace aurora::desktop
+
+

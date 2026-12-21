@@ -170,6 +170,22 @@ TEST_CASE ("Solo plays only the soloed tracks", "[engine][tracks][commands][rend
     CHECK_FALSE (trackAt (session, 1).solo);
 }
 
+TEST_CASE ("Record arm is an undoable track state", "[engine][tracks][commands]")
+{
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (session)).wasOk());
+    const auto id = trackAt (session, 0).trackId;
+
+    REQUIRE (bus.execute (flag (session, id, Flag::recordArm, true)).wasOk());
+    CHECK (trackAt (session, 0).recordArmed);
+    CHECK (bus.getUndoDescription() == "Arm recording on \"Track 1\"");
+    REQUIRE (bus.undo().wasOk());
+    CHECK_FALSE (trackAt (session, 0).recordArmed);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (trackAt (session, 0).recordArmed);
+}
+
 TEST_CASE ("Undo and redo of an import keep the ids later commands refer to", "[engine][tracks][commands]")
 {
     TempFolder temp;

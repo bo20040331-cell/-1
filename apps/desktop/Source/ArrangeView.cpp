@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: AGPL-3.0-only
+﻿// SPDX-License-Identifier: AGPL-3.0-only
 #include "ArrangeView.h"
 
 #include "Theme.h"
@@ -18,7 +18,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
 {
     auto sameTrack = [] (const Track& a, const Track& b)
     {
-        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo
+        return a.trackId == b.trackId && a.name == b.name && a.muted == b.muted && a.solo == b.solo && a.recordArmed == b.recordArmed
             && a.instrument == b.instrument && a.instrumentPreset == b.instrumentPreset;
     };
     auto sameClip = [] (const Clip& a, const Clip& b)
@@ -81,8 +81,6 @@ void WaveformCache::keepOnly (const std::vector<juce::File>& files)
 //==============================================================================
 namespace
 {
-    const juce::Colour clipColour   { 0xff2f6f68 };
-    const juce::Colour midiClipColour { 0xff4b4f86 };
     const juce::Colour midiNoteColour { 0xffb9bdf5 };
     const juce::Colour laneColour   { 0xff181b21 };
     const juce::Colour laneAltColour { 0xff1b1e25 };
@@ -120,7 +118,7 @@ class ArrangeView::TrackHeader final : public juce::Component
 public:
     explicit TrackHeader (ArrangeView& o) : owner (o)
     {
-        for (auto* b : { &muteButton, &soloButton, &automationButton, &deleteButton })
+        for (auto* b : { &muteButton, &soloButton, &armButton, &automationButton, &deleteButton })
         {
             setupButton (*b);
             addAndMakeVisible (*b);
@@ -129,6 +127,19 @@ public:
         automationButton.onClick = [this] { if (owner.onShowAutomation) owner.onShowAutomation (track.trackId); };
 
         muteButton.setTooltip ("Mute this track");
+        armButton.setTooltip ("Arm this track for recording");
+        armButton.setColour (juce::TextButton::buttonColourId, theme::panel);
+        armButton.setColour (juce::TextButton::buttonOnColourId, theme::panel);
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
+        armButton.onClick = [this]
+        {
+            const auto id = track.trackId;
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = id;
+            if (owner.onTrackSelected) owner.onTrackSelected (id);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
+        };
         soloButton.setTooltip ("Solo: play only soloed tracks");
         deleteButton.setTooltip ("Delete this track and its clips (Ctrl+Z brings it back)");
         muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
@@ -174,6 +185,9 @@ public:
         track = t;
         muteButton.setToggleState (t.muted, juce::dontSendNotification);
         soloButton.setToggleState (t.solo, juce::dontSendNotification);
+        refreshRecordIndicator();
+        armButton.setColour (juce::TextButton::textColourOnId, theme::record);
+        armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
         int presetId = 1;
         const auto preset = t.instrumentPreset.toLowerCase();
@@ -188,12 +202,24 @@ public:
         repaint();
     }
 
+    void refreshRecordIndicator()
+    {
+        const bool armed = owner.isTrackVisuallyArmed (track.trackId);
+        armButton.setToggleState (armed, juce::dontSendNotification);
+        armButton.setButtonText (armed ? juce::String::fromUTF8 ("●") : juce::String::fromUTF8 ("○"));
+        repaint();
+    }
+
     void paint (juce::Graphics& g) override
     {
         g.fillAll (theme::panel);
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
-        g.fillRect (0, 0, 3, getHeight() - 1);
+        g.setColour (owner.getSelectedTrackId() == track.trackId ? theme::accent : theme::outline);
+        if (owner.getSelectedTrackId() == track.trackId)
+            g.drawRect (getLocalBounds().reduced (1), 2);
+        else
+            g.fillRect (0, 0, 3, getHeight() - 1);
 
         g.setColour (track.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -216,12 +242,24 @@ public:
         buttons.removeFromLeft (6);
         soloButton.setBounds (buttons.removeFromLeft (32));
         buttons.removeFromLeft (6);
+        armButton.setBounds (buttons.removeFromLeft (24));
+        buttons.removeFromLeft (4);
         automationButton.setBounds (buttons.removeFromLeft (32));
         deleteButton.setBounds (buttons.removeFromRight (28));
     }
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (! e.mods.isPopupMenu())
+        {
+            const auto id = track.trackId;
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = id;
+            if (owner.onTrackSelected) owner.onTrackSelected (id);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers)
+                header->refreshRecordIndicator();
+        }
         if (! e.mods.isPopupMenu())
             return;
 
@@ -236,7 +274,7 @@ public:
     }
 
     juce::ComboBox instrumentBox;
-    juce::TextButton muteButton { "M" }, soloButton { "S" }, automationButton { "A" }, deleteButton { "X" };
+    juce::TextButton muteButton { "M" }, soloButton { "S" }, armButton { "○" }, automationButton { "A" }, deleteButton { "X" };
 
 private:
     ArrangeView& owner;
@@ -415,6 +453,16 @@ public:
 
         if (clip == nullptr)
         {
+            const auto laneIndex = owner.trackIndexAtLaneY ((int) e.position.y);
+            if (laneIndex >= 0)
+            {
+                const auto id = owner.content.tracks[(size_t) laneIndex].trackId;
+                juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+                owner.selectedTrackId = id;
+                if (owner.onTrackSelected) owner.onTrackSelected (id);
+                if (safeOwner == nullptr) return;
+                for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
+            }
             const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
             auto keep = extend ? owner.selectedClipIds : std::vector<juce::uint64>{};
             if (! extend)
@@ -423,24 +471,38 @@ public:
             return;
         }
 
+        // Selection callbacks may rebuild TimelineContent and invalidate the
+        // hit-test pointer. Keep the clip and destination track by value.
+        const auto hitClip = *clip;
+        const auto hitTrackId = hitClip.trackIndex >= 0 && hitClip.trackIndex < (int) owner.content.tracks.size()
+            ? owner.content.tracks[(size_t) hitClip.trackIndex].trackId : juce::uint64{};
         const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
         if (extend)
         {
             auto selected = owner.selectedClipIds;
-            const auto found = std::find (selected.begin(), selected.end(), clip->clipId);
+            const auto found = std::find (selected.begin(), selected.end(), hitClip.clipId);
             if (found != selected.end())
             {
                 selected.erase (found);
                 owner.setSelectedClipIds (std::move (selected));
                 return;
             }
-            selected.push_back (clip->clipId);
+            selected.push_back (hitClip.clipId);
             owner.setSelectedClipIds (std::move (selected));
         }
-        else if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), clip->clipId)
+        else if (std::find (owner.selectedClipIds.begin(), owner.selectedClipIds.end(), hitClip.clipId)
                  == owner.selectedClipIds.end())
         {
-            owner.setSelectedClipId (clip->clipId);
+            owner.setSelectedClipId (hitClip.clipId);
+        }
+
+        if (hitTrackId != 0)
+        {
+            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+            owner.selectedTrackId = hitTrackId;
+            if (owner.onTrackSelected) owner.onTrackSelected (hitTrackId);
+            if (safeOwner == nullptr) return;
+            for (auto& header : safeOwner->headers) header->refreshRecordIndicator();
         }
 
         std::vector<TimelineContent::Clip> moving;
@@ -451,8 +513,8 @@ public:
                     moving.push_back (item);
         }
         if (moving.empty())
-            moving.push_back (*clip);
-        drag = Drag { mode, *clip, moving, moving, false };
+            moving.push_back (hitClip);
+        drag = Drag { mode, hitClip, moving, moving, false };
         repaint();
     }
 
@@ -718,12 +780,33 @@ private:
         if (start < 0.0 || owner.content.tracks.empty())
             return;
 
-        const auto lane = laneBounds ((int) owner.content.tracks.size() - 1);
+        const auto it = std::find_if (owner.content.tracks.begin(), owner.content.tracks.end(), [this] (const auto& t)
+        {
+            return t.trackId == owner.recordingTrackId;
+        });
+        if (it == owner.content.tracks.end()) return;
+        const auto lane = laneBounds ((int) std::distance (owner.content.tracks.begin(), it));
         const auto x1 = owner.secondsToX (start);
         const auto x2 = std::max (x1 + 2.0f, owner.secondsToX (owner.playheadSeconds));
         const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
         g.setColour (juce::Colour (0xffd64545).withAlpha (0.55f));
         g.fillRoundedRectangle (box, 4.0f);
+        if (! owner.recordingPeaks.empty())
+        {
+            juce::Path waveform;
+            const auto middle = box.getCentreY();
+            const auto amplitude = std::max (2.0f, box.getHeight() * 0.38f);
+            const auto usableWidth = std::max (1.0f, box.getWidth() - 8.0f);
+            for (size_t i = 0; i < owner.recordingPeaks.size(); ++i)
+            {
+                const auto x = box.getX() + 4.0f + usableWidth * (float) i / (float) owner.recordingPeaks.size();
+                const auto peak = owner.recordingPeaks[i];
+                waveform.startNewSubPath (x, middle - juce::jlimit (0.0f, 1.0f, peak.second) * amplitude);
+                waveform.lineTo (x, middle - juce::jlimit (-1.0f, 0.0f, peak.first) * amplitude);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (waveform, juce::PathStrokeType (1.0f));
+        }
         g.setColour (juce::Colour (0xffff6b6b));
         g.drawRoundedRectangle (box, 4.0f, 1.5f);
 
@@ -762,7 +845,7 @@ private:
 
         const auto alpha = silent ? 0.4f : 1.0f;
 
-        g.setColour ((clip.midi ? midiClipColour : clipColour).withMultipliedAlpha (alpha));
+        g.setColour ((clip.midi ? theme::clipMidi : theme::clipAudio).withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);
 
         if (clip.midi)
@@ -898,6 +981,8 @@ void ArrangeView::setContent (const TimelineContent& newContent)
         return;
 
     content = newContent;
+    if (std::none_of (content.tracks.begin(), content.tracks.end(), [this] (const auto& t) { return t.trackId == selectedTrackId; }))
+        selectedTrackId = 0;
 
     selectedClipIds.erase (std::remove_if (selectedClipIds.begin(), selectedClipIds.end(), [this] (auto id)
     {
@@ -953,11 +1038,20 @@ void ArrangeView::setPlayheadSeconds (double seconds, bool playing)
     }
 }
 
-void ArrangeView::setRecordingStartSeconds (double seconds)
+void ArrangeView::setRecordingStartSeconds (double seconds, juce::uint64 trackId)
 {
-    if (juce::exactlyEqual (seconds, recordingStartSeconds))
+    if (juce::exactlyEqual (seconds, recordingStartSeconds) && trackId == recordingTrackId)
         return;
     recordingStartSeconds = seconds;
+    recordingTrackId = trackId;
+    lanes->repaint();
+}
+
+void ArrangeView::setRecordingPeaks (std::vector<std::pair<float, float>> peaks)
+{
+    if (recordingPeaks == peaks)
+        return;
+    recordingPeaks = std::move (peaks);
     lanes->repaint();
 }
 
@@ -1200,3 +1294,5 @@ void ArrangeView::paint (juce::Graphics& g)
 }
 
 } // namespace aurora::desktop
+
+

@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aurora::engine
@@ -51,6 +52,7 @@ struct AudioTrackInfo
     std::string name;                ///< UTF-8
     bool muted = false;
     bool solo = false;
+    bool recordArmed = false;
     bool instrument = false;         ///< has the built-in synth: MIDI clips on it make sound (M3)
     float volumeDb = 0.0f;           ///< the track's fader (M4a)
     float pan = 0.0f;                ///< -1 (left) .. 0 (centre) .. +1 (right)
@@ -58,6 +60,36 @@ struct AudioTrackInfo
     TrackId output = 0;              ///< M4e: where the track's sound goes: 0 = master, else a bus
     std::string instrumentPreset;     ///< Empty on non-instrument tracks; otherwise the selected built-in preset
 };
+
+/** Pick the track for a new recording using the UI's established priority.
+    Invalid ids and buses are ignored; if there is no explicit choice, use the
+    first recordable audio track so recording does not create a needless track. */
+inline TrackId chooseRecordingTargetTrack (const std::vector<AudioTrackInfo>& tracks,
+                                           TrackId selectedTrack, TrackId lastRecordingTrack,
+                                           TrackId selectedClipTrack) noexcept
+{
+    const auto available = [&tracks] (TrackId id) noexcept
+    {
+        for (const auto& track : tracks)
+            if (track.trackId == id)
+                return ! track.bus;
+        return false;
+    };
+
+    for (const auto& track : tracks)
+        if (track.recordArmed && ! track.bus)
+            return track.trackId;
+    if (available (selectedTrack))
+        return selectedTrack;
+    if (available (lastRecordingTrack))
+        return lastRecordingTrack;
+    if (available (selectedClipTrack))
+        return selectedClipTrack;
+    for (const auto& track : tracks)
+        if (! track.bus)
+            return track.trackId;
+    return 0;
+}
 
 /** Current output level of a track (or the master), for meters. */
 struct MeterLevel
@@ -205,6 +237,14 @@ struct RecordedTake
 {
     juce::File file;
     double startSeconds = 0.0;
+};
+
+/** Message-thread snapshot of the active recording waveform. */
+struct RecordingWaveform
+{
+    double startSeconds = -1.0;
+    double lengthSeconds = 0.0;
+    std::vector<std::pair<float, float>> peaks;
 };
 
 /** Format of an exported WAV file (EditSession::exportWav). */
@@ -357,6 +397,7 @@ public:
         that is not soloed (Tracktion's solo). */
     core::Result setTrackMute (TrackId, bool muted);
     core::Result setTrackSolo (TrackId, bool solo);
+    core::Result setTrackRecordArmed (TrackId, bool armed);
 
     /** A copy of the clip and the track it is on. Empty if there is no such clip. */
     EditItemSnapshot snapshotClip (ClipId) const;
@@ -601,10 +642,10 @@ public:
     //==============================================================================
     // Recording
     //
-    // startRecording() puts a temporary track at the end of the Edit, routes the
-    // input to it and starts the transport in record mode (existing tracks play
-    // along). stopRecording() stops, collects what was recorded, and removes the
-    // temporary track again, so the Edit is back as it was. The caller then adds
+    // startRecording() routes the input to targetTrack, or creates a temporary
+    // track when targetTrack is 0, then starts the transport in record mode
+    // (existing tracks play along). stopRecording() collects the takes and removes
+    // temporary recording clips/track so the caller can add the takes through commands. The caller then adds
     // each take through ImportAudioClipCommand at its start position, which makes
     // the recording one undoable step like any other change (AGENTS.md §6, §12).
     // Input monitoring is off (no feedback through the speakers).
@@ -618,12 +659,16 @@ public:
 
     /** Fails, changing nothing, if already recording, the input does not exist
         or the recording folder cannot be created. */
-    core::Result startRecording (int inputIndex);
+    core::Result startRecording (int inputIndex, TrackId targetTrack = 0);
 
     bool isRecording() const;
 
     /** Where on the timeline the running recording started; -1 when not recording. */
     double getRecordingStartSeconds() const;
+
+    /** Returns a bounded peak snapshot of the active take; empty until the
+        Tracktion recording thumbnail receives audio. Message thread only. */
+    RecordingWaveform getRecordingWaveform (int numPoints = 256) const;
 
     /** Stops recording (and playback). Returns the takes in recording order;
         empty if nothing was recorded or no recording was running. */

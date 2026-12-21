@@ -88,7 +88,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
     auto& transport = view.getTransportBar();
-    transport.onPlayStopClicked = [this] { togglePlayStop(); };
+    transport.onPlayClicked = [this] { togglePlayPause(); };
+    transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
@@ -161,6 +162,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    // Track selection and the displayed record indicator are view state. Recording
+    // targets the selected track directly in toggleRecording(); do not mutate Edit here.
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
     arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
@@ -313,7 +316,7 @@ void AppController::refreshViews()
     auto& transport = view.getTransportBar();
     transport.setTempoText (project::formatTempo (s.tempoBpm));
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
-    shownAsPlaying = session.isPlaying();
+    shownAsPlaying = session.isPlaying() && ! session.isRecording();
     transport.setPlaying (shownAsPlaying);
     shownAsRecording = session.isRecording();
     transport.setRecording (shownAsRecording);
@@ -340,7 +343,7 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo,
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.recordArmed,
                                     t.instrument, juce::String::fromUTF8 (t.instrumentPreset.c_str()) });
 
     for (const auto& c : session.getAudioClips())
@@ -1897,7 +1900,10 @@ void AppController::updateRecordingFolder()
 core::Result AppController::toggleRecording()
 {
     if (session.isRecording())
+    {
+        recordingPaused = true;
         return finishRecording();
+    }
 
     endMasterVolumeDrag();
 
@@ -1913,16 +1919,35 @@ core::Result AppController::toggleRecording()
         recordingInput = 0;
 
     updateRecordingFolder();
-    const auto result = session.startRecording (recordingInput);
+    if (! recordingPaused)
+        transportStartSeconds = session.getPositionSeconds();
+    recordingStartSeconds = session.getPositionSeconds();
+    if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
+        recordingTargetTrack = 0;
+    const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+    const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId());
+    const auto tracks = session.getAudioTracks();
+    const auto selectedIsRecordable = std::any_of (tracks.begin(), tracks.end(), [selectedTrack] (const auto& track)
+    {
+        return track.trackId == selectedTrack && ! track.bus;
+    });
+    recordingTargetTrack = selectedIsRecordable ? selectedTrack : engine::chooseRecordingTargetTrack (
+        tracks, 0, recordingTargetTrack, selectedClip ? selectedClip->trackId : 0);
+    const auto result = session.startRecording (recordingInput, recordingTargetTrack);
+    if (result.failed())
+        recordingTargetTrack = 0;
     refreshViews();
+    if (result.wasOk())
+        recordingPaused = false;
     reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
-                              + "... (R or Space to stop)");
+                              + "... (R to pause)");
     return result;
 }
 
 core::Result AppController::finishRecording()
 {
     const auto takes = session.stopRecording();
+    const auto stoppedAt = session.getPositionSeconds();
     if (takes.empty())
     {
         refreshViews();
@@ -1937,7 +1962,15 @@ core::Result AppController::finishRecording()
     {
         if (result.failed())
             break;
-        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, take.file, take.startSeconds));
+        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (
+            session, take.file, recordingStartSeconds, recordingTargetTrack));
+    }
+
+    if (result.wasOk() && recordingTargetTrack == 0)
+    {
+        const auto tracks = session.getAudioTracks();
+        if (! tracks.empty())
+            recordingTargetTrack = tracks.back().trackId;   // ImportAudioClipCommand appended the new track.
     }
 
     if (result.wasOk())
@@ -1946,6 +1979,8 @@ core::Result AppController::finishRecording()
         bus.rollbackTransaction();
 
     refreshViews();
+    session.setPositionSeconds (stoppedAt);
+    refreshPosition();
     reportResult (result, "Recorded " + takes.front().file.getFileName() + " (Ctrl+Z removes it)");
     return result;
 }
@@ -2404,26 +2439,43 @@ void AppController::exportMidiWithChooser()
     });
 }
 
-void AppController::togglePlayStop()
+void AppController::togglePlayPause()
 {
     if (session.isRecording())
     {
-        (void) finishRecording();   // Space while recording: stop and keep the take
+        view.showStatusMessage ("Use R to pause recording");
         return;
     }
 
     if (session.isPlaying())
     {
         session.stop();
-        view.showStatusMessage ("Stopped at " + formatPosition (session.getPositionSeconds()));
+        view.showStatusMessage ("Paused at " + formatPosition (session.getPositionSeconds()));
     }
     else
     {
-        session.playFromStartIfAtEnd();   // at the end: start again from the top
+        const auto end = session.getContentEndSeconds();
+        if (end > 0.0 && session.getPositionSeconds() >= end)
+            session.setPositionSeconds (0.0);
+        transportStartSeconds = session.getPositionSeconds();
+        session.play();
         view.showStatusMessage (session.getNumAudioTracks() == 0 ? "Playing (the project is empty: File > Import Audio adds a clip)"
                                                                  : "Playing");
     }
     refreshViews();
+}
+
+void AppController::stopTransport()
+{
+    if (session.isRecording())
+        (void) finishRecording();
+    else if (session.isPlaying())
+        session.stop();
+
+    recordingPaused = false;
+    session.setPositionSeconds (transportStartSeconds);
+    refreshViews();
+    view.showStatusMessage ("Stopped at " + formatPosition (transportStartSeconds));
 }
 
 void AppController::refreshPosition()
@@ -2434,7 +2486,8 @@ void AppController::refreshPosition()
         ? formatPosition (position) + "  REC " + formatPosition (position - recordStart)
         : formatPosition (position));
     auto& arrange = view.getWorkspaces().getArrangeView();
-    arrange.setRecordingStartSeconds (recordStart);
+    arrange.setRecordingStartSeconds (recordStart, session.isRecording() ? recordingTargetTrack : 0);
+    arrange.setRecordingPeaks (session.getRecordingWaveform().peaks);
     arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
 }
 
@@ -2827,7 +2880,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
         }
         case playStop:
-            info.setInfo (session.isPlaying() ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
+            info.setInfo (session.isPlaying() ? "Pause" : "Play", "Start or pause playback", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
             break;
         case recordToggle:
@@ -2837,6 +2890,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case goToStart:
             info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::returnKey, 0);
             break;
         case importAudio:
             info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
@@ -2977,7 +3031,7 @@ bool AppController::perform (const InvocationInfo& info)
 {
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
-    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayStop(); return true; }
+    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
     // while recording (Ctrl+S, Ctrl+Z, ...): finish that first so the action sees it.
@@ -3005,7 +3059,7 @@ bool AppController::perform (const InvocationInfo& info)
             return true;
         }
 
-        case playStop:      togglePlayStop(); return true;
+        case playStop:      togglePlayPause(); return true;
         case goToStart:
             session.setPositionSeconds (0.0);
             refreshPosition();

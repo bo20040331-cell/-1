@@ -8,14 +8,25 @@ namespace aurora::desktop
 
 TransportBar::TransportBar()
 {
-    playStopButton.setTooltip ("Play / Stop (Space)");
-    playStopButton.onClick = [this] { if (onPlayStopClicked) onPlayStopClicked(); };
-    addAndMakeVisible (playStopButton);
+    stopButton.setTooltip ("Stop and return to the transport start");
+    stopButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
+    stopButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    stopButton.onClick = [this] { if (onStopClicked) onStopClicked(); };
+    addAndMakeVisible (stopButton);
 
-    recordButton.setTooltip ("Record / Stop recording (R)");
+    playButton.setTooltip ("Play / Pause (Space)");
+    playButton.setColour (juce::TextButton::textColourOffId, theme::playing);
+    playButton.setColour (juce::TextButton::textColourOnId, theme::playing);
+    playButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    playButton.setColour (juce::TextButton::buttonOnColourId, theme::playingButton);
+    playButton.onClick = [this] { if (onPlayClicked) onPlayClicked(); };
+    addAndMakeVisible (playButton);
+
+    recordButton.setTooltip ("Record / Pause recording (R)");
     recordButton.setClickingTogglesState (false);
-    recordButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe05050));
-    recordButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc03030));
+    recordButton.setColour (juce::TextButton::textColourOffId, theme::record);
+    recordButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordButton);
     recordButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
     addAndMakeVisible (recordButton);
@@ -67,13 +78,11 @@ void TransportBar::setMasterVolumeDb (float db)
 
 void TransportBar::setPlaying (bool playing)
 {
-    playStopButton.setButtonText (playing ? "Stop" : "Play");
-    playStopButton.setToggleState (playing, juce::dontSendNotification);
+    playButton.setToggleState (playing, juce::dontSendNotification);
 }
 
 void TransportBar::setRecording (bool recording)
 {
-    recordButton.setButtonText (recording ? "Stop Rec" : "Rec");
     recordButton.setToggleState (recording, juce::dontSendNotification);
 }
 
@@ -98,6 +107,10 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
+    auto controls = juce::Rectangle<int> (128, 8, 132, 40);
+    g.setColour (theme::controlStrip);
+    g.fillRoundedRectangle (controls.toFloat(), 8.0f);
+
     g.setColour (theme::text);
     g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
     g.drawText ("AURORA", getLocalBounds().removeFromLeft (120).withTrimmedLeft (14), juce::Justification::centredLeft);
@@ -108,9 +121,10 @@ void TransportBar::resized()
     auto area = getLocalBounds().reduced (8);
     area.removeFromLeft (120);   // brand
 
-    playStopButton.setBounds (area.removeFromLeft (80));
-    area.removeFromLeft (6);
-    recordButton.setBounds (area.removeFromLeft (80));
+    area.removeFromLeft (132); // joined transport controls
+    stopButton.setBounds (128, 8, 44, 40);
+    playButton.setBounds (172, 8, 44, 40);
+    recordButton.setBounds (216, 8, 44, 40);
     area.removeFromLeft (12);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);

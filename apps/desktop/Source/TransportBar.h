@@ -18,7 +18,8 @@ class TransportBar final : public juce::Component
 public:
     TransportBar();
 
-    std::function<void()> onPlayStopClicked;
+    std::function<void()> onPlayClicked;
+    std::function<void()> onStopClicked;
     std::function<void()> onRecordClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
@@ -49,7 +50,8 @@ public:
     void resized() override;
 
 private:
-    juce::TextButton playStopButton { "Play" }, recordButton { "Rec" };
+    juce::TextButton stopButton { juce::String::fromUTF8 ("■") }, playButton { juce::String::fromUTF8 ("▶") },
+                     recordButton { juce::String::fromUTF8 ("●") };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
