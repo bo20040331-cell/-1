@@ -12,6 +12,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/AppController.cpp
     Source/Theme.h
     Source/Theme.cpp
+    Source/AIParticleOrb.h
+    Source/AIParticleOrb.cpp
     Source/TransportBar.h
     Source/TransportBar.cpp
     Source/Workspaces.h

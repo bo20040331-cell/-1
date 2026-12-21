@@ -65,6 +65,8 @@ if(AURORA_BUILD_APP)
         engine/BusTests.cpp
         engine/AudioDecodingTests.cpp
         engine/ThemeTests.cpp
+        engine/AIParticleOrbTests.cpp
+        ../apps/desktop/Source/AIParticleOrb.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).

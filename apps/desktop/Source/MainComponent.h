@@ -3,6 +3,7 @@
 
 #include "TransportBar.h"
 #include "Workspaces.h"
+#include "AIParticleOrb.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -19,6 +20,7 @@ public:
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
+    AIParticleOrb& getAssistantOrb() noexcept { return orb; }
 
     /** Left-hand side of the status bar: build and audio device. */
     void setBuildStatus (const juce::String&);
@@ -33,6 +35,7 @@ public:
 private:
     TransportBar transportBar;
     WorkspaceTabs workspaces;
+    AIParticleOrb orb;
 
     juce::String buildStatus, statusMessage;
     bool statusIsError = false;

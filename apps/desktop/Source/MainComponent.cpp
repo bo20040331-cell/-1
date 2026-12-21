@@ -11,6 +11,9 @@ MainComponent::MainComponent (juce::String status)
 {
     addAndMakeVisible (transportBar);
     addAndMakeVisible (workspaces);
+    addAndMakeVisible (orb);
+    orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
+    orb.onClick = [this] { workspaces.showWorkspace (Workspace::aiStudio); };
     setWantsKeyboardFocus (true);
     setSize (1280, 800);
 }
@@ -71,6 +74,7 @@ void MainComponent::resized()
         area.removeFromTop (34);
     transportBar.setBounds (area.removeFromTop (56));
     workspaces.setBounds (area);
+    orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
 }
 
 } // namespace aurora::desktop

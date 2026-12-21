@@ -299,6 +299,10 @@ private:
             writeSmokeLogLine ("workspace: show Mix");
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
+            check (view.getAssistantOrb().isVisible(), "assistant orb is present in workspace");
+            view.getAssistantOrb().onClick();
+            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "assistant orb opens AI Studio");
+            check (commands.invokeDirectly (AppController::showMix, false), "return to Mix after orb check");
 
             // M1a: import a generated WAV, play it, undo the import.
             writeSmokeLogLine ("audio: write test WAV");
