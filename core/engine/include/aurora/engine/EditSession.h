@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace aurora::engine
@@ -236,6 +237,14 @@ struct RecordedTake
 {
     juce::File file;
     double startSeconds = 0.0;
+};
+
+/** Message-thread snapshot of the active recording waveform. */
+struct RecordingWaveform
+{
+    double startSeconds = -1.0;
+    double lengthSeconds = 0.0;
+    std::vector<std::pair<float, float>> peaks;
 };
 
 /** Format of an exported WAV file (EditSession::exportWav). */
@@ -656,6 +665,10 @@ public:
 
     /** Where on the timeline the running recording started; -1 when not recording. */
     double getRecordingStartSeconds() const;
+
+    /** Returns a bounded peak snapshot of the active take; empty until the
+        Tracktion recording thumbnail receives audio. Message thread only. */
+    RecordingWaveform getRecordingWaveform (int numPoints = 256) const;
 
     /** Stops recording (and playback). Returns the takes in recording order;
         empty if nothing was recorded or no recording was running. */

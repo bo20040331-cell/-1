@@ -2505,6 +2505,7 @@ void AppController::refreshPosition()
         : formatPosition (position));
     auto& arrange = view.getWorkspaces().getArrangeView();
     arrange.setRecordingStartSeconds (recordStart, session.isRecording() ? recordingTargetTrack : 0);
+    arrange.setRecordingPeaks (session.getRecordingWaveform().peaks);
     arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
 }
 

@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace aurora::desktop
@@ -176,6 +177,7 @@ public:
     /** While recording: where the take started (the bottom track shows it growing
         up to the playback line); -1 when not recording. */
     void setRecordingStartSeconds (double seconds, juce::uint64 trackId = 0);
+    void setRecordingPeaks (std::vector<std::pair<float, float>> peaks);
 
     //==============================================================================
     // Zoom (horizontal) and scrolling
@@ -231,6 +233,7 @@ private:
     double playheadSeconds = 0.0;
     double recordingStartSeconds = -1.0;
     juce::uint64 recordingTrackId = 0;
+    std::vector<std::pair<float, float>> recordingPeaks;
     juce::uint64 selectedClipId = 0;
     juce::uint64 selectedTrackId = 0;
     std::vector<juce::uint64> selectedClipIds;

@@ -6,7 +6,6 @@
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
-#include "aurora/engine/RecordingPeakQueue.h"
 #include "aurora/engine/TrackCommands.h"
 #include "aurora/engine/testing/HostedAudio.h"
 #include "EngineTestHost.h"
@@ -91,21 +90,6 @@ TEST_CASE ("Recording target prefers armed, selected, last used, then existing t
     CHECK (chooseRecordingTargetTrack (buses, 0, 44, 0) == 0);
 }
 
-TEST_CASE ("Recording peak queue is bounded and reports block extrema", "[engine][record][peaks]")
-{
-    engine::RecordingPeakQueue<3> queue;
-    const float sine[] { 0.0f, 0.5f, 0.0f, -0.5f };
-    CHECK (queue.push (sine, 4));
-    CHECK (queue.push (sine, 4));
-    CHECK_FALSE (queue.push (sine, 4)); // two usable slots; full means drop
-    engine::RecordingPeakQueue<3>::Peak peak;
-    REQUIRE (queue.pop (peak));
-    CHECK (peak.minimum == Approx (-0.5f));
-    CHECK (peak.maximum == Approx (0.5f));
-    REQUIRE (queue.pop (peak));
-    CHECK_FALSE (queue.pop (peak));
-}
-
 TEST_CASE ("Recording selected tracks preserves takes and appends on the selected track", "[engine][record][tracks]")
 {
     TempFolder temp;
@@ -149,6 +133,39 @@ TEST_CASE ("Recording selected tracks preserves takes and appends on the selecte
     REQUIRE (appended != clips.end());
     CHECK (appended->startSeconds == Approx (end).margin (0.03));
     CHECK (session.getNumAudioTracks() == 4);
+}
+
+TEST_CASE ("Live recording thumbnail contains the HostedAudio sine and releases on stop", "[engine][record][waveform]")
+{
+    TempFolder temp;
+    engine::testing::HostedAudio audio (getHost(), 44100.0, 512, 2);
+    engine::EditSession session (getHost());
+    session.setRecordingFolder (temp.folder);
+    REQUIRE_FALSE (session.getAudioInputs().empty());
+
+    REQUIRE (session.startRecording (0).wasOk());
+    double phase = 0.0;
+    feedSine (audio, 2, 0.5, phase);
+
+    auto waveform = session.getRecordingWaveform();
+    auto hasSignal = [&]
+    {
+        return std::any_of (waveform.peaks.begin(), waveform.peaks.end(), [] (const auto& p)
+        {
+            return p.first < -0.01f || p.second > 0.01f;
+        });
+    };
+    for (int attempt = 0; attempt < 100 && (waveform.lengthSeconds <= 0.0 || ! hasSignal()); ++attempt)
+    {
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+        waveform = session.getRecordingWaveform();
+    }
+    REQUIRE_FALSE (waveform.peaks.empty());
+    CHECK (waveform.lengthSeconds > 0.0);
+    CHECK (hasSignal());
+
+    (void) session.stopRecording();
+    CHECK (session.getRecordingWaveform().peaks.empty());
 }
 
 TEST_CASE ("Recording without an input fails and changes nothing", "[engine][record]")

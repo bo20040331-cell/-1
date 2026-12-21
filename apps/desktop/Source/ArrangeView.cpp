@@ -768,6 +768,22 @@ private:
         const juce::Rectangle<float> box { x1, (float) lane.getY() + 3.0f, x2 - x1, (float) trackHeight - 7.0f };
         g.setColour (juce::Colour (0xffd64545).withAlpha (0.55f));
         g.fillRoundedRectangle (box, 4.0f);
+        if (! owner.recordingPeaks.empty())
+        {
+            juce::Path waveform;
+            const auto middle = box.getCentreY();
+            const auto amplitude = std::max (2.0f, box.getHeight() * 0.38f);
+            const auto usableWidth = std::max (1.0f, box.getWidth() - 8.0f);
+            for (size_t i = 0; i < owner.recordingPeaks.size(); ++i)
+            {
+                const auto x = box.getX() + 4.0f + usableWidth * (float) i / (float) owner.recordingPeaks.size();
+                const auto peak = owner.recordingPeaks[i];
+                waveform.startNewSubPath (x, middle - juce::jlimit (0.0f, 1.0f, peak.second) * amplitude);
+                waveform.lineTo (x, middle - juce::jlimit (-1.0f, 0.0f, peak.first) * amplitude);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (waveform, juce::PathStrokeType (1.0f));
+        }
         g.setColour (juce::Colour (0xffff6b6b));
         g.drawRoundedRectangle (box, 4.0f, 1.5f);
 
@@ -1005,6 +1021,14 @@ void ArrangeView::setRecordingStartSeconds (double seconds, juce::uint64 trackId
         return;
     recordingStartSeconds = seconds;
     recordingTrackId = trackId;
+    lanes->repaint();
+}
+
+void ArrangeView::setRecordingPeaks (std::vector<std::pair<float, float>> peaks)
+{
+    if (recordingPeaks == peaks)
+        return;
+    recordingPeaks = std::move (peaks);
     lanes->repaint();
 }
 

@@ -13,7 +13,6 @@ add_library(aurora_engine STATIC
     include/aurora/engine/EngineHost.h
     include/aurora/engine/AudioFileDecoding.h
     include/aurora/engine/EditSession.h
-    include/aurora/engine/RecordingPeakQueue.h
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
     include/aurora/engine/EffectCommands.h
