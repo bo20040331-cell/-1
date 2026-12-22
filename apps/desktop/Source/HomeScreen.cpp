@@ -107,6 +107,11 @@ HomeScreen::HomeScreen()
     for (auto* b : { &newButton, &openButton, &recentButton, &settingsButton })
         addAndMakeVisible (b);
 
+    resumeButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    resumeButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    resumeButton.onClick = [this] { if (onResume) onResume(); };
+    addChildComponent (resumeButton);
+
     spokenLine.setText (lineFor (state), juce::dontSendNotification);
     brainLine.setText (zh ("大脑：未连接"), juce::dontSendNotification);
     updateClock();
@@ -182,6 +187,7 @@ void HomeScreen::resized()
     greeting.setBounds (0, top + 54, w, 26);
     spokenLine.setBounds (0, juce::roundToInt ((float) h * 0.78f), w, 28);
     brainLine.setBounds (32, 12, 260, 22);
+    resumeButton.setBounds (16, 44, 120, 36);
 
     dock = juce::Rectangle<int> (juce::jmin (720, w), 88).withPosition ((w - juce::jmin (720, w)) / 2, h - 88);
     const auto each = juce::jmin (110, dock.getWidth() / 4);

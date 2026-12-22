@@ -33,6 +33,7 @@ void MainComponent::showHomeScreen (bool visible)
     if (home.isVisible() == visible)
         return;
     home.setVisible (visible);
+    home.setCanResume (true);   // from now on there is a workspace to go back to
     popup.setVisible (false);
     resized();
     if (isShowing())
@@ -86,7 +87,7 @@ void MainComponent::showOrbMenu()
             return;
         if (id == 1) safe->changeOrbPreferences (true, safe->reducedMotion);
         if (id == 2) safe->changeOrbPreferences (safe->orbHidden, ! safe->reducedMotion);
-        if (id == 3) safe->showHomeScreen (true);
+        if (id == 3) if (safe->transportBar.onHomeClicked) safe->transportBar.onHomeClicked();
     });
 }
 
