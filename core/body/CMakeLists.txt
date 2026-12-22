@@ -1,8 +1,11 @@
 # aurora_body is plain C++ (messages, beat clock, scheduler): it tests fast.
 add_library(aurora_body STATIC
+    include/aurora/body/BeatSource.h
     include/aurora/body/BodyLink.h
     include/aurora/body/LatencyMeasurement.h
-    src/BodyLink.cpp)
+    include/aurora/body/Drummer.h
+    src/BodyLink.cpp
+    src/Drummer.cpp)
 add_library(aurora::body ALIAS aurora_body)
 target_include_directories(aurora_body PUBLIC include)
 target_compile_features(aurora_body PUBLIC cxx_std_20)

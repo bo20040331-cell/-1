@@ -251,6 +251,12 @@ public:
     /** Recent projects and orb preferences; from then on they are saved too. */
     void restoreHomeSettings();
     bool isBodyServerListening() const noexcept { return bodyServer != nullptr && bodyServer->isRunning(); }
+    /** The drummer that follows a brain ("跟着我打鼓"). Off until the user asks. */
+    void setDrummerEnabled (bool);
+    /** False, with a notice, when no external brain is connected. */
+    bool setDrummerSource (bool external);
+    double getDrummerBpm() const noexcept;
+    bool isDrummerEnabled() const noexcept;
     bool isBodyClientConnected() const noexcept { return bodyServer != nullptr && bodyServer->isConnected(); }
 
     /** Starts recording from the chosen input, or stops it and adds the take
@@ -466,6 +472,8 @@ private:
     std::unique_ptr<BodyAudioCallback> bodyAudio;
     std::unique_ptr<BodyMicSender> bodyMicSender;
     void updateBody();
+    void updateDrummerStrip();
+    std::uint32_t shownFailovers = 0;
     void rememberRecentProject (const juce::File& folder);
     juce::StringArray recentProjects;
     bool homeSettingsPersist = false;   ///< only after restoreHomeSettings (the smoke test never writes the user's settings)

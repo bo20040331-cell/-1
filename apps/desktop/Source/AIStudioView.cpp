@@ -234,6 +234,7 @@ void AnalysisPanel::resized()
 //==============================================================================
 AIStudioView::AIStudioView()
 {
+    addAndMakeVisible (drummerStrip);
     addAndMakeVisible (analysisPanel);
 }
 
@@ -253,6 +254,7 @@ void AIStudioView::paint (juce::Graphics& g)
 void AIStudioView::resized()
 {
     auto area = getLocalBounds();
+    drummerStrip.setBounds (area.removeFromTop (DrummerStrip::height));
     if (assistantPanel != nullptr)
     {
         // The assistant needs room for its input, preview and settings rows.

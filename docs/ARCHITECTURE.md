@@ -52,7 +52,7 @@ aurora_agent_llm (core/agent/llm)       本機小模型（M6d）：唯一連結 
 
 aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 
-aurora_body (core/body)                 訊框、節拍時鐘、排程與試聽（純 C++）；aurora_body_server 是只綁 127.0.0.1 的連線，AppController 擁有它。見 docs/BODY_LINK.md。
+aurora_body (core/body)                 訊框、節拍時鐘、排程、試聽、跟拍鼓手（純 C++；大腦介面在 BeatSource.h）；aurora_body_server 是只綁 127.0.0.1 的連線，AppController 擁有它。見 docs/BODY_LINK.md。
 
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則

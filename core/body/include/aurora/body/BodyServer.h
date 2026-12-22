@@ -24,6 +24,7 @@ public:
         std::function<void (const CancelFuture&)> cancelFuture;
         std::function<void (const State&)> state;
         std::function<void (const UserSpeaking&)> userSpeaking;
+        std::function<void (const Beat&)> beat;
         std::function<void()> disconnected;
     };
 

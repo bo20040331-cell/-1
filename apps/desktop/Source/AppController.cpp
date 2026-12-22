@@ -3,6 +3,7 @@
 
 #include "AudioSettingsDialog.h"
 
+#include "aurora/body/Drummer.h"
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/HelpKnowledge.h"
@@ -111,10 +112,12 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         {
             const auto count = juce::jmin (numSamples - done, (int) body::AudioBridge::maxBlockSamples);
             if (listening)
-                bridge.pushMicrophone (input + done, (std::size_t) count);
+                bridge.pushMicrophone (input + done, (std::size_t) count, streamPosition);
 
             const auto position = clock.advance ((std::size_t) count, rate);
             bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
+            drummer.render (preview.data(), (std::size_t) count, streamPosition, rate);
+            streamPosition += (std::uint64_t) count;
 
             for (int channel = 0; channel < numOutputs; ++channel)
                 if (outputs[channel] != nullptr)
@@ -125,14 +128,19 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
     {
-        if (device != nullptr)
-            sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
+        if (device == nullptr)
+            return;
+        sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
+        drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
+        drummer.deviceRestarted();
     }
     void audioDeviceStopped() override {}
 
     body::AudioBridge& bridge;
     const body::BodyServer& server;
     body::BeatClock clock;
+    body::Drummer drummer;
+    std::uint64_t streamPosition = 0;   ///< audio thread; goes on counting when the device restarts
     std::atomic<double> sampleRate { 48000.0 };
     std::array<float, body::AudioBridge::maxBlockSamples> preview {};
 };
@@ -150,6 +158,7 @@ struct AppController::BodyMicSender final : juce::Thread
             if (bridge.popMicrophone (block))
             {
                 body::Microphone message;
+                message.position = block.position;
                 message.sampleRate = (std::uint32_t) callback.sampleRate.load (std::memory_order_relaxed);
                 message.samples.assign (block.samples.begin(), block.samples.begin() + block.count);
                 (void) server.sendMicrophone (message);
@@ -172,8 +181,10 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     bodyCallbacks.scheduledNote = [this] (const body::ScheduledNote& note) { audioBridge->schedule (note); };
     bodyCallbacks.cancelFuture = [this] (const body::CancelFuture&) { audioBridge->cancelFuture(); };
     bodyCallbacks.state = [this] (const body::State& s) { bodyState.store (s.value, std::memory_order_relaxed); };
+    bodyCallbacks.beat = [this] (const body::Beat& b) { bodyAudio->drummer.beatReceived (b); };
     bodyCallbacks.disconnected = [this]
     {
+        bodyAudio->drummer.brainDisconnected();
         audioBridge->disconnected();
         bodyState.store (body::AiState::resting, std::memory_order_relaxed);
     };
@@ -209,6 +220,10 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onAnalyse = [this] (juce::uint64 clip) { (void) analyseClip (clip); };
     analysisPanel.onAnalyseAll = [this] { (void) analyseAllClips(); };
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
+
+    auto& drummerStrip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+    drummerStrip.onEnabled = [this] (bool on) { setDrummerEnabled (on); };
+    drummerStrip.onSourceChosen = [this] (bool external) { (void) setDrummerSource (external); };
 
     auto& transport = view.getTransportBar();
     transport.onPlayClicked = [this] { togglePlayPause(); };
@@ -2652,7 +2667,7 @@ void AppController::updateBody()
     using Orb = ParticleOrb::State;
     auto shown = view.getWorkspaces().getAssistantPanel().isThinking() ? Orb::think
                : session.isRecording() ? Orb::listen
-               : playing ? Orb::play : Orb::rest;
+               : playing || getDrummerBpm() > 0.0 ? Orb::play : Orb::rest;
     if (connected)
     {
         switch (bodyState.load (std::memory_order_relaxed))
@@ -2668,6 +2683,40 @@ void AppController::updateBody()
     // RMS of speech and playing is small: scale it so the orb visibly follows.
     const auto level = juce::jmin (1.0f, 4.0f * juce::jmax (connected ? audioBridge->inputRms() : 0.0f, audioBridge->outputRms()));
     view.setBodyState (shown, level, beat, playing, connected);
+}
+
+void AppController::setDrummerEnabled (bool shouldPlay)
+{
+    bodyAudio->drummer.setStartBpm (session.getTempoBpm());
+    bodyAudio->drummer.setEnabled (shouldPlay);
+    updateDrummerStrip();
+}
+
+bool AppController::setDrummerSource (bool external)
+{
+    const bool possible = ! external || bodyServer->isConnected();
+    bodyAudio->drummer.setSource (external && possible ? body::Drummer::Source::externalBrain : body::Drummer::Source::fakeBrain);
+    updateDrummerStrip();
+    if (! possible)
+        view.getWorkspaces().getAIStudio().getDrummerStrip().setNotice (juce::String::fromUTF8 ("外部大脑还没连上，先用假大脑"));
+    return possible;
+}
+
+bool AppController::isDrummerEnabled() const noexcept { return bodyAudio->drummer.isEnabled(); }
+double AppController::getDrummerBpm() const noexcept { return bodyAudio->drummer.getCurrentBpm(); }
+
+void AppController::updateDrummerStrip()
+{
+    auto& strip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+    const auto& drummer = bodyAudio->drummer;
+    strip.setState ({ drummer.isEnabled(), drummer.getSource() == body::Drummer::Source::externalBrain,
+                      bodyServer->isConnected(), std::round (drummer.getCurrentBpm() * 10.0) / 10.0 });
+
+    if (const auto failovers = drummer.failoverCount(); failovers != shownFailovers)
+    {
+        shownFailovers = failovers;
+        strip.setNotice (juce::String::fromUTF8 ("外部大脑断了，已换成假大脑，鼓没有停"));
+    }
 }
 
 core::Result AppController::startBodyLink (const juce::File& connectionFile)
@@ -2706,6 +2755,7 @@ void AppController::restoreHomeSettings()
 void AppController::timerCallback()
 {
     updateBody();
+    updateDrummerStrip();
     updateTransport();
     updateMeters();
     deliverAnalysisResults();

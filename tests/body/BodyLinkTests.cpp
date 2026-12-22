@@ -40,10 +40,10 @@ TEST_CASE("body fifo reports empty and full")
 TEST_CASE("every BodyLink payload round trips and rejects malformed bytes")
 {
     auto roundTrip = [] (const auto& source) { using T = std::decay_t<decltype(source)>; T decoded{}; const auto bytes=encodePayload(source); REQUIRE_FALSE(bytes.empty()); REQUIRE(decodePayload(bytes,decoded)); };
-    roundTrip(Hello{1,1,"local-token"}); roundTrip(Microphone{48000,{0.0f,0.5f,-0.25f}});
+    roundTrip(Hello{protocolVersion,protocolVersion,"local-token"}); roundTrip(Microphone{48000,{0.0f,0.5f,-0.25f}});
     roundTrip(Transport{12.5,123.0,true}); roundTrip(ScheduledNote{2,64,90,13.0,0.5});
     roundTrip(Voice{44100,{0.1f,-0.1f}}); roundTrip(State{AiState::thinking});
-    roundTrip(UserSpeaking{true}); roundTrip(Heartbeat{42}); roundTrip(VersionReply{1});
+    roundTrip(UserSpeaking{true}); roundTrip(Heartbeat{42}); roundTrip(VersionReply{});
     CancelFuture cancel; CHECK(decodePayload(encodePayload(cancel),cancel));
     State state; CHECK_FALSE(decodePayload(std::array{std::byte{9}},state));
     Transport transport; CHECK_FALSE(decodePayload(std::array{std::byte{0}},transport));
@@ -236,4 +236,22 @@ TEST_CASE ("a preview without a usable position is silence, not old data")
     std::vector<float> out (64, 5.0f);
     bridge.renderPreview (out.data(), out.size(), 0.0, 0.0, 120.0, true);
     CHECK (isSilent (out));
+}
+
+TEST_CASE ("a late or repeated note is not played")
+{
+    AudioBridge bridge;
+    BeatClock clock;
+    (void) renderLikeTheApp (bridge, clock, 1.0, 0.0);
+    bridge.schedule ({ 0, 69, 100, 1.9, 0.5 });   // 50 ms ago
+    CHECK (isSilent (renderLikeTheApp (bridge, clock, 0.5, 2.0)));
+    CHECK (bridge.scheduledDroppedCount() == 1);
+
+    AudioBridge once, twice;
+    BeatClock a, b;
+    once.schedule ({ 0, 69, 100, 1.0, 0.5 });
+    twice.schedule ({ 0, 69, 100, 1.0, 0.5 });
+    twice.schedule ({ 0, 69, 100, 1.0, 0.5 });
+    CHECK (renderLikeTheApp (once, a, 1.0, 0.0) == renderLikeTheApp (twice, b, 1.0, 0.0));
+    CHECK (twice.scheduledDroppedCount() == 1);
 }

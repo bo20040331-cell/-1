@@ -12,20 +12,34 @@
 namespace aurora::body
 {
 enum class Type : std::uint16_t { hello = 1, microphone = 2, transport = 3, note = 4, cancelFuture = 5,
-    voice = 6, state = 7, userSpeaking = 8, heartbeat = 9 };
+    voice = 6, state = 7, userSpeaking = 8, heartbeat = 9, beat = 10 };
+/** 2: microphone blocks say where they are in the stream, and brains can report beats. */
+inline constexpr std::uint16_t protocolVersion = 2;
 enum class AiState : std::uint8_t { resting, listening, thinking, speaking, playing };
 struct Header { Type type {}; std::uint32_t length = 0; std::uint64_t timestamp = 0; };
 struct Frame { Header header; std::vector<std::byte> payload; };
 struct ScheduledNote;
-struct Hello { std::uint16_t minimumVersion = 1, maximumVersion = 1; std::string token; };
-struct Microphone { std::uint32_t sampleRate = 48000; std::vector<float> samples; };
+struct Hello { std::uint16_t minimumVersion = protocolVersion, maximumVersion = protocolVersion; std::string token; };
+/** `position` counts the samples of the stream up to the first one here. It keeps
+    counting when blocks are lost, so a brain sees the gap. */
+struct Microphone { std::uint32_t sampleRate = 48000; std::vector<float> samples; std::uint64_t position = 0; };
 struct Transport { double beat = 0, bpm = 120; bool playing = false; };
 struct CancelFuture {};
 struct Voice { std::uint32_t sampleRate = 48000; std::vector<float> samples; };
 struct State { AiState value = AiState::resting; };
 struct UserSpeaking { bool speaking = false; };
 struct Heartbeat { std::uint64_t sequence = 0; };
-struct VersionReply { std::uint16_t selectedVersion = 1; };
+struct VersionReply { std::uint16_t selectedVersion = protocolVersion; };
+/** A beat the brain heard, or expects. The body drums to these (BeatSource.h). */
+struct Beat
+{
+    std::uint64_t sequence = 0;      ///< goes up with every beat
+    std::uint64_t inputSample = 0;   ///< where in the microphone stream the beat is; may lie ahead
+    double bpm = 120.0;
+    float confidence = 0.0f;         ///< 0 to 1
+    std::uint8_t beatInBar = 1;      ///< 1 is the first beat of the bar
+    std::uint8_t beatsPerBar = 4;
+};
 inline constexpr std::uint32_t maxPayloadBytes = 1u << 20;
 std::vector<std::byte> encode(const Frame&);
 bool decode(std::span<const std::byte>, Frame&) noexcept;
@@ -39,6 +53,7 @@ std::vector<std::byte> encodePayload(const State&);
 std::vector<std::byte> encodePayload(const UserSpeaking&);
 std::vector<std::byte> encodePayload(const Heartbeat&);
 std::vector<std::byte> encodePayload(const VersionReply&);
+std::vector<std::byte> encodePayload(const Beat&);
 bool decodePayload(std::span<const std::byte>, Hello&) noexcept;
 bool decodePayload(std::span<const std::byte>, Microphone&) noexcept;
 bool decodePayload(std::span<const std::byte>, Transport&) noexcept;
@@ -49,6 +64,8 @@ bool decodePayload(std::span<const std::byte>, State&) noexcept;
 bool decodePayload(std::span<const std::byte>, UserSpeaking&) noexcept;
 bool decodePayload(std::span<const std::byte>, Heartbeat&) noexcept;
 bool decodePayload(std::span<const std::byte>, VersionReply&) noexcept;
+/** Checks only the size: isUsable() (BeatSource.h) judges the numbers. */
+bool decodePayload(std::span<const std::byte>, Beat&) noexcept;
 
 template <typename T, std::size_t Capacity>
 class SpscFifo
@@ -102,6 +119,8 @@ public:
     void collect() noexcept;
     /** Audio thread: takes the earliest note at or before this beat. */
     bool popDue (double beat, ScheduledNote&) noexcept;
+    /** Audio thread: forgets notes whose time was before this beat. */
+    void dropLate (double oldestBeat) noexcept;
     /** Audio thread: true once after disconnected(). */
     bool takeFadeRequest() noexcept { return fadeRequested.exchange (false, std::memory_order_acq_rel); }
 
@@ -116,6 +135,8 @@ private:
     std::atomic<bool> cancelRequested { false }, fadeRequested { false };
     std::array<ScheduledNote, capacity> pending {};
     std::size_t pendingCount = 0;
+    std::array<ScheduledNote, 32> played {};   ///< the latest ones, to know a repeated note
+    std::size_t playedCount = 0;
     std::atomic<std::uint64_t> dropped { 0 };
 };
 
@@ -153,10 +174,10 @@ class AudioBridge
 public:
     static constexpr std::size_t blockCapacity = 64;
     static constexpr std::size_t maxBlockSamples = 2048;
-    struct AudioBlock { std::uint32_t count = 0; std::array<float, maxBlockSamples> samples {}; };
+    struct AudioBlock { std::uint64_t position = 0; std::uint32_t count = 0; std::array<float, maxBlockSamples> samples {}; };
 
     /** Audio thread. Longer buffers must be handed over in parts of maxBlockSamples. */
-    bool pushMicrophone (const float*, std::size_t) noexcept;
+    bool pushMicrophone (const float*, std::size_t, std::uint64_t streamPosition = 0) noexcept;
     bool popMicrophone (AudioBlock& b) noexcept { return microphone.pop (b); }
     float inputRms() const noexcept { return inRms.load (std::memory_order_relaxed); }
     float outputRms() const noexcept { return outRms.load (std::memory_order_relaxed); }

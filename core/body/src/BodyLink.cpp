@@ -9,7 +9,6 @@ namespace aurora::body
 {
 namespace {
 constexpr std::uint32_t magic = 0x41555242; // AURB
-constexpr std::uint16_t version = 1;
 constexpr std::size_t headerBytes = 20;
 template<class T> void put(std::byte* p, T v) noexcept { for (std::size_t i=0;i<sizeof(T);++i) p[i]=std::byte((std::uint64_t(v)>>(i*8))&255); }
 template<class T> T get(const std::byte* p) noexcept { std::uint64_t v=0; for(std::size_t i=0;i<sizeof(T);++i) v|=std::uint64_t(std::to_integer<unsigned char>(p[i]))<<(i*8); return static_cast<T>(v); }
@@ -22,25 +21,26 @@ std::vector<std::byte> encode(const Frame& f)
 {
     if (f.payload.size() > maxPayloadBytes) return {};
     std::vector<std::byte> out(headerBytes + f.payload.size());
-    put(out.data(), magic); put(out.data()+4, version); put(out.data()+6, static_cast<std::uint16_t>(f.header.type));
+    put(out.data(), magic); put(out.data()+4, protocolVersion); put(out.data()+6, static_cast<std::uint16_t>(f.header.type));
     put(out.data()+8, static_cast<std::uint32_t>(f.payload.size())); put(out.data()+12, f.header.timestamp);
     std::copy(f.payload.begin(), f.payload.end(), out.begin()+headerBytes); return out;
 }
 bool decode(std::span<const std::byte> bytes, Frame& out) noexcept
 {
-    if (bytes.size()<headerBytes || get<std::uint32_t>(bytes.data())!=magic || get<std::uint16_t>(bytes.data()+4)!=version) return false;
+    if (bytes.size()<headerBytes || get<std::uint32_t>(bytes.data())!=magic || get<std::uint16_t>(bytes.data()+4)!=protocolVersion) return false;
     const auto type=get<std::uint16_t>(bytes.data()+6);
     const auto len=get<std::uint32_t>(bytes.data()+8);
-    if (type<1 || type>9 || len>maxPayloadBytes || bytes.size()!=headerBytes+len) return false;
+    if (type<1 || type>10 || len>maxPayloadBytes || bytes.size()!=headerBytes+len) return false;
     try { out.header={static_cast<Type>(type),len,get<std::uint64_t>(bytes.data()+12)}; out.payload.assign(bytes.begin()+headerBytes,bytes.end()); return true; }
     catch (...) { return false; }
 }
 std::vector<std::byte> encodePayload(const Hello& x) { if(x.token.empty()||x.token.size()>4096||x.minimumVersion>x.maximumVersion)return {}; std::vector<std::byte>b;append(b,x.minimumVersion);append(b,x.maximumVersion);append(b,(std::uint16_t)x.token.size());for(unsigned char c:x.token)b.push_back(std::byte(c));return b; }
 bool decodePayload(std::span<const std::byte>b,Hello&x) noexcept { try { std::size_t p=0;std::uint16_t n=0;Hello t;if(!take(b,p,t.minimumVersion)||!take(b,p,t.maximumVersion)||!take(b,p,n)||n==0||n>4096||p+n!=b.size()||t.minimumVersion>t.maximumVersion)return false;t.token.assign(reinterpret_cast<const char*>(b.data()+p),n);x=std::move(t);return true;}catch(...){return false;} }
-std::vector<std::byte> encodePayload(const Microphone&x){if(x.sampleRate<8000||x.sampleRate>384000||x.samples.size()>(maxPayloadBytes-4)/4)return {};std::vector<std::byte>b;append(b,x.sampleRate);for(float f:x.samples){if(!std::isfinite(f))return {};append(b,f);}return b;}
-bool decodePayload(std::span<const std::byte>b,Microphone&x) noexcept {if(!validSamples(b))return false;try{Microphone t;t.sampleRate=get<std::uint32_t>(b.data());t.samples.reserve((b.size()-4)/4);for(std::size_t i=4;i<b.size();i+=4)t.samples.push_back(read<float>(b.data()+i));x=std::move(t);return true;}catch(...){return false;}}
-std::vector<std::byte> encodePayload(const Voice&x){return encodePayload(Microphone{x.sampleRate,x.samples});}
-bool decodePayload(std::span<const std::byte>b,Voice&x) noexcept {Microphone t;if(!decodePayload(b,t))return false;x={t.sampleRate,std::move(t.samples)};return true;}
+std::vector<std::byte> encodePayload(const Voice&x){if(x.sampleRate<8000||x.sampleRate>384000||x.samples.size()>(maxPayloadBytes-4)/4)return {};std::vector<std::byte>b;append(b,x.sampleRate);for(float f:x.samples){if(!std::isfinite(f))return {};append(b,f);}return b;}
+bool decodePayload(std::span<const std::byte>b,Voice&x) noexcept {if(!validSamples(b))return false;try{Voice t;t.sampleRate=get<std::uint32_t>(b.data());t.samples.reserve((b.size()-4)/4);for(std::size_t i=4;i<b.size();i+=4)t.samples.push_back(read<float>(b.data()+i));x=std::move(t);return true;}catch(...){return false;}}
+// A microphone block is its position followed by the same bytes as a voice block.
+std::vector<std::byte> encodePayload(const Microphone&x){const auto sound=encodePayload(Voice{x.sampleRate,x.samples});if(sound.empty()||sound.size()+8>maxPayloadBytes)return {};std::vector<std::byte>b;b.reserve(sound.size()+8);append(b,x.position);b.insert(b.end(),sound.begin(),sound.end());return b;}
+bool decodePayload(std::span<const std::byte>b,Microphone&x) noexcept {if(b.size()<12)return false;Voice t;if(!decodePayload(b.subspan(8),t))return false;x={t.sampleRate,std::move(t.samples),get<std::uint64_t>(b.data())};return true;}
 std::vector<std::byte> encodePayload(const Transport&x){if(!std::isfinite(x.beat)||!std::isfinite(x.bpm)||x.beat<0||x.bpm<=0)return {};std::vector<std::byte>b;append(b,x.beat);append(b,x.bpm);b.push_back(std::byte(x.playing?1:0));return b;}
 bool decodePayload(std::span<const std::byte>b,Transport&x) noexcept {if(b.size()!=17)return false;Transport t;t.beat=read<double>(b.data());t.bpm=read<double>(b.data()+8);auto p=std::to_integer<unsigned>(b[16]);if(p>1||!std::isfinite(t.beat)||t.beat<0||!std::isfinite(t.bpm)||t.bpm<=0)return false;t.playing=p!=0;x=t;return true;}
 std::vector<std::byte> encodePayload(const ScheduledNote&x){if(x.track>127||x.pitch>127||x.velocity>127||!std::isfinite(x.beat)||x.beat<0||!std::isfinite(x.length)||x.length<=0)return {};std::vector<std::byte>b{std::byte(x.track),std::byte(x.pitch),std::byte(x.velocity)};append(b,x.beat);append(b,x.length);return b;}
@@ -53,8 +53,10 @@ std::vector<std::byte> encodePayload(const UserSpeaking&x){return {std::byte(x.s
 bool decodePayload(std::span<const std::byte>b,UserSpeaking&x) noexcept {if(b.size()!=1||std::to_integer<unsigned>(b[0])>1)return false;x.speaking=std::to_integer<unsigned>(b[0])!=0;return true;}
 std::vector<std::byte> encodePayload(const Heartbeat&x){std::vector<std::byte>b;append(b,x.sequence);return b;}
 bool decodePayload(std::span<const std::byte>b,Heartbeat&x) noexcept {if(b.size()!=8)return false;x.sequence=get<std::uint64_t>(b.data());return true;}
-std::vector<std::byte> encodePayload(const VersionReply&x){if(x.selectedVersion!=1)return {};std::vector<std::byte>b;append(b,x.selectedVersion);return b;}
-bool decodePayload(std::span<const std::byte>b,VersionReply&x) noexcept {if(b.size()!=2)return false;x.selectedVersion=get<std::uint16_t>(b.data());return x.selectedVersion==1;}
+std::vector<std::byte> encodePayload(const VersionReply&x){if(x.selectedVersion!=protocolVersion)return {};std::vector<std::byte>b;append(b,x.selectedVersion);return b;}
+bool decodePayload(std::span<const std::byte>b,VersionReply&x) noexcept {if(b.size()!=2)return false;x.selectedVersion=get<std::uint16_t>(b.data());return x.selectedVersion==protocolVersion;}
+std::vector<std::byte> encodePayload(const Beat&x){std::vector<std::byte>b;append(b,x.sequence);append(b,x.inputSample);append(b,x.bpm);append(b,x.confidence);append(b,x.beatInBar);append(b,x.beatsPerBar);return b;}
+bool decodePayload(std::span<const std::byte>b,Beat&x) noexcept {if(b.size()!=30)return false;x={get<std::uint64_t>(b.data()),get<std::uint64_t>(b.data()+8),read<double>(b.data()+16),read<float>(b.data()+24),std::to_integer<std::uint8_t>(b[28]),std::to_integer<std::uint8_t>(b[29])};return true;}
 
 //==============================================================================
 bool NoteScheduler::schedule (const ScheduledNote& n) noexcept
@@ -80,6 +82,7 @@ void NoteScheduler::transportChanged() noexcept
 {
     events.clear();
     pendingCount = 0;
+    playedCount = 0;
 }
 
 void NoteScheduler::collect() noexcept
@@ -87,11 +90,19 @@ void NoteScheduler::collect() noexcept
     if (cancelRequested.exchange (false, std::memory_order_acq_rel))
         transportChanged();
 
+    const auto isIn = [] (const auto& notes, std::size_t count, const ScheduledNote& n)
+    {
+        return std::any_of (notes.begin(), notes.begin() + static_cast<std::ptrdiff_t> (count), [&n] (const ScheduledNote& o)
+                            { return o.track == n.track && o.pitch == n.pitch && std::abs (o.beat - n.beat) < 1.0e-6; });
+    };
+
     Event event;
     while (events.pop (event))
     {
         if (event.cancel)
             pendingCount = 0;
+        else if (isIn (pending, pendingCount, event.note) || isIn (played, std::min (playedCount, played.size()), event.note))
+            noteDropped();   // sent twice
         else if (pendingCount == pending.size())
             noteDropped();
         else
@@ -110,8 +121,25 @@ bool NoteScheduler::popDue (double beat, ScheduledNote& out) noexcept
         return false;
 
     out = pending[due];
+    played[playedCount++ % played.size()] = out;
     pending[due] = pending[--pendingCount];
     return true;
+}
+
+void NoteScheduler::dropLate (double oldestBeat) noexcept
+{
+    for (std::size_t i = 0; i < pendingCount;)
+    {
+        if (pending[i].beat < oldestBeat)
+        {
+            pending[i] = pending[--pendingCount];
+            noteDropped();
+        }
+        else
+        {
+            ++i;
+        }
+    }
 }
 
 //==============================================================================
@@ -165,7 +193,7 @@ BeatClock::Position BeatClock::advance (std::size_t numSamples, double sampleRat
 }
 
 //==============================================================================
-bool AudioBridge::pushMicrophone (const float* samples, std::size_t count) noexcept
+bool AudioBridge::pushMicrophone (const float* samples, std::size_t count, std::uint64_t streamPosition) noexcept
 {
     if (samples == nullptr || count == 0 || count > maxBlockSamples)
         return false;
@@ -178,6 +206,7 @@ bool AudioBridge::pushMicrophone (const float* samples, std::size_t count) noexc
 
     return microphone.tryWrite ([&] (AudioBlock& block) noexcept
     {
+        block.position = streamPosition;
         block.count = static_cast<std::uint32_t> (count);
         for (std::size_t i = 0; i < count; ++i)
             block.samples[i] = std::isfinite (samples[i]) ? samples[i] : 0.0f;
@@ -223,6 +252,9 @@ void AudioBridge::renderPreview (float* output, std::size_t count, double rate, 
     }
     if (scheduler.takeFadeRequest())
         releaseAll (rate, releaseSeconds);
+
+    if (playing)
+        scheduler.dropLate (beat - 0.02 * bpm / 60.0);   // a note this late would sound wrong: better none
 
     wasPlaying = playing;
     lastBpm = bpm;

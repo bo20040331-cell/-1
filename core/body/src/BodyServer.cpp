@@ -217,11 +217,11 @@ struct BodyServer::State
         Frame frame;
         Hello hello;
         if (! receiveFrame (socket, frame, Clock::now() + helloTimeout) || frame.header.type != Type::hello
-             || ! decodePayload (frame.payload, hello) || hello.minimumVersion > 1 || hello.maximumVersion < 1
+             || ! decodePayload (frame.payload, hello) || hello.minimumVersion > protocolVersion || hello.maximumVersion < protocolVersion
              || ! sameToken (hello.token, authToken))
             return;
 
-        if (! writeAll (socket, encode (Frame { { Type::hello, 0, 0 }, encodePayload (VersionReply { 1 }) })))
+        if (! writeAll (socket, encode (Frame { { Type::hello, 0, 0 }, encodePayload (VersionReply {}) })))
             return;
 
         // Only from here on may anything (above all the microphone) be sent.
@@ -245,6 +245,7 @@ struct BodyServer::State
                 case Type::state:        valid = deliver<aurora::body::State> (frame, callbacks.state); break;
                 case Type::userSpeaking: valid = deliver<UserSpeaking> (frame, callbacks.userSpeaking); break;
                 case Type::voice:        valid = deliver<Voice> (frame, {}); break;   // checked; playing it comes later
+                case Type::beat:         valid = deliver<Beat> (frame, callbacks.beat); break;
                 case Type::hello:
                 case Type::microphone:
                 case Type::transport:    valid = false; break;   // only AURORA sends these

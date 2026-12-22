@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "DrummerStrip.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -71,7 +72,7 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AnalysisPanel)
 };
 
-/** The AI Studio workspace: the analysis panel on top; below it a space for
+/** The AI Studio workspace: the drummer and the analysis panel on top; below it a space for
     the AI assistant (M6), which plugs in with setAssistantPanel. */
 class AIStudioView final : public juce::Component
 {
@@ -79,6 +80,7 @@ public:
     AIStudioView();
 
     AnalysisPanel& getAnalysisPanel() noexcept   { return analysisPanel; }
+    DrummerStrip& getDrummerStrip() noexcept     { return drummerStrip; }
 
     /** M6: the assistant's panel, shown below the analysis. */
     void setAssistantPanel (std::unique_ptr<juce::Component>);
@@ -87,6 +89,7 @@ public:
     void resized() override;
 
 private:
+    DrummerStrip drummerStrip;
     AnalysisPanel analysisPanel;
     std::unique_ptr<juce::Component> assistantPanel;
 

@@ -37,6 +37,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/MainComponent.h
     Source/MainComponent.cpp
     Source/AIStudioView.h
+    Source/DrummerStrip.h
+    Source/DrummerStrip.cpp
     Source/AIStudioView.cpp
     Source/ClipAnalyser.h
     Source/ClipAnalyser.cpp

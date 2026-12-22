@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/body/BodyServer.h"
+#include "aurora/body/Drummer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <atomic>
@@ -24,7 +25,7 @@ struct Client
         const auto bytes = encode (Frame { { type, 0, 1 }, std::move (payload) });
         return socket.write (bytes.data(), static_cast<int> (bytes.size())) == static_cast<int> (bytes.size());
     }
-    bool hello (const std::string& token) { return send (Type::hello, encodePayload (Hello { 1, 1, token })); }
+    bool hello (const std::string& token) { return send (Type::hello, encodePayload (Hello { protocolVersion, protocolVersion, token })); }
     bool heartbeat()                      { return send (Type::heartbeat, encodePayload (Heartbeat { 1 })); }
 
     bool readExact (std::byte* out, int size, int timeoutMs)
@@ -72,7 +73,7 @@ bool waitFor (Condition condition, std::chrono::milliseconds limit = 4000ms)
 
 struct Server
 {
-    std::atomic<int> disconnected { 0 }, notes { 0 };
+    std::atomic<int> disconnected { 0 }, notes { 0 }, beats { 0 };
     juce::TemporaryFile temporary { ".json" };
     BodyServer server { makeCallbacks() };
 
@@ -82,12 +83,13 @@ struct Server
     {
         BodyServer::Callbacks c;
         c.scheduledNote = [this] (const ScheduledNote&) { ++notes; };
+        c.beat = [this] (const Beat& b) { if (b.inputSample == 24000 && b.beatInBar == 2) ++beats; };
         c.disconnected = [this] { ++disconnected; };
         return c;
     }
 };
 
-const Microphone sound { 48000, std::vector<float> (480, 0.25f) };
+const Microphone sound { 48000, std::vector<float> (480, 0.25f), 9600 };
 }
 
 TEST_CASE ("BodyServer gives a client without the token nothing, above all no microphone", "[body]")
@@ -137,9 +139,12 @@ TEST_CASE ("the brain with the token hears, schedules, and is dropped when it go
     Microphone decoded;
     REQUIRE ((heard->header.type == Type::microphone && decodePayload (heard->payload, decoded)));
     CHECK (decoded.samples == sound.samples);
+    CHECK (decoded.position == 9600);
 
     REQUIRE (brain.send (Type::note, encodePayload (ScheduledNote { 0, 60, 90, 4.0, 1.0 })));
     CHECK (waitFor ([&] { return s.notes == 1; }));
+    REQUIRE (brain.send (Type::beat, encodePayload (Beat { 1, 24000, 118.0, 0.9f, 2, 4 })));
+    CHECK (waitFor ([&] { return s.beats == 1; }));
     REQUIRE (brain.send (Type::voice, encodePayload (Voice { 48000, { 0.1f, 0.2f } })));   // accepted, played later
     REQUIRE (brain.heartbeat());
     std::this_thread::sleep_for (300ms);
@@ -203,4 +208,73 @@ TEST_CASE ("closing one AURORA keeps the connection file another one wrote", "[b
     CHECK (juce::JSON::parse (temporary.getFile())["token"].toString().toStdString() == second.token());
     second.stop();
     CHECK_FALSE (temporary.getFile().existsAsFile());
+}
+
+/** The whole way in real time: microphone blocks out, the fake brain's beats back,
+    drums. Hidden, because it needs Python and time. See examples/fake_brain/README.md.
+    AURORA_FAKE_BRAIN = "python3 <path>/fake_brain.py --drums ...", AURORA_FAKE_BRAIN_SECONDS. */
+TEST_CASE ("the drums follow the fake brain program", "[.fakebrain]")
+{
+    const auto command = juce::SystemStats::getEnvironmentVariable ("AURORA_FAKE_BRAIN", {});
+    const auto seconds = juce::SystemStats::getEnvironmentVariable ("AURORA_FAKE_BRAIN_SECONDS", "30").getDoubleValue();
+    REQUIRE (command.isNotEmpty());
+
+    constexpr double rate = 48000.0;
+    constexpr std::size_t block = 480;
+    Drummer drummer;
+    BodyServer::Callbacks callbacks;
+    callbacks.beat = [&] (const Beat& b) { drummer.beatReceived (b); };
+    callbacks.disconnected = [&] { drummer.brainDisconnected(); };
+    juce::TemporaryFile file { ".json" };
+    BodyServer server { std::move (callbacks) };
+    REQUIRE (server.start (file.getFile()));
+
+    juce::ChildProcess brain;
+    REQUIRE (brain.start (command + " --connection-file " + file.getFile().getFullPathName()));
+    REQUIRE (waitFor ([&] { return server.isConnected(); }));
+    drummer.setSource (Drummer::Source::externalBrain);
+    drummer.setEnabled (true);
+
+    std::vector<float> audio (block);
+    std::vector<double> hits;
+    double quietUntil = 0.0;
+    float last = 0.0f;
+    const auto started = std::chrono::steady_clock::now();
+    for (std::uint64_t position = 0; static_cast<double> (position) < seconds * rate; position += block)
+    {
+        std::this_thread::sleep_until (started + std::chrono::microseconds (position * 1000000 / 48000));
+        (void) server.sendMicrophone ({ 48000, std::vector<float> (block, 0.0f), position });
+        std::fill (audio.begin(), audio.end(), 0.0f);
+        drummer.render (audio.data(), block, position, rate);
+        for (std::size_t i = 0; i < block; ++i)
+        {
+            const auto now = static_cast<double> (position + i) / rate;
+            if (now >= quietUntil && std::abs (audio[i] - last) > 0.035f)
+            {
+                hits.push_back (now);
+                quietUntil = now + 0.25;
+            }
+            last = audio[i];
+        }
+    }
+    brain.kill();
+
+    // The fake brain's music has 100 beats a minute and starts half a second into the stream.
+    REQUIRE (hits.size() > 10);
+    double worst = 0.0, longest = 0.0, shortest = 1.0e9;
+    for (std::size_t i = 0; i < hits.size(); ++i)
+    {
+        const auto steps = (hits[i] - 0.5) / 0.3;
+        worst = std::max (worst, std::abs (steps - std::round (steps)) * 300.0);
+        if (i > 0)
+        {
+            longest = std::max (longest, hits[i] - hits[i - 1]);
+            shortest = std::min (shortest, hits[i] - hits[i - 1]);
+        }
+    }
+    WARN (hits.size() << " hits, worst " << worst << " ms, gaps " << shortest * 1000.0 << " to " << longest * 1000.0
+          << " ms, dropped " << drummer.droppedBeatCount() << ", failovers " << drummer.failoverCount());
+    CHECK (worst < 5.0);
+    CHECK (longest < 0.305);
+    CHECK (shortest > 0.295);
 }

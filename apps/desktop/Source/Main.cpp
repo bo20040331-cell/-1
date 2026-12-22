@@ -1177,6 +1177,16 @@ private:
                        "undo the trim: the result is valid again");
                 check (controller->analyseAllClips() == 0, "Analyse All skips clips already analysed");
 
+                {
+                    auto& strip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+                    controller->setDrummerEnabled (true);
+                    check (controller->isDrummerEnabled(), "The drummer can be switched on");
+                    check (! controller->setDrummerSource (true) && strip.getStatusText().isNotEmpty(),
+                           "Without an external brain the drummer stays with the fake one");
+                    controller->setDrummerEnabled (false);
+                    check (! controller->isDrummerEnabled(), "The drummer can be switched off");
+                }
+
                 const auto image = view.getWorkspaces().getAIStudio().createComponentSnapshot (view.getWorkspaces().getAIStudio().getLocalBounds());
                 check (image.isValid(), "AI Studio painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
