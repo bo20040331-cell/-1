@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <thread>
 #include <vector>
 using namespace aurora::body;
@@ -50,7 +51,9 @@ TEST_CASE("every BodyLink payload round trips and rejects malformed bytes")
 }
 TEST_CASE("audio bridge copies microphone blocks and publishes RMS")
 {
-    AudioBridge bridge; const std::array<float,4> input {1.0f,-1.0f,1.0f,-1.0f};
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
+    const std::array<float,4> input {1.0f,-1.0f,1.0f,-1.0f};
     REQUIRE(bridge.pushMicrophone(input.data(),input.size()));
     CHECK(std::abs(bridge.inputRms()-1.0f)<1.0e-6f);
     AudioBridge::AudioBlock block; REQUIRE(bridge.popMicrophone(block));
@@ -59,6 +62,8 @@ TEST_CASE("audio bridge copies microphone blocks and publishes RMS")
 
 namespace
 {
+// AudioBridge holds half a megabyte of buffers and a Windows stack only one,
+// so the tests keep bridges on the heap, as the app does.
 constexpr double rate = 48000.0;
 
 bool isSilent (const std::vector<float>& v) { return std::all_of (v.begin(), v.end(), [] (float x) { return std::abs (x) < 1.0e-7f; }); }
@@ -104,7 +109,8 @@ std::vector<float> renderLikeTheApp (AudioBridge& bridge, BeatClock& clock, doub
 
 TEST_CASE ("a scheduled note sounds on its beat although the playhead is published rarely")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     BeatClock clock;
     bridge.schedule ({ 0, 69, 100, 2.0, 0.5 });   // beat 2 at 120 bpm = 1 s
     const auto audio = renderLikeTheApp (bridge, clock, 1.6, 0.0);
@@ -117,7 +123,8 @@ TEST_CASE ("a scheduled note sounds on its beat although the playhead is publish
 
 TEST_CASE ("an unsteady published playhead neither cancels nor repeats notes")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     BeatClock clock;
     bridge.schedule ({ 0, 69, 100, 2.0, 0.25 });
     const auto audio = renderLikeTheApp (bridge, clock, 1.6, 0.0, 120.0, 0.03);   // 15 ms early, 15 ms late, ...
@@ -152,7 +159,8 @@ TEST_CASE ("a jump, a new tempo and a stop drop what was scheduled and end sound
 {
     for (const int kind : { 0, 1, 2 })
     {
-        AudioBridge bridge;
+        const auto bridgeStorage = std::make_unique<AudioBridge>();
+        auto& bridge = *bridgeStorage;
         std::vector<float> audio (4800), after (4800);
         bridge.schedule ({ 0, 60, 127, 0.0, 8.0 });
         bridge.schedule ({ 0, 72, 127, 4.0, 1.0 });
@@ -170,7 +178,8 @@ TEST_CASE ("a jump, a new tempo and a stop drop what was scheduled and end sound
 
 TEST_CASE ("notes can be scheduled while stopped, out of order, and as a chord")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     std::vector<float> out (512);
     bridge.schedule ({ 0, 60, 100, 0.02, 0.2 });
     bridge.schedule ({ 0, 72, 100, 0.01, 0.2 });
@@ -181,7 +190,10 @@ TEST_CASE ("notes can be scheduled while stopped, out of order, and as a chord")
     CHECK (firstSound (out) < 250);
     CHECK (bridge.outputRms() > 0.0f);
 
-    AudioBridge one, three;
+    const auto oneStorage = std::make_unique<AudioBridge>();
+    auto& one = *oneStorage;
+    const auto threeStorage = std::make_unique<AudioBridge>();
+    auto& three = *threeStorage;
     std::vector<float> a (4800), b (4800);
     one.schedule ({ 0, 60, 100, 0.0, 1.0 });
     for (const std::uint8_t pitch : { 60, 64, 67 })
@@ -214,7 +226,8 @@ TEST_CASE ("cancelling keeps the notes sent right after it")
 
 TEST_CASE ("losing the brain fades its notes out and forgets the rest")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     std::vector<float> out (4800);
     bridge.schedule ({ 0, 60, 127, 0.0, 100.0 });
     bridge.schedule ({ 0, 67, 127, 0.3, 100.0 });
@@ -232,7 +245,8 @@ TEST_CASE ("losing the brain fades its notes out and forgets the rest")
 
 TEST_CASE ("a preview without a usable position is silence, not old data")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     std::vector<float> out (64, 5.0f);
     bridge.renderPreview (out.data(), out.size(), 0.0, 0.0, 120.0, true);
     CHECK (isSilent (out));
@@ -240,14 +254,18 @@ TEST_CASE ("a preview without a usable position is silence, not old data")
 
 TEST_CASE ("a late or repeated note is not played")
 {
-    AudioBridge bridge;
+    const auto bridgeStorage = std::make_unique<AudioBridge>();
+    auto& bridge = *bridgeStorage;
     BeatClock clock;
     (void) renderLikeTheApp (bridge, clock, 1.0, 0.0);
     bridge.schedule ({ 0, 69, 100, 1.9, 0.5 });   // 50 ms ago
     CHECK (isSilent (renderLikeTheApp (bridge, clock, 0.5, 2.0)));
     CHECK (bridge.scheduledDroppedCount() == 1);
 
-    AudioBridge once, twice;
+    const auto onceStorage = std::make_unique<AudioBridge>();
+    auto& once = *onceStorage;
+    const auto twiceStorage = std::make_unique<AudioBridge>();
+    auto& twice = *twiceStorage;
     BeatClock a, b;
     once.schedule ({ 0, 69, 100, 1.0, 0.5 });
     twice.schedule ({ 0, 69, 100, 1.0, 0.5 });
