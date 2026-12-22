@@ -35,6 +35,12 @@ add_subdirectory(core/project)
 add_subdirectory(core/agent)
 add_subdirectory(core/analysis)
 add_subdirectory(core/body)
+
+# Camera hand control: Windows, and Linux for the cloud tests (x64 only).
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|x86_64)$")
+    set(AURORA_HAND_VISION ON)
+endif()
+add_subdirectory(core/hand)
 add_subdirectory(apps/mcp-bridge)
 
 if(AURORA_BUILD_APP)

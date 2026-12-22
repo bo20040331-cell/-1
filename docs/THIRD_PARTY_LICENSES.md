@@ -74,6 +74,13 @@ ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）�
 - **JUCE 為何鎖 commit 而非正式版標籤**：Tracktion Engine v3.2.0 以 git submodule 鎖定這個 JUCE commit，並以它測試。使用同一個 commit 可避免兩者 API 不相符。升級 Tracktion Engine 時，JUCE 一併改成新版 Tracktion 所鎖定的 commit。
 - 「隨附版本」表示上游未標示版本號，以 Tracktion Engine `v3.2.0` 標籤內的檔案為準。
 
+## 手勢操作（Windows 版隨程式散布）
+
+| 項目 | 版本 | 授權 | 用途 | 與 AGPL-3.0 相容 |
+|---|---|---|---|---|
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime)（`onnxruntime.dll`，預編譯） | v1.20.1，SHA-256 見 `cmake/AuroraHandVision.cmake` | MIT（所含第三方見 `licenses/onnxruntime-ThirdPartyNotices.txt`） | 在本機執行認手模型；執行時才載入，沒有它 AURORA 仍可啟動 | 是 |
+| [MediaPipe Palm Detection、Handpose 的 ONNX 版](https://github.com/opencv/opencv_zoo)（OpenCV Zoo，`2023feb`） | commit `48b10fa505aeb51fbd127fc60a5c660040e823b7`，SHA-256 同上 | Apache-2.0 | 從相機畫面找出手的 21 個點；內建在 AURORA.exe | 是（Apache-2.0 與 GPLv3／AGPLv3 相容） |
+
 ## 使用者自行下載的模型（不隨程式散布）
 
 | 模型 | 版本 | 授權 | 用途 | 隨程式散布 | 與 AGPL-3.0 相容 |

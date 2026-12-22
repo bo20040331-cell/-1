@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "aurora/hand/SamplePoses.h"
 #include "AppController.h"
 #include "MainComponent.h"
 #include "MainWindow.h"
@@ -1359,6 +1360,75 @@ private:
                 check (controller->applyAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 133.0)
                          && mcpReplies.size() == 2 && mcpReplies[1]["result"]["isError"] == false, "MCP change applied after Apply");
                 check (controller->undoAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "undo MCP change");
+
+                {
+                    // A hand (made up, no camera) works the window: it touches a planet,
+                    // presses a button and pulls a fader.
+                    auto& control = view.getHandControl();
+                    auto& studio = view.getWorkspaces().getAIStudio();
+                    view.showAssistantPopup (false);
+                    view.showHomeScreen (true);
+                    double seconds = 1.0;
+                    const auto handAt = [&] (hand::SampleShape shape, juce::Point<float> at, int frames)
+                    {
+                        for (int i = 0; i < frames; ++i, seconds += 1.0 / 30.0)
+                            control.poseArrived (hand::samplePose (shape, at.x / (float) view.getWidth(), at.y / (float) view.getHeight(), seconds));
+                    };
+                    const auto centreOf = [&view] (juce::Component& c) { return view.getLocalPoint (&c, c.getLocalBounds().toFloat().getCentre()); };
+                    const auto clickOn = [&] (juce::Point<float> at)
+                    {
+                        handAt (hand::SampleShape::open, at, 25);
+                        handAt (hand::SampleShape::pinch, at, 5);
+                        handAt (hand::SampleShape::open, at, 3);
+                    };
+
+                    clickOn (centreOf (home.getResumeButton()));
+                    check (view.isHomeScreenVisible(), "a hand does nothing while hand control is off");
+                    control.setEnabled (true);
+
+#if AURORA_HAND_VISION
+                    {
+                        // The models and their library load and run here; a plain picture holds no hand.
+                        juce::String why;
+                        const auto finder = HandWatcher::createDetector (why);
+                        check (finder != nullptr, "hand models load: " + why);
+                        juce::Image plain (juce::Image::RGB, 640, 480, true, juce::SoftwareImageType());
+                        plain.clear (plain.getBounds(), juce::Colours::grey);
+                        bool any = false;
+                        for (int i = 0; finder != nullptr && i < 5; ++i)
+                            any = any || HandWatcher::look (*finder, plain, 1.0 + i).visible;
+                        check (! any, "no hand in a plain picture");
+                    }
+#endif
+
+                    handAt (hand::SampleShape::open, centreOf (home.getOrb()), 25);
+                    saveShot ("-hand-home");
+                    clickOn (centreOf (*home.getPlanets().front()).translated (0.0f, -20.0f));
+                    check (! view.isHomeScreenVisible() && panel.isVisible(), "the hand touches a planet and it opens");
+
+                    auto& fader = view.getTransportBar().getMasterVolumeSlider();
+                    const auto volume = editSession->getMasterVolumeDb();
+                    const auto undoSteps = document->getCommandBus().getNumUndoSteps();
+                    const auto thumb = view.getLocalPoint (&fader, juce::Point<float> ((float) fader.getPositionOfValue (volume), (float) fader.getHeight() * 0.5f));
+                    handAt (hand::SampleShape::open, thumb, 25);
+                    handAt (hand::SampleShape::fist, thumb, 4);
+                    for (int i = 1; i <= 40; ++i)
+                        handAt (hand::SampleShape::fist, thumb.translated (-2.0f * (float) i, 0.0f), 1);
+                    saveShot ("-hand-drag");
+                    handAt (hand::SampleShape::open, thumb.translated (-80.0f, 0.0f), 3);
+                    check (editSession->getMasterVolumeDb() < volume - 3.0f
+                             && document->getCommandBus().getNumUndoSteps() == undoSteps + 1, "the hand pulls the fader; one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false)
+                             && std::abs (editSession->getMasterVolumeDb() - volume) < 0.01f, "undo the hand's fader");
+
+                    clickOn (centreOf (view.getTransportBar().getHomeButton()));
+                    check (view.isHomeScreenVisible(), "the hand presses the Home button");
+                    control.setEnabled (false);
+                    check (! control.getBubble().isVisible(), "hand control off: no hand");
+                    studio.pickAgent ({});
+                    view.showHomeScreen (false);
+                    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+                }
 
                 mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 3 }, { "method", "tools/call" },
                               { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);

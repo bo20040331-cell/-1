@@ -19,6 +19,8 @@ add_executable(aurora_tests
     analysis/ClipAnalysisStoreTests.cpp)
 target_sources(aurora_tests PRIVATE body/BodyLinkTests.cpp body/DrummerTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::body)
+target_sources(aurora_tests PRIVATE hand/HandGesturesTests.cpp)
+target_link_libraries(aurora_tests PRIVATE aurora::hand)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
