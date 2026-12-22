@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "aurora/jam/LightInstrument.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace aurora::jam
+{
+PitchGuide::Result PitchGuide::update (float height, double time, Key key, VoiceKind kind) noexcept
+{
+    if (! std::isfinite (height) || ! std::isfinite (time))
+        return { (float) note, note };
+    const auto want = (float) lowestNoteOf (kind) + (float) voiceRange * std::clamp (height, 0.0f, 1.0f);
+    if (started && time > last)
+    {
+        const auto dt = (float) std::clamp (time - last, 0.004, 0.2);
+        speed += (std::abs (want - wanted) / dt - speed) * (1.0f - std::exp (-dt / 0.06f));
+    }
+    auto next = key.nearest (want);
+    if (started && key.contains (note) && std::abs ((float) note - want) < std::abs ((float) next - want) + 0.3f)
+        next = note;   // does not flutter between two notes
+    started = true;
+    wanted = want;
+    last = time;
+    note = next;
+    const auto freedom = 0.92f * std::clamp ((speed - 9.0f) / 22.0f, 0.0f, 1.0f);
+    return { (float) note + (want - (float) note) * freedom, note };
+}
+
+//==============================================================================
+void LightInstrument::setOpen (bool shouldBeOpen) noexcept
+{
+    for (auto& h : hands)
+        h.loud.store (0.0f, std::memory_order_relaxed);
+    bandWish.store (0, std::memory_order_relaxed);
+    open.store (shouldBeOpen, std::memory_order_release);
+}
+
+void LightInstrument::setKey (Key k) noexcept
+{
+    tonic.store (((k.tonic % 12) + 12) % 12, std::memory_order_relaxed);
+    minor.store (k.minor, std::memory_order_relaxed);
+}
+
+Key LightInstrument::getKey() const noexcept
+{
+    return { tonic.load (std::memory_order_relaxed), minor.load (std::memory_order_relaxed) };
+}
+
+void LightInstrument::sing (std::size_t hand, PitchGuide::Result p, float bright, float loud) noexcept
+{
+    if (hand >= numHands)
+        return;
+    auto& h = hands[hand];
+    h.pitch.store (p.pitch, std::memory_order_relaxed);
+    h.note.store (p.note, std::memory_order_relaxed);
+    h.bright.store (bright, std::memory_order_relaxed);
+    h.loud.store (loud, std::memory_order_relaxed);
+}
+
+LightInstrument::Shown LightInstrument::getShown() const noexcept
+{
+    Shown s;
+    s.playing = shownPlaying.load (std::memory_order_relaxed);
+    s.step = shownStep.load (std::memory_order_relaxed);
+    s.speaker = shownSpeaker.load (std::memory_order_relaxed);
+    s.spokenNote = shownNote.load (std::memory_order_relaxed);
+    s.loudness = shownLoudness.load (std::memory_order_relaxed);
+    const auto e = shownExchange.load (std::memory_order_relaxed);
+    s.exchange = { (int) ((e >> 8) & 0xff) - 2, (int) (e & 0xff) - 2, (std::uint32_t) (e >> 32) };
+    return s;
+}
+
+void LightInstrument::prepare (double rate)
+{
+    sampleRate = std::isfinite (rate) && rate > 1000.0 ? rate : 48000.0;
+    echo.prepare (sampleRate);
+}
+
+void LightInstrument::render (float* mono, std::size_t count) noexcept
+{
+    if (! open.load (std::memory_order_acquire) && gate < 1.0e-4f)
+    {
+        if (band.isRunning())
+            band.stop();
+        waitForStart = false;
+        shownPlaying.store (false, std::memory_order_relaxed);
+        shownSpeaker.store (nobody, std::memory_order_relaxed);
+        shownLoudness.store (0.0f, std::memory_order_relaxed);
+        return;
+    }
+    while (count > 0)
+    {
+        const auto n = std::min (count, blockSize);
+        renderBlock (mono, n);
+        mono += n;
+        count -= n;
+    }
+}
+
+void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
+{
+    const auto rate = (float) sampleRate;
+    const bool wanted = open.load (std::memory_order_acquire);
+    mine.fill (0.0f);
+    theirs.fill (0.0f);
+
+    band.setKey (getKey());
+    for (std::size_t i = 0; i < numPlayers; ++i)
+        band.setPresent ((Player) i, players[i].load (std::memory_order_relaxed));
+
+    const auto begin = [this] { band.start(); untilStep = 0.03 * sampleRate; };
+    if (const auto wish = bandWish.exchange (0, std::memory_order_acq_rel); wish > 0)
+    {
+        waitForStart = false;
+        if (! band.isRunning())
+            begin();
+    }
+    else if (wish < 0)
+    {
+        waitForStart = true;
+        band.stop();
+        sounds.silence();
+    }
+
+    // The hands. The one that is further to the front of the line is the one they listen to.
+    int note = -1;
+    float loudest = 0.0f;
+    const auto kind = getVoice();
+    for (std::size_t i = 0; i < numHands; ++i)
+    {
+        const auto loud = wanted ? hands[i].loud.load (std::memory_order_relaxed) : 0.0f;
+        voices[i].setKind (kind);
+        voices[i].sing (hands[i].pitch.load (std::memory_order_relaxed), hands[i].bright.load (std::memory_order_relaxed), loud);
+        voices[i].render (mine.data(), count, rate);
+        if (loud > 0.05f && loud > loudest * 1.2f)
+        {
+            loudest = loud;
+            note = hands[i].note.load (std::memory_order_relaxed);
+        }
+    }
+    if (note >= 0)
+    {
+        if (! band.isRunning() && ! waitForStart)
+            begin();
+        band.hear (note, loudest, seconds);
+    }
+
+    // The players: every step on its very sample.
+    std::size_t done = 0;
+    while (done < count)
+    {
+        auto until = count - done;
+        if (band.isRunning())
+        {
+            if (untilStep < 1.0)
+            {
+                const auto list = band.step (seconds + (double) done / sampleRate);
+                for (const auto& s : list.view())
+                    sounds.play (s, rate);
+                untilStep += band.sixteenth() * sampleRate;
+            }
+            until = std::min (until, (std::size_t) std::max (1.0, untilStep));
+            untilStep -= (double) until;
+        }
+        sounds.render (theirs.data() + done, until, rate);
+        done += until;
+    }
+    seconds += (double) count / sampleRate;
+
+    echo.render (mine.data(), theirs.data(), count);
+    const auto step = 1.0f / (0.03f * rate);
+    float square = 0.0f;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        gate = std::clamp (gate + (wanted ? step : -step), 0.0f, 1.0f);
+        const auto v = gate * std::tanh (0.9f * (mine[i] + 0.8f * theirs[i]));   // never louder than full
+        square += v * v;
+        mono[i] += v;
+    }
+
+    loudness += (std::sqrt (square / (float) count) - loudness) * 0.15f;
+    shownLoudness.store (std::min (1.0f, loudness * 3.0f), std::memory_order_relaxed);
+    shownPlaying.store (band.isRunning(), std::memory_order_relaxed);
+    shownStep.store (band.getStep(), std::memory_order_relaxed);
+    shownSpeaker.store (band.getSpeaker(), std::memory_order_relaxed);
+    shownNote.store (band.getSpokenNote(), std::memory_order_relaxed);
+    const auto e = band.getLastExchange();
+    shownExchange.store (((std::uint64_t) e.count << 32) | ((std::uint64_t) (e.from + 2) << 8) | (std::uint64_t) (e.to + 2), std::memory_order_relaxed);
+}
+} // namespace aurora::jam

@@ -7,22 +7,29 @@
 
 namespace aurora::desktop
 {
-/** The user's hand on the screen: a child-sized hand made of soap bubble, after
+/** One hand of the user on the screen: a child-sized hand made of soap bubble, after
     docs/design/HAND_CONTROL.md. Thin and clear in the middle, rainbow light at
-    the edge, perfectly smooth, and it bends with the user's fingers. Lies over
-    the whole window and never takes the mouse. */
+    the edge, perfectly smooth, and it bends with the user's fingers.
+
+    Seen through the user's own eyes, not in a mirror: it reaches in from below,
+    its fingers point into the screen, and it gets smaller as the user reaches
+    further. Lies over the whole window and never takes the mouse. */
 class BubbleHand final : public juce::Component
 {
 public:
     BubbleHand();
 
-    /** @param pointer where the hand points, in this component; @param closed lights the pointer up. */
-    void show (const hand::HandPose&, juce::Point<float> pointer, bool closed);
+    /** @param pointer where the hand points, in this component
+        @param closed lights the pointer up
+        @param nearness 1 is the usual distance from the eyes, less is further away */
+    void show (const hand::HandPose&, juce::Point<float> pointer, bool closed, float nearness = 1.0f);
+    /** The same hand somewhere else, between two looks of the camera. */
+    void moveTo (juce::Point<float> pointer);
     void hide();
 
     /** The hand as a picture, for a hand whose wrist-to-middle-finger length is `size` pixels.
-        `origin` returns where the pose's pointer is in it. */
-    static juce::Image render (const hand::HandPose&, float size, juce::Point<float>& origin);
+        `body` points from the hand towards the user; `origin` returns where the pose's pointer is in it. */
+    static juce::Image render (const hand::HandPose&, float size, juce::Point<float> body, juce::Point<float>& origin);
 
     void paint (juce::Graphics&) override;
 

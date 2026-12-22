@@ -99,11 +99,12 @@ namespace
     the engine's own: JUCE hands it a scratch buffer to fill and adds that to the output. */
 struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
-    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s) : bridge (b), server (s) {}
+    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l) : bridge (b), server (s), light (l) {}
 
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override
     {
+        const juce::ScopedNoDenormals noDenormals;
         const auto rate = sampleRate.load (std::memory_order_relaxed);
         const auto* input = numInputs > 0 ? inputs[0] : nullptr;
         const bool listening = input != nullptr && server.isConnected();   // nobody else may hear the microphone
@@ -117,6 +118,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
             const auto position = clock.advance ((std::size_t) count, rate);
             bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
             drummer.render (preview.data(), (std::size_t) count, streamPosition, rate);
+            light.render (preview.data(), (std::size_t) count);
             streamPosition += (std::uint64_t) count;
 
             for (int channel = 0; channel < numOutputs; ++channel)
@@ -133,6 +135,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
         drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
         drummer.deviceRestarted();
+        light.prepare (device->getCurrentSampleRate());   // the audio is not running yet: this may allocate
     }
     void audioDeviceStopped() override {}
 
@@ -140,6 +143,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
     const body::BodyServer& server;
     body::BeatClock clock;
     body::Drummer drummer;
+    jam::LightInstrument& light;
     std::uint64_t streamPosition = 0;   ///< audio thread; goes on counting when the device restarts
     std::atomic<double> sampleRate { 48000.0 };
     std::array<float, body::AudioBridge::maxBlockSamples> preview {};
@@ -189,7 +193,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         bodyState.store (body::AiState::resting, std::memory_order_relaxed);
     };
     bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
-    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer);
+    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument());
     session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
@@ -199,6 +203,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onNew = [this] { createNewProject(); };
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
+    home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
+    view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
+    view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
     home.onAgent = [this] (const juce::String& id)
     {
         view.showHomeScreen (false);
@@ -2990,10 +2997,11 @@ void AppController::setHandControl (bool on)
    #if AURORA_HAND_VISION
     handCamera.reset();
     view.getHandControl().setEnabled (false);
+    view.getLightView().setCameraOn (false);
     if (on)
     {
         juce::String error;
-        handCamera = HandCamera::open ([this] (const hand::HandPose& pose) { view.getHandControl().poseArrived (pose); }, error);
+        handCamera = HandCamera::open ([this] (const hand::HandPair& hands) { view.getHandControl().posesArrived (hands); }, error);
         if (handCamera == nullptr)
         {
             view.showStatusMessage (error, true);
@@ -3001,6 +3009,7 @@ void AppController::setHandControl (bool on)
             return;
         }
         view.getHandControl().setEnabled (true);
+        view.getLightView().setCameraOn (true);
     }
     view.showStatusMessage (juce::String::fromUTF8 (on ? "手势已打开：手放到相机前。捏一下是点，捏住是拖，张开是放。画面不会存也不会上传。" : "手势和相机已关掉"));
     commandManager.commandStatusChanged();
@@ -3258,7 +3267,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
                          pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
                          importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand, showHome, handControl });
+                         analyseClipsCommand, showHome, handControl, lightInstrument });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -3430,6 +3439,11 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
            #endif
             info.addDefaultKeypress ('h', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
             break;
+        case lightInstrument:
+            info.setInfo ("Light Instrument", "Play in the air with your hands; four players listen and answer", "View", 0);
+            info.setTicked (view.getLightView().isOpen());
+            info.addDefaultKeypress ('l', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+            break;
         case showHome:
             info.setInfo ("Home", "Back to the start screen; the project stays open", "View", 0);
             info.setActive (! view.isHomeScreenVisible());
@@ -3467,6 +3481,15 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool AppController::perform (const InvocationInfo& info)
 {
+    if (info.commandID == lightInstrument)
+    {
+        view.showLightView (! view.getLightView().isOpen());
+        commandManager.commandStatusChanged();
+        return true;
+    }
+    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
+        view.showLightView (false);   // nor behind the light instrument
+
     // Nothing happens behind the start screen: a shortcut that is not about
     // files shows the workspace it works on first.
     if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings
@@ -3624,6 +3647,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
         case 2:
             menu.addCommandItem (&commandManager, showHome);
             menu.addCommandItem (&commandManager, handControl);
+            menu.addCommandItem (&commandManager, lightInstrument);
             menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);

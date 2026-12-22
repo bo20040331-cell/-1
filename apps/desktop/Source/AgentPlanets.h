@@ -20,6 +20,10 @@ struct AgentInfo
     juce::String status;
     bool connected = false;
 
+    /** One of the light instrument's players: they follow rules, no AI lives there. */
+    static constexpr const char* player = "player";
+    bool isPlayer() const { return ai == player; }
+
     bool operator== (const AgentInfo& o) const { return id == o.id && ai == o.ai && name == o.name && status == o.status && connected == o.connected; }
 };
 
@@ -35,6 +39,8 @@ public:
     const AgentInfo& getInfo() const noexcept { return info; }
     void setSelected (bool);
     void setReducedMotion (bool);
+    /** 0..1: its light grows, for one that plays. */
+    void setSounding (float level);
 
     static juce::int64 seedFor (const juce::String& id) { return id.hashCode64(); }
 

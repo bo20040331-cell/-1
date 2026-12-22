@@ -41,7 +41,7 @@ void HandWatcher::newPicture (const juce::Image& image)
     notify();
 }
 
-hand::HandPose HandWatcher::look (hand::HandDetector& finder, const juce::Image& image, double time)
+hand::HandPair HandWatcher::look (hand::HandDetector& finder, const juce::Image& image, double time)
 {
     if (! image.isValid() || image.getFormat() == juce::Image::SingleChannel)
         return finder.find ({}, time);
@@ -67,7 +67,7 @@ void HandWatcher::run()
         const auto seen = look (*detector, image, secondsNow());
         {
             const juce::ScopedLock sl (lock);
-            pose = seen;
+            hands = seen;
         }
         triggerAsyncUpdate();
     }
@@ -75,13 +75,13 @@ void HandWatcher::run()
 
 void HandWatcher::handleAsyncUpdate()
 {
-    hand::HandPose latest;
+    hand::HandPair latest;
     {
         const juce::ScopedLock sl (lock);
-        latest = pose;
+        latest = hands;
     }
-    if (onPose)
-        onPose (latest);
+    if (onHands)
+        onHands (latest);
 }
 
 std::unique_ptr<hand::HandDetector> HandWatcher::createDetector (juce::String& error)
@@ -118,10 +118,10 @@ namespace
     {
     public:
         WindowsCamera (std::unique_ptr<juce::CameraDevice> d, std::unique_ptr<hand::HandDetector> finder,
-                       std::function<void (const hand::HandPose&)> onPose)
+                       std::function<void (const hand::HandPair&)> onHands)
             : watcher (std::move (finder)), device (std::move (d))
         {
-            watcher.onPose = std::move (onPose);
+            watcher.onHands = std::move (onHands);
             lastPicture = secondsNow();
             device->addListener (this);
         }
@@ -149,7 +149,7 @@ namespace
 
 bool HandCamera::isSupported() { return true; }
 
-std::unique_ptr<HandCamera> HandCamera::open (std::function<void (const hand::HandPose&)> onPose, juce::String& error)
+std::unique_ptr<HandCamera> HandCamera::open (std::function<void (const hand::HandPair&)> onHands, juce::String& error)
 {
     if (juce::CameraDevice::getAvailableDevices().isEmpty())
     {
@@ -165,12 +165,12 @@ std::unique_ptr<HandCamera> HandCamera::open (std::function<void (const hand::Ha
         error = juce::String::fromUTF8 ("相机打不开。可能有别的程式正在用，或 Windows 设定里没有允许桌面应用程式使用相机");
         return {};
     }
-    return std::make_unique<WindowsCamera> (std::move (device), std::move (detector), std::move (onPose));
+    return std::make_unique<WindowsCamera> (std::move (device), std::move (detector), std::move (onHands));
 }
 #else
 bool HandCamera::isSupported() { return false; }
 
-std::unique_ptr<HandCamera> HandCamera::open (std::function<void (const hand::HandPose&)>, juce::String& error)
+std::unique_ptr<HandCamera> HandCamera::open (std::function<void (const hand::HandPair&)>, juce::String& error)
 {
     error = juce::String::fromUTF8 ("这个系统还不能用相机操作");
     return {};

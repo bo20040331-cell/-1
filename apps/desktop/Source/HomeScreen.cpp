@@ -55,6 +55,11 @@ void HomeScreen::DockButton::paintButton (juce::Graphics& g, bool highlighted, b
             p.addEllipse (4, 4, 16, 16);
             p.startNewSubPath (12, 8);  p.lineTo (12, 12);  p.lineTo (15, 14);
             break;
+        case Icon::note:
+            p.addEllipse (5, 15, 5, 4);
+            p.addEllipse (14, 13, 5, 4);
+            p.startNewSubPath (10, 17);  p.lineTo (10, 6);  p.lineTo (19, 4);  p.lineTo (19, 15);
+            break;
         case Icon::sliders:
             for (const auto& q : { juce::Point<float> (9, 7), { 15, 12 }, { 8, 17 } })
             {
@@ -82,7 +87,8 @@ juce::String HomeScreen::greetingFor (int hour)
 
 HomeScreen::HomeScreen()
     : newButton (zh ("新建"), DockButton::Icon::add), openButton (zh ("打开"), DockButton::Icon::folder),
-      recentButton (zh ("接着做"), DockButton::Icon::clock), settingsButton (zh ("设置"), DockButton::Icon::sliders)
+      recentButton (zh ("接着做"), DockButton::Icon::clock), lightButton (zh ("光琴"), DockButton::Icon::note),
+      settingsButton (zh ("设置"), DockButton::Icon::sliders)
 {
     setOpaque (true);
 
@@ -103,8 +109,9 @@ HomeScreen::HomeScreen()
     newButton.onClick = [this] { if (onNew) onNew(); };
     openButton.onClick = [this] { if (onOpen) onOpen(); };
     recentButton.onClick = [this] { showRecentMenu(); };
+    lightButton.onClick = [this] { if (onLight) onLight(); };
     settingsButton.onClick = [this] { if (onSettings) onSettings(); };
-    for (auto* b : { &newButton, &openButton, &recentButton, &settingsButton })
+    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &settingsButton })
         addAndMakeVisible (b);
 
     resumeButton.setColour (juce::TextButton::buttonColourId, theme::button);
@@ -242,9 +249,9 @@ void HomeScreen::resized()
     resumeButton.setBounds (16, 44, 120, 36);
 
     dock = juce::Rectangle<int> (juce::jmin (720, w), 88).withPosition ((w - juce::jmin (720, w)) / 2, h - 88);
-    const auto each = juce::jmin (110, dock.getWidth() / 4);
-    auto row = dock.withSizeKeepingCentre (each * 4, 76);
-    for (auto* b : { &newButton, &openButton, &recentButton, &settingsButton })
+    const auto each = juce::jmin (110, dock.getWidth() / 5);
+    auto row = dock.withSizeKeepingCentre (each * 5, 76);
+    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &settingsButton })
         b->setBounds (row.removeFromLeft (each));
 
     placePlanets();

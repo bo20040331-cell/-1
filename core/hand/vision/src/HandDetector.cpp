@@ -25,8 +25,10 @@ namespace
 {
     constexpr float pi = std::numbers::pi_v<float>;
     constexpr int palmInput = 192, handInput = 224, numAnchors = 2016, palmValues = 18;
-    constexpr float palmThreshold = 0.5f, handThreshold = 0.5f;
-    constexpr double searchEverySeconds = 0.08;   // without a hand, looking for one need not be quick
+    constexpr float palmThreshold = 0.5f;
+    constexpr float keepThreshold = 0.4f, newThreshold = 0.5f, secondThreshold = 0.65f;   // a hand once seen is believed sooner than a second one
+    constexpr double searchEverySeconds = 0.08, searchSecondEverySeconds = 0.5;           // a palm search costs as much as two looks
+    constexpr int keepLookingPictures = 12;
 
     /** A turned square in the picture, in pixels. */
     struct Region { float x, y, size, angle; };
@@ -84,46 +86,59 @@ namespace
                             anchors[i++] = { ((float) x + 0.5f) / (float) cells, ((float) y + 0.5f) / (float) cells };
         }
 
-        HandPose find (const Picture& picture, double time) override
+        HandPair find (const Picture& picture, double time) override
         {
-            HandPose pose;
-            pose.time = time;
+            HandPair poses;
+            for (auto& p : poses)
+                p.time = time;
             if (picture.pixels == nullptr || picture.width < 32 || picture.height < 32)
-                return pose;
-            pose.aspect = (float) picture.width / (float) picture.height;
+                return poses;
+            for (auto& p : poses)
+                p.aspect = (float) picture.width / (float) picture.height;
 
             try
             {
-                if (! region)
+                // Those already seen. A hand half out of the picture, or blurred by a quick
+                // move, is lost for a moment now and then: look on where it was heading.
+                for (std::size_t i = 0; i < tracks.size(); ++i)
                 {
-                    if (time >= lastSearch && time - lastSearch < searchEverySeconds)
-                        return pose;
+                    auto& t = tracks[i];
+                    if (! t.region)
+                        continue;
+                    auto where = *t.region;
+                    where.x += t.drift.x;
+                    where.y += t.drift.y;
+                    if (t.missed > 0)
+                        where.size *= 1.2f;
+                    if (look (picture, i, where, keepThreshold, poses))
+                        continue;
+                    if (t.missed < 2)
+                    {
+                        t.region->x += t.drift.x;
+                        t.region->y += t.drift.y;
+                    }
+                    else
+                        t.drift = {};
+                    if (++t.missed > keepLookingPictures)
+                        t = {};
+                }
+
+                const auto seen = std::count_if (poses.begin(), poses.end(), [] (const HandPose& p) { return p.visible; });
+                const bool waiting = std::any_of (tracks.begin(), tracks.end(), [] (const Track& t) { return t.region && t.missed > 0; });
+                const auto every = seen == 0 || waiting ? searchEverySeconds : searchSecondEverySeconds;
+                if (seen < 2 && (time < lastSearch || time - lastSearch >= every))
+                {
                     lastSearch = time;
-                    region = findPalm (picture);
+                    const auto count = findPalms (picture);
+                    for (std::size_t c = 0; c < count; ++c)
+                        takeOver (picture, candidates[c], poses);
                 }
-                if (! region)
-                    return pose;
-
-                std::array<Point, HandPose::numPoints> points;
-                if (! readHand (picture, *region, points))
-                {
-                    region.reset();
-                    return pose;
-                }
-                region = around (points);
-                if (! (region->size > 12.0f && region->size < 8.0f * (float) std::max (picture.width, picture.height)))
-                    region.reset();
-
-                const auto h = (float) picture.height;
-                for (std::size_t i = 0; i < points.size(); ++i)
-                    pose.points[i] = { ((float) picture.width - points[i].x) / h, points[i].y / h };
-                pose.visible = pose.isValid();
             }
             catch (const Ort::Exception&)
             {
-                region.reset();   // this picture is lost; the next one starts afresh
+                tracks = {};   // this picture is lost; the next one starts afresh
             }
-            return pose;
+            return poses;
         }
 
     private:
@@ -163,7 +178,79 @@ namespace
             return session.Run (Ort::RunOptions { nullptr }, &name, &tensor, 1, outputs.data(), outputs.size());
         }
 
-        std::optional<Region> findPalm (const Picture& p)
+        struct Track
+        {
+            std::optional<Region> region;
+            Point drift;          ///< how far it went from picture to picture
+            int missed = 0;
+        };
+
+        static float distance (const Region& a, const Region& b) { return std::hypot (a.x - b.x, a.y - b.y); }
+
+        /** Reads a hand inside the region and remembers where to look next. False: no hand, or the other one again. */
+        bool look (const Picture& picture, std::size_t place, const Region& where, float sure, HandPair& poses)
+        {
+            std::array<Point, HandPose::numPoints> points;
+            if (! readHand (picture, where, sure, points))
+                return false;
+            const auto next = around (points);
+            if (! (next.size > 12.0f && next.size < 6.0f * (float) std::max (picture.width, picture.height)))
+                return false;
+            for (std::size_t o = 0; o < tracks.size(); ++o)
+                if (o != place && poses[o].visible && distance (*tracks[o].region, next) < 0.35f * std::min (tracks[o].region->size, next.size))
+                    return false;
+
+            auto& pose = poses[place];
+            const auto h = (float) picture.height;
+            for (std::size_t i = 0; i < points.size(); ++i)
+                pose.points[i] = { ((float) picture.width - points[i].x) / h, points[i].y / h };
+            pose.visible = true;
+            if (! pose.isValid())
+            {
+                pose.visible = false;
+                return false;
+            }
+
+            auto& t = tracks[place];
+            if (t.region)
+            {
+                const auto limit = t.region->size * 0.5f;
+                t.drift = { 0.7f * std::clamp (next.x - t.region->x, -limit, limit), 0.7f * std::clamp (next.y - t.region->y, -limit, limit) };
+            }
+            t.region = next;
+            t.missed = 0;
+            return true;
+        }
+
+        /** A palm was found: the hand that was lost there comes back, else it is a new one. */
+        void takeOver (const Picture& picture, const Region& palmRegion, HandPair& poses)
+        {
+            for (std::size_t i = 0; i < tracks.size(); ++i)
+                if (poses[i].visible && distance (*tracks[i].region, palmRegion) < 0.5f * std::max (tracks[i].region->size, palmRegion.size))
+                    return;   // that one is known
+
+            std::size_t place = tracks.size();
+            for (std::size_t i = 0; i < tracks.size() && place == tracks.size(); ++i)
+                if (! poses[i].visible && tracks[i].region && distance (*tracks[i].region, palmRegion) < tracks[i].region->size)
+                    place = i;
+            for (std::size_t i = 0; i < tracks.size() && place == tracks.size(); ++i)
+                if (! poses[i].visible && ! tracks[i].region)
+                    place = i;
+            for (std::size_t i = 0; i < tracks.size() && place == tracks.size(); ++i)
+                if (! poses[i].visible)
+                    place = i;
+            if (place == tracks.size())
+                return;
+
+            const bool second = poses[1 - place].visible && ! tracks[place].region;
+            const auto before = tracks[place];
+            tracks[place] = {};
+            if (! look (picture, place, palmRegion, second ? secondThreshold : newThreshold, poses))
+                tracks[place] = before;
+        }
+
+        /** The best palms in the whole picture, each in a place of its own. @return how many of `candidates` are filled */
+        std::size_t findPalms (const Picture& p)
         {
             const Region whole { (float) p.width * 0.5f, (float) p.height * 0.5f, (float) std::max (p.width, p.height), 0.0f };
             cut (p, whole, palmInput);
@@ -173,34 +260,52 @@ namespace
             const auto* scores = results[1].GetTensorData<float>();
             if (results[0].GetTensorTypeAndShapeInfo().GetElementCount() != (std::size_t) numAnchors * palmValues
                 || results[1].GetTensorTypeAndShapeInfo().GetElementCount() != (std::size_t) numAnchors)
-                return {};
+                return 0;
 
-            const auto best = (std::size_t) (std::max_element (scores, scores + numAnchors) - scores);
-            if (! (1.0f / (1.0f + std::exp (-scores[best])) >= palmThreshold))
-                return {};
-
-            const auto* box = boxes + best * palmValues;
             const auto scale = whole.size / (float) palmInput;
-            const auto inPicture = [&] (float x, float y)
+            std::size_t count = 0;
+            std::array<Point, 4> centres;
+            std::array<float, 4> sizes {};
+            std::array<bool, numAnchors> used {};
+            while (count < candidates.size())
             {
-                return Point { (x + anchors[best].x * (float) palmInput) * scale + whole.x - whole.size * 0.5f,
-                               (y + anchors[best].y * (float) palmInput) * scale + whole.y - whole.size * 0.5f };
-            };
-            const auto centre = inPicture (box[0], box[1]);
-            const auto wrist = inPicture (box[4], box[5]), finger = inPicture (box[8], box[9]);
-            const auto size = std::max (box[2], box[3]) * scale;
-            const auto angle = uprightAngle (wrist, finger);
-            // From the palm to the whole hand: up by half, and larger.
-            return Region { centre.x + 0.5f * size * std::sin (angle), centre.y - 0.5f * size * std::cos (angle), size * 2.6f, angle };
+                std::size_t best = numAnchors;
+                for (std::size_t i = 0; i < numAnchors; ++i)
+                    if (! used[i] && (best == numAnchors || scores[i] > scores[best]))
+                        best = i;
+                if (best == numAnchors || ! (1.0f / (1.0f + std::exp (-scores[best])) >= palmThreshold))
+                    break;
+                used[best] = true;
+
+                const auto* box = boxes + best * palmValues;
+                const auto inPicture = [&] (float x, float y)
+                {
+                    return Point { (x + anchors[best].x * (float) palmInput) * scale + whole.x - whole.size * 0.5f,
+                                   (y + anchors[best].y * (float) palmInput) * scale + whole.y - whole.size * 0.5f };
+                };
+                const auto centre = inPicture (box[0], box[1]);
+                const auto size = std::max (box[2], box[3]) * scale;
+                bool known = false;
+                for (std::size_t c = 0; c < count; ++c)
+                    known = known || (centres[c] - centre).length() < 0.6f * std::max (sizes[c], size);
+                if (known)
+                    continue;
+                centres[count] = centre;
+                sizes[count] = size;
+                const auto angle = uprightAngle (inPicture (box[4], box[5]), inPicture (box[8], box[9]));
+                // From the palm to the whole hand: up by half, and larger.
+                candidates[count++] = { centre.x + 0.5f * size * std::sin (angle), centre.y - 0.5f * size * std::cos (angle), size * 2.6f, angle };
+            }
+            return count;
         }
 
-        bool readHand (const Picture& p, const Region& r, std::array<Point, HandPose::numPoints>& points)
+        bool readHand (const Picture& p, const Region& r, float sure, std::array<Point, HandPose::numPoints>& points)
         {
             cut (p, r, handInput);
             constexpr std::array<const char*, 2> names { "Identity", "Identity_1" };
             const auto results = run (hand, handInput, names);
             if (results[0].GetTensorTypeAndShapeInfo().GetElementCount() != points.size() * 3
-                || ! (results[1].GetTensorData<float>()[0] >= handThreshold))
+                || ! (results[1].GetTensorData<float>()[0] >= sure))
                 return false;
 
             const auto* values = results[0].GetTensorData<float>();
@@ -236,7 +341,8 @@ namespace
         Ort::Session palm { nullptr }, hand { nullptr };
         std::array<Point, numAnchors> anchors {};
         std::vector<float> input;
-        std::optional<Region> region;
+        std::array<Track, 2> tracks;
+        std::array<Region, 4> candidates {};
         double lastSearch = -1.0;
     };
 }

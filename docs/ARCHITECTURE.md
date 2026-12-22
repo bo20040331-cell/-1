@@ -54,6 +54,10 @@ aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP 
 
 aurora_body (core/body)                 訊框、節拍時鐘、排程、試聽、跟拍鼓手（純 C++；大腦介面在 BeatSource.h）；aurora_body_server 是只綁 127.0.0.1 的連線，AppController 擁有它。見 docs/BODY_LINK.md。
 
+aurora_hand (core/hand)                 手的形狀 → 游標、按、拖（純 C++）；aurora_hand_vision 在相機畫面裡認最多兩隻手（見 HAND_CONTROL.md）
+
+aurora_jam (core/jam)                   光琴：會聽、會接話的四個樂手與聲音合成（純 C++，不綁平台；見 LIGHT_INSTRUMENT.md）
+
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
 ├── ProjectCommands                     SetTempo／SetTimeSignature／RenameProject

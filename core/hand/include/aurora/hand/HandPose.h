@@ -32,10 +32,12 @@ struct HandPose
     /** Wrist to the base of the middle finger: does not change when fingers bend. */
     float size() const { return (points[9] - points[0]).length(); }
 
-    /** Where the hand points at: in front of the palm, about where thumb and
-        index finger meet. Made only from points that stay put when the fingers
-        bend, so closing the hand does not move it. */
-    Point pointer() const { return points[0] + ((points[5] + points[9]) * 0.5f - points[0]) * 1.55f; }
+    /** Where the hand points at: the middle of the palm. Made only from points that
+        stay put when the fingers bend, so closing the hand does not move it. */
+    Point pointer() const
+    {
+        return points[0] + ((points[5] + points[9] + points[13] + points[17]) * 0.25f - points[0]) * 0.66f;
+    }
 
     bool isValid() const
     {

@@ -7,8 +7,8 @@ namespace aurora::hand
 {
 enum class SampleShape { open, pinch, fist };
 
-/** A made-up right hand for tests and the smoke test (no camera): its pointer is
-    at (x, y) across the window. */
+/** A made-up right hand for tests and the smoke test (no camera): when it is first
+    seen its pointer is at (x, y) across the window. */
 inline HandPose samplePose (SampleShape shape, float x, float y, double time, float size = 0.2f)
 {
     // Wrist at the origin, middle finger base at (0, -1).

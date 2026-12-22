@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "aurora/jam/Harmony.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+namespace aurora::jam
+{
+/** Who plays. The first two keep time, the last three can also speak up. */
+enum class Player : int { drums, bass, piano, strings };
+inline constexpr std::size_t numPlayers = 4;
+inline constexpr int nobody = -2, you = -1;     ///< besides 0..3 in Exchange
+
+/** A phrase in sixteenth notes from its beginning. Fixed size: it lives on the audio thread. */
+struct Phrase
+{
+    struct Note { int pitch = 60, at = 0, length = 2; };
+    static constexpr std::size_t capacity = 24;
+
+    std::array<Note, capacity> notes {};
+    std::size_t count = 0;
+
+    void add (Note n) noexcept              { if (count < capacity) notes[count++] = n; }
+    std::span<const Note> view() const noexcept { return { notes.data(), count }; }
+    bool empty() const noexcept             { return count == 0; }
+};
+
+/** Something to sound now. */
+struct Sound
+{
+    enum class Kind : int { kick, snare, hat, bass, piano, pad, soloBass, soloPiano, soloStrings };
+    Kind kind = Kind::kick;
+    int pitch = 0;
+    float seconds = 0.1f, level = 0.0f;
+};
+
+/** Collects the sounds of one step. */
+class SoundList
+{
+public:
+    static constexpr std::size_t capacity = 24;
+    void add (Sound s) noexcept                 { if (count < capacity) sounds[count++] = s; }
+    std::span<const Sound> view() const noexcept { return { sounds.data(), count }; }
+private:
+    std::array<Sound, capacity> sounds {};
+    std::size_t count = 0;
+};
+
+/** Four players who listen, by rules and not (yet) with a model.
+
+    While you play they hear which notes you use, choose the chord that fits and
+    stay behind you. When you pause, one of them takes your phrase, changes it and
+    gives it back; another may answer him; then they leave room for you. Start
+    again and they make way at once.
+
+    Audio thread only. No allocation, no locks, no clock: time comes in as seconds. */
+class Players
+{
+public:
+    explicit Players (std::uint32_t seed = 20261223) : random (seed == 0 ? 1u : seed) {}
+
+    void setKey (Key k) noexcept                        { key = k; }
+    void setPresent (Player p, bool present) noexcept;
+    bool isPresent (Player p) const noexcept            { return present[(std::size_t) p]; }
+    void setBpm (double) noexcept;
+    double getBpm() const noexcept                      { return bpm; }
+    double sixteenth() const noexcept                   { return 15.0 / bpm; }
+
+    void start() noexcept;
+    void stop() noexcept;
+    bool isRunning() const noexcept                     { return running; }
+
+    /** What you play at this moment; call it regularly while a note of yours sounds.
+        @param loudness 0..1 */
+    void hear (int note, float loudness, double now) noexcept;
+
+    /** The next sixteenth note. @return what sounds on it */
+    SoundList step (double now) noexcept;
+
+    int getStep() const noexcept                        { return position; }
+
+    /** Who is answering at the moment, or nobody. */
+    int getSpeaker() const noexcept                     { return speaking ? speaker : nobody; }
+    int getSpokenNote() const noexcept                  { return speaking ? spokenNote : 0; }
+    int getDegree() const noexcept                      { return degree; }
+    float getEnergy() const noexcept                    { return energy; }
+
+    /** The last time somebody turned to somebody. count goes up with each. */
+    struct Exchange { int from = nobody, to = nobody; std::uint32_t count = 0; };
+    Exchange getLastExchange() const noexcept           { return exchange; }
+
+    const Phrase& getLastPhrase() const noexcept        { return said; }
+
+    /** A phrase given back: same rhythm and outline, but turned over, moved or
+        decorated, in the player's own range, ending on a note of the chord. */
+    Phrase reply (const Phrase&, Player who) noexcept;
+
+    static constexpr double pauseSeconds = 0.45;        ///< this quiet, and somebody answers
+    static constexpr double restAfterSeconds = 45.0;    ///< nobody listens any more: they stop
+
+private:
+    struct Heard { int pitch = 60; double start = 0.0, length = 0.0; };
+
+    int chooseChord (int bar) noexcept;
+    Phrase yourPhrase() const noexcept;
+    void converse (double now) noexcept;
+    void speak (int to, const Phrase&) noexcept;
+    float chance() noexcept;
+    int oneOf (int n) noexcept                          { return (int) (chance() * (float) n) % n; }
+
+    Key key;
+    std::array<bool, numPlayers> present { true, true, true, true };
+    double bpm = 92.0;
+    bool running = false;
+    int position = 0;
+
+    // Their ears.
+    std::array<Heard, 24> heard {};
+    std::size_t heardCount = 0;
+    std::array<float, 12> weights {};
+    bool singing = false;
+    double lastHeard = -100.0;
+    float energy = 0.5f;
+    int degree = 1;
+
+    // Their conversation.
+    bool speaking = false, everSaid = false;
+    int speaker = nobody, turn = 0, answers = 0, room = 0, spokenFrom = 0, spokenEnd = 0, spokenNote = 0;
+    Phrase line, said;
+    Exchange exchange;
+
+    std::uint32_t random;
+};
+} // namespace aurora::jam
