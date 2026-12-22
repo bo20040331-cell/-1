@@ -1386,6 +1386,21 @@ private:
                     check (view.isHomeScreenVisible(), "a hand does nothing while hand control is off");
                     control.setEnabled (true);
 
+#if AURORA_HAND_VISION
+                    {
+                        // The models and their library load and run here; a plain picture holds no hand.
+                        juce::String why;
+                        const auto finder = HandWatcher::createDetector (why);
+                        check (finder != nullptr, "hand models load: " + why);
+                        juce::Image plain (juce::Image::RGB, 640, 480, true, juce::SoftwareImageType());
+                        plain.clear (plain.getBounds(), juce::Colours::grey);
+                        bool any = false;
+                        for (int i = 0; finder != nullptr && i < 5; ++i)
+                            any = any || HandWatcher::look (*finder, plain, 1.0 + i).visible;
+                        check (! any, "no hand in a plain picture");
+                    }
+#endif
+
                     handAt (hand::SampleShape::open, centreOf (home.getOrb()), 25);
                     saveShot ("-hand-home");
                     clickOn (centreOf (*home.getPlanets().front()).translated (0.0f, -20.0f));

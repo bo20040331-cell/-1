@@ -6,6 +6,9 @@
 #include "ClipAnalyser.h"
 #include "MainComponent.h"
 #include "PlanetList.h"
+#if AURORA_HAND_VISION
+ #include "HandCamera.h"
+#endif
 
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/CloudModel.h"
@@ -83,7 +86,8 @@ public:
         importMidiCommand,
         exportMidiCommand,
         analyseClipsCommand,
-        showHome
+        showHome,
+        handControl
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -112,6 +116,9 @@ public:
     /** Back to the start screen; the project stays open. Playback pauses, and a
         recording has to be stopped first. */
     void goHome();
+
+    /** Turns the camera and the hand on or off. Off at every start. */
+    void setHandControl (bool);
 
     /** Shows which AIs are connected (the planets in AI Studio and on the start screen). */
     void refreshAgents();
@@ -463,6 +470,9 @@ private:
     bool cloudSettingsPersist = false;
     PlanetList planets;
     void savePlanets();
+   #if AURORA_HAND_VISION
+    std::unique_ptr<HandCamera> handCamera;
+   #endif
     void planetsChanged();
     void stopThinking();
     std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it

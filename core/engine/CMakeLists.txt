@@ -44,6 +44,7 @@ target_compile_definitions(aurora_engine
     PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        JUCE_USE_CAMERA=$<BOOL:${WIN32}>   # hand control (docs/HAND_CONTROL.md); off until the user turns it on
         JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_STRICT_REFCOUNTEDPOINTER=1
         JUCE_MODAL_LOOPS_PERMITTED=0
@@ -65,7 +66,8 @@ target_link_libraries(aurora_engine
         juce::juce_audio_devices
         juce::juce_audio_processors
         juce::juce_audio_utils
-        juce::juce_gui_extra)
+        juce::juce_gui_extra
+        juce::juce_video)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Tracktion Engine needs libatomic on Linux (cloud dev check only).

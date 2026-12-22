@@ -27,7 +27,7 @@ public:
     static float openness (const HandPose&);
 
     static constexpr float closeBelow = 0.30f, openAbove = 0.45f;   ///< apart, so that it does not flutter
-    static constexpr int framesToClose = 2;                         ///< one odd frame is not a click
+    static constexpr int framesToClose = 3;                         ///< a tenth of a second: odd frames are not a click
     static constexpr double lostAfterSeconds = 0.3;
     static constexpr float edge = 0.15f;     ///< the picture's border, unused: the hand need not leave the view
     static constexpr float stillRadius = 0.012f;   ///< a press that moves less is a click, not a drag

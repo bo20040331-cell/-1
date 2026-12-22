@@ -70,4 +70,6 @@ jobs:
           path: |
             build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe
             build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/aurora-mcp.exe
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/onnxruntime.dll
+            build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/licenses/
           retention-days: 14

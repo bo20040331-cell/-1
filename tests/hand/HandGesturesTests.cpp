@@ -117,3 +117,18 @@ TEST_CASE ("Hand: works near and far from the camera", "[hand]")
         CHECK (HandGestures::openness (samplePose (SampleShape::fist, 0.5f, 0.5f, 0, size)) < HandGestures::closeBelow);
     }
 }
+
+TEST_CASE ("Hand: leaning towards the camera is not a fist", "[hand]")
+{
+    // Seen from the front, a leaning open hand is squeezed along its fingers.
+    auto p = samplePose (SampleShape::open, 0.5f, 0.5f, 0.0);
+    const auto wrist = p.points[0];
+    for (std::size_t i = 1; i < p.points.size(); ++i)
+    {
+        const bool finger = i >= 5;
+        const auto base = finger ? p.points[5 + (i - 5) / 4 * 4] : wrist;
+        if (finger && (i - 5) % 4 != 0)
+            p.points[i] = base + (p.points[i] - base) * 0.3f;
+    }
+    CHECK (HandGestures::openness (p) > HandGestures::openAbove);
+}

@@ -456,6 +456,9 @@ private:
 AppController::~AppController()
 {
     *alive = false;
+   #if AURORA_HAND_VISION
+    handCamera.reset();
+   #endif
     pluginScan.reset();   // stops a running scan first
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
@@ -2789,6 +2792,13 @@ void AppController::timerCallback()
         lastPluginWindowCheckMs = now;
         capturePluginWindowEdits();
         refreshAgents();
+       #if AURORA_HAND_VISION
+        if (handCamera != nullptr && handCamera->getSilence() > 5.0)
+        {
+            setHandControl (false);
+            view.showStatusMessage (juce::String::fromUTF8 ("相机没有画面，手势已关掉"), true);
+        }
+       #endif
     }
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
     {
@@ -2973,6 +2983,30 @@ juce::String AppController::createPlanet()
     planetsChanged();
     view.getWorkspaces().getAIStudio().pickAgent (id);
     return id;
+}
+
+void AppController::setHandControl (bool on)
+{
+   #if AURORA_HAND_VISION
+    handCamera.reset();
+    view.getHandControl().setEnabled (false);
+    if (on)
+    {
+        juce::String error;
+        handCamera = HandCamera::open ([this] (const hand::HandPose& pose) { view.getHandControl().poseArrived (pose); }, error);
+        if (handCamera == nullptr)
+        {
+            view.showStatusMessage (error, true);
+            commandManager.commandStatusChanged();
+            return;
+        }
+        view.getHandControl().setEnabled (true);
+    }
+    view.showStatusMessage (juce::String::fromUTF8 (on ? "手势已打开：手放到相机前。捏一下是点，捏住是拖，张开是放。画面不会存也不会上传。" : "手势和相机已关掉"));
+    commandManager.commandStatusChanged();
+   #else
+    juce::ignoreUnused (on);
+   #endif
 }
 
 void AppController::goHome()
@@ -3224,7 +3258,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
                          pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
                          importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand, showHome });
+                         analyseClipsCommand, showHome, handControl });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -3386,6 +3420,16 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
             break;
+        case handControl:
+            info.setInfo ("Hand Control (Camera, Experimental)", "Work AURORA with your hand in front of the camera", "View", 0);
+            info.setTicked (view.getHandControl().isEnabled());
+           #if AURORA_HAND_VISION
+            info.setActive (HandCamera::isSupported());
+           #else
+            info.setActive (false);
+           #endif
+            info.addDefaultKeypress ('h', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+            break;
         case showHome:
             info.setInfo ("Home", "Back to the start screen; the project stays open", "View", 0);
             info.setActive (! view.isHomeScreenVisible());
@@ -3426,12 +3470,23 @@ bool AppController::perform (const InvocationInfo& info)
     // Nothing happens behind the start screen: a shortcut that is not about
     // files shows the workspace it works on first.
     if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings
-        && info.commandID != showHome)
+        && info.commandID != showHome && info.commandID != handControl)
         view.showHomeScreen (false);
 
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
     if (info.commandID == showHome)      { goHome(); return true; }
+    if (info.commandID == handControl)
+    {
+        // Later, not now: it may be the hand itself that chose this, and then the
+        // camera is still busy reporting that very hand.
+        juce::MessageManager::callAsync ([this, stillThere = std::weak_ptr<bool> (alive)]
+        {
+            if (! stillThere.expired())
+                setHandControl (! view.getHandControl().isEnabled());
+        });
+        return true;
+    }
     if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
@@ -3568,6 +3623,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             break;
         case 2:
             menu.addCommandItem (&commandManager, showHome);
+            menu.addCommandItem (&commandManager, handControl);
             menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);

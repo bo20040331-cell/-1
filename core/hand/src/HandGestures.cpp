@@ -11,11 +11,14 @@ float HandGestures::openness (const HandPose& p)
     const auto size = std::max (0.01f, p.size());
     const auto pinch = (p.points[4] - p.points[8]).length() / size;
 
-    // A fist: every fingertip is nearer to the wrist than an open one can be.
-    float reach = 0.0f;
+    // A fist: every fingertip is folded back past its own middle joint. Compared
+    // with that joint, not with the hand's size: a hand that leans towards the
+    // camera looks short, but its fingers are still straight.
+    float straightest = 0.0f;
     for (const std::size_t tip : { std::size_t { 8 }, std::size_t { 12 }, std::size_t { 16 }, std::size_t { 20 } })
-        reach = std::max (reach, (p.points[tip] - p.points[0]).length() / size);
-    const auto fist = (reach - 1.0f) * 0.9f;   // about 1.1 curled, 1.9 straight
+        straightest = std::max (straightest, (p.points[tip] - p.points[0]).length()
+                                               / std::max (0.001f, (p.points[tip - 2] - p.points[0]).length()));
+    const auto fist = (straightest - 0.61f) * 0.88f;   // 0.3 at 0.95, 0.45 at 1.12
     return std::max (0.0f, std::min (pinch, fist));
 }
 
