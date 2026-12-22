@@ -53,6 +53,7 @@ target_link_libraries(AuroraDesktop
         aurora::foundation
         aurora::project
         aurora::analysis
+        aurora::body
         aurora::engine
         aurora::agent_daw
     PUBLIC

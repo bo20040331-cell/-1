@@ -11,6 +11,7 @@
  #include "aurora/agent/LocalLlmPlanner.h"
 #endif
 #include "aurora/agent/RuleBasedIntentParser.h"
+#include "aurora/engine/EngineHost.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/AutomationCommands.h"
@@ -87,10 +88,75 @@ namespace
 }
 
 //==============================================================================
-AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
-                              project::Autosave* autosaveSlot, bool autoApprove)
-    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), playtestAutoApprove (autoApprove)
+struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
+    explicit BodyAudioCallback (body::AudioBridge& b) : bridge (b) {}
+    body::AudioBridge& bridge;
+    std::atomic<double> beat { 0.0 }, bpm { 120.0 };
+    std::atomic<double> sampleRate { 48000.0 };
+    std::atomic<bool> playing { false };
+    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs,
+        int numOutputs, int samples, const juce::AudioIODeviceCallbackContext&) override
+    {
+        if (numInputs > 0 && inputs[0] != nullptr)
+            bridge.pushMicrophone (inputs[0], (std::size_t) samples);
+        if (numOutputs <= 0 || outputs == nullptr || outputs[0] == nullptr) return;
+        float preview[body::AudioBridge::maxBlockSamples];
+        const auto n = (std::size_t) juce::jmin (samples, (int) body::AudioBridge::maxBlockSamples);
+        bridge.renderPreview (preview, n, sampleRate.load (std::memory_order_relaxed), beat.load (std::memory_order_relaxed),
+                              bpm.load (std::memory_order_relaxed), playing.load (std::memory_order_relaxed));
+        for (int channel = 0; channel < numOutputs; ++channel)
+            if (outputs[channel] != nullptr)
+                for (std::size_t i = 0; i < n; ++i) outputs[channel][i] += preview[i];
+    }
+    void audioDeviceAboutToStart (juce::AudioIODevice* device) override
+    { if (device != nullptr) sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed); }
+    void audioDeviceStopped() override {}
+};
+
+struct AppController::BodyMicSender final : juce::Thread
+{
+    BodyMicSender (body::AudioBridge& b, body::BodyServer& s, BodyAudioCallback& c)
+        : juce::Thread ("AURORA BodyLink microphone"), bridge (b), server (s), callback (c) { startThread(); }
+    ~BodyMicSender() override { stopThread (2000); }
+    void run() override
+    {
+        body::AudioBridge::AudioBlock block;
+        while (! threadShouldExit())
+        {
+            if (bridge.popMicrophone (block))
+            {
+                body::Microphone message;
+                message.sampleRate = (std::uint32_t) callback.sampleRate.load (std::memory_order_relaxed);
+                message.samples.assign (block.samples.begin(), block.samples.begin() + block.count);
+                (void) server.sendMicrophone (message);
+            }
+            else wait (5);
+        }
+    }
+    body::AudioBridge& bridge;
+    body::BodyServer& server;
+    BodyAudioCallback& callback;
+};
+
+AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
+                              project::Autosave* autosaveSlot, bool autoApprove, engine::EngineHost* host)
+    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), engineHost (host), playtestAutoApprove (autoApprove)
+{
+    audioBridge = std::make_unique<body::AudioBridge>();
+    body::BodyServer::Callbacks bodyCallbacks;
+    bodyCallbacks.scheduledNote = [this] (const body::ScheduledNote& note) { audioBridge->schedule (note); };
+    bodyCallbacks.cancelFuture = [this] (const body::CancelFuture&) { audioBridge->transportChanged(); };
+    bodyCallbacks.state = [this] (const body::State& s) { bodyState.store (s.value, std::memory_order_relaxed); };
+    bodyCallbacks.disconnected = [this] { audioBridge->disconnected(); bodyState.store (body::AiState::resting, std::memory_order_relaxed); };
+    bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
+    if (engineHost != nullptr)
+    {
+        bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge);
+        engineHost->getAudioDeviceManager().addAudioCallback (bodyAudio.get());
+        bodyServer->start();
+        bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
+    }
     view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
     {
         juce::PropertiesFile settings (recentOptions()); juce::StringArray paths;
@@ -338,6 +404,11 @@ AppController::~AppController()
     aiWorker.removeAllJobs (true, 60000);        // a model answer in progress stops at the next token
     if (mcpSocket != nullptr)
         mcpSocket->stop();   // no MCP message arrives after this
+    bodyMicSender.reset();
+    if (bodyServer != nullptr) bodyServer->stop();
+    if (engineHost != nullptr && bodyAudio != nullptr)
+        engineHost->getAudioDeviceManager().removeAudioCallback (bodyAudio.get());
+    bodyAudio.reset();
     mcpAnswer = nullptr;
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
@@ -2539,6 +2610,23 @@ void AppController::refreshPosition()
 
 void AppController::timerCallback()
 {
+    if (bodyAudio != nullptr)
+    {
+        const auto bpmNow = session.getTempoBpm();
+        const auto beatNow = session.secondsToBeats (session.getPositionSeconds());
+        const auto playingNow = session.isPlaying();
+        bodyAudio->beat.store (beatNow, std::memory_order_relaxed);
+        bodyAudio->bpm.store (bpmNow, std::memory_order_relaxed);
+        bodyAudio->playing.store (playingNow, std::memory_order_relaxed);
+        bodyServer->sendTransport ({ beatNow, bpmNow, playingNow });
+        const auto connected = bodyServer->isRunning() && bodyServer->isConnected();
+        const auto state = bodyState.load (std::memory_order_relaxed);
+        const auto orbState = state == body::AiState::listening ? ParticleOrb::State::listen
+            : state == body::AiState::thinking ? ParticleOrb::State::think
+            : state == body::AiState::speaking ? ParticleOrb::State::speak
+            : state == body::AiState::playing ? ParticleOrb::State::play : ParticleOrb::State::rest;
+        view.setBodyState (orbState, juce::jmax (audioBridge->inputRms(), audioBridge->outputRms()), beatNow, playingNow, connected);
+    }
     updateTransport();
     updateMeters();
     deliverAnalysisResults();

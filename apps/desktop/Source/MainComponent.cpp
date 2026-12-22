@@ -53,6 +53,18 @@ MainComponent::MainComponent (juce::String status)
 
 void MainComponent::showHomeScreen (bool visible) { homeVisible = visible; resized(); repaint(); }
 void MainComponent::setBrainConnected (bool connected) { brainConnected = connected; repaint(); }
+void MainComponent::setBodyState (ParticleOrb::State stateNow, float levelNow, double beatNow, bool playingNow, bool connectedNow)
+{
+    bodyOrbState = stateNow; bodyLevel = levelNow; bodyBeat = beatNow; bodyPlaying = playingNow; bodyConnected = connectedNow;
+    brainConnected = connectedNow;
+    if (bodyConnected)
+    {
+        orb.setState (bodyOrbState); homeOrb.setState (bodyOrbState);
+        orb.setLevel (bodyLevel); homeOrb.setLevel (bodyLevel);
+        orb.setBeat (bodyBeat, bodyPlaying); homeOrb.setBeat (bodyBeat, bodyPlaying);
+    }
+    repaint();
+}
 void MainComponent::setRecentProjects (const juce::StringArray& paths) { recentPaths = paths; }
 
 void MainComponent::mouseUp (const juce::MouseEvent& event)
@@ -73,6 +85,7 @@ void MainComponent::mouseDown (const juce::MouseEvent& event)
 
 void MainComponent::timerCallback()
 {
+    if (bodyConnected) return;
     const auto& panel = workspaces.getAssistantPanel();
     orb.setState (panel.isThinking() ? ParticleOrb::State::think
                  : transportBar.isShowingRecording() ? ParticleOrb::State::listen

@@ -1,6 +1,6 @@
 # BodyLink 規格
 
-BodyLink 是本機即時音訊／排程資料線，與 MCP 指令線分離。任何 listener 必須只綁 `127.0.0.1`，以隨機 token 驗證；本文目前描述規格與已落地的純 C++ 核心，TCP listener、token 發布與桌面整合尚未實作。
+BodyLink 是本機即時音訊／排程資料線，與 MCP 指令線分離。listener 只綁 `127.0.0.1`，以隨機 token 驗證。桌面 AppController 擁有 BodyServer 與 AudioBridge，並在關閉時先停止麥克風背景送出，再關閉 server 和移除音訊 callback。
 
 ## 訊框
 
@@ -10,7 +10,9 @@ Little-endian 固定 20-byte 標頭：`AURB` magic (u32)、版本 (u16)、類型
 
 音訊 callback 僅可讀寫預先配置的 SPSC FIFO；socket I/O 留在背景執行緒。滿載丟棄並計數。心跳逾時或斷線時丟棄未來音符並淡出 AI 聲音。速度、播放頭跳轉或停止都使尚未發聲的排程失效。排程音符預設試聽；寫入軌道只能經 CommandBus，保留 undo。
 
-純 C++ 核心提供訊框與 payload encode/decode，以及固定容量麥克風 SPSC FIFO、輸入/輸出 RMS atomic 和私有預覽音源。預覽音符依拍點換算樣本位置，不建立或修改 Edit；速度、播放頭跳轉與停止會取消未響音符，斷線會讓活動預覽音淡出 50 ms。AudioBridge 目前仍是可獨立呼叫的核心，尚未接入 Tracktion callback、桌面生命週期或 TCP listener；AI voice 的 FIFO/淡出及心跳逾時計時也未完成。假大腦 client 目前仍無法實際連線。
+純 C++ 核心提供訊框與 payload encode/decode，以及固定容量麥克風 SPSC FIFO、輸入/輸出 RMS atomic 和私有預覽音源。桌面裝置 callback 把第一個啟用輸入寫進 FIFO，將 mono 預覽累加到每個輸出通道；背景執行緒把 FIFO 區塊送給 BodyServer。AppController 訊息執行緒輪詢 Edit 傳輸並送出 transport，狀態和 RMS 更新兩個 ParticleOrb。預覽音符不建立或修改 Edit。
+
+限制：目前傳輸快照沿用 AppController 30 Hz UI timer（約 33 ms）；AudioBridge 的 AI voice 輸入尚未接線。音訊 callback 以 48 kHz 作預設，裝置啟動時更新取樣率。未在編譯器上驗證 JUCE 8 callback 簽名。
 
 ## 延遲測量
 

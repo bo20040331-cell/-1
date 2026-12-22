@@ -117,7 +117,7 @@ public:
 
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove, engineHost.get());
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content), ! smoke);
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
@@ -290,6 +290,8 @@ private:
                     + "\", redo=\"" + juce::String (document->getCommandBus().getRedoDescription().c_str()) + "\"]";
                 failures.add (diagnostic);
             };
+            check (controller->isBodyServerListening() && ! controller->isBodyClientConnected(),
+                   "BodyServer listens on loopback and starts disconnected");
 
             check (view.isHomeScreenVisible(), "start screen appears at launch");
             view.clickHomeNew();

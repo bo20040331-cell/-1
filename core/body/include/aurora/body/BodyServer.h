@@ -31,6 +31,7 @@ public:
     bool start (const juce::File& connectionFile = {}, int requestedPort = 0);
     void stop();
     bool isRunning() const noexcept;
+    bool isConnected() const noexcept;
     int port() const noexcept;
     std::string token() const;
     bool sendTransport (const Transport&);

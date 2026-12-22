@@ -158,6 +158,7 @@ void BodyServer::stop()
     s.listener.reset(); s.boundPort = 0; s.authToken.clear();
 }
 bool BodyServer::isRunning() const noexcept { return state->running; }
+bool BodyServer::isConnected() const noexcept { return state->connected.load(); }
 int BodyServer::port() const noexcept { return state->boundPort; }
 std::string BodyServer::token() const { return state->authToken; }
 bool BodyServer::sendTransport (const Transport& v) { std::lock_guard<std::mutex> guard (state->mutex); return state->client && writeAll (*state->client, encode (Frame {{Type::transport,0,0}, encodePayload (v)})); }

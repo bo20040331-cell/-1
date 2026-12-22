@@ -23,6 +23,7 @@ public:
     std::function<void()> onHomeNew, onHomeOpen, onHomeSettings;
     std::function<void (const juce::File&)> onHomeRecent;
     void setBrainConnected (bool connected);
+    void setBodyState (ParticleOrb::State, float level, double beat, bool playing, bool connected);
     void setRecentProjects (const juce::StringArray& paths);
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
@@ -51,6 +52,10 @@ private:
     bool orbHidden = false, reducedMotion = false;
     juce::TextButton homeNew { "✚\n新建" }, homeOpen { "▱\n開啟" }, homeRecent { "◷\n接著做" }, homeSettings { "⚙\n設定" };
     bool homeVisible = true, brainConnected = false;
+    ParticleOrb::State bodyOrbState = ParticleOrb::State::rest;
+    float bodyLevel = 0.0f;
+    double bodyBeat = 0.0;
+    bool bodyPlaying = false, bodyConnected = false;
     juce::StringArray recentPaths;
 
     juce::String buildStatus, statusMessage;

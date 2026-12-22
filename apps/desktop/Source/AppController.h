@@ -14,6 +14,7 @@
 #include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
+#include "aurora/body/BodyServer.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -88,7 +89,7 @@ public:
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
-                   bool playtestAutoApprove = false);
+                   bool playtestAutoApprove = false, engine::EngineHost* host = nullptr);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -243,6 +244,8 @@ public:
 
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
+    bool isBodyServerListening() const noexcept { return bodyServer != nullptr && bodyServer->isRunning(); }
+    bool isBodyClientConnected() const noexcept { return bodyServer != nullptr && bodyServer->isConnected(); }
 
     /** Starts recording from the chosen input, or stops it and adds the take
         at the captured playhead on the selected/last recording track (one
@@ -450,6 +453,14 @@ private:
     void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;
 
     project::Autosave* autosave = nullptr;
+    struct BodyAudioCallback;
+    struct BodyMicSender;
+    engine::EngineHost* engineHost = nullptr;
+    std::unique_ptr<body::BodyServer> bodyServer;
+    std::unique_ptr<body::AudioBridge> audioBridge;
+    std::unique_ptr<BodyAudioCallback> bodyAudio;
+    std::unique_ptr<BodyMicSender> bodyMicSender;
+    std::atomic<body::AiState> bodyState { body::AiState::resting };
     bool playtestAutoApprove = false;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
