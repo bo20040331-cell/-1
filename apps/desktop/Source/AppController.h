@@ -230,6 +230,9 @@ public:
         model is installed, previewAiRequest asks the model on a background thread
         and the preview appears when it answers (Cancel stops it). */
     bool isLocalModelAvailable() const;
+    /** The smoke test switches this off, so that its result does not depend on
+        whether this computer has the model. */
+    bool localModelAllowed = true;
     void downloadOrCancelLocalModel();
 
     /** M6e: the cloud tier, after the rules and the local model. `newApiKey`

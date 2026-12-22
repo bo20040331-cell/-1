@@ -725,7 +725,7 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 bool AppController::isLocalModelAvailable() const
 {
    #if AURORA_HAS_LOCAL_LLM
-    return agent::isLocalModelInstalled (agent::defaultLocalModel());
+    return localModelAllowed && agent::isLocalModelInstalled (agent::defaultLocalModel());
    #else
     return false;
    #endif
