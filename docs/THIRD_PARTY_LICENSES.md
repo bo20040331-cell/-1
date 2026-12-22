@@ -83,3 +83,11 @@ ARA SDK 不隨 JUCE 附帶，M0a 未使用（`JUCE_PLUGINHOST_ARA` 未開啟）�
 ## 只用於測試、不隨 AURORA 散布
 
 - `tests/plugins/TestGain`（「AURORA Test Gain」）：AURORA 自己寫的 VST3 測試插件（AGPLv3），用 JUCE 的插件包裝（juce_audio_plugin_client，含 VST3 SDK 的 GPLv3 選項）編譯，只給引擎測試與冒煙測試使用，不放進 AURORA.exe 也不散布。
+
+## 設計參考素材
+
+不編進 AURORA.exe、不隨程式散布，只放在 `docs/` 供設計參考。
+
+| 檔案 | 來源 | 授權 | 隨程式散布 |
+|---|---|---|---|
+| `docs/design/bubble-hand.jpg` | 開發者以 Higgsfield（Nano Banana 3 模型）生成，2026-12-22 | 依開發者 Higgsfield 帳號方案的使用條款；若要放進產品介面，需先確認該方案允許商用 | 否 |
