@@ -37,6 +37,12 @@ void PlanetButton::setReducedMotion (bool reduced)
     updateOrb();
 }
 
+void PlanetButton::setSounding (float level)
+{
+    orb.setState (level > 0.0f ? ParticleOrb::State::speak : ParticleOrb::State::rest);
+    orb.setLevel (level);
+}
+
 void PlanetButton::updateOrb()
 {
     orb.setAlpha (info.connected ? 1.0f : 0.45f);
@@ -66,7 +72,7 @@ void PlanetButton::paintButton (juce::Graphics& g, bool highlighted, bool)
     g.drawText (info.name, label.withHeight (20), juce::Justification::centred, true);
     g.setColour (theme::dimText);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText (juce::String::fromUTF8 (info.connected ? "已接上" : info.ai.isEmpty() ? "空的，放一个 AI" : "还没接上"), label.withTrimmedTop (20).withHeight (16),
+    g.drawText (juce::String::fromUTF8 (info.isPlayer() ? (info.connected ? "" : "休息中") : info.connected ? "已接上" : info.ai.isEmpty() ? "空的，放一个 AI" : "还没接上"), label.withTrimmedTop (20).withHeight (16),
                 juce::Justification::centred, true);
 }
 

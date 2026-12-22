@@ -18,6 +18,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/BubbleHand.cpp
     Source/HandControl.h
     Source/HandControl.cpp
+    Source/LightView.h
+    Source/LightView.cpp
     Source/PlanetList.h
     Source/PlanetList.cpp
     Source/AgentPlanets.h
@@ -68,6 +70,7 @@ target_link_libraries(AuroraDesktop
         aurora::analysis
         aurora::body_server
         aurora::hand
+        aurora::jam
         aurora::engine
         aurora::agent_daw
     PUBLIC

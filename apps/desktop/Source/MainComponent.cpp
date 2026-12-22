@@ -14,7 +14,11 @@ MainComponent::MainComponent (juce::String status)
     addAndMakeVisible (home);
     addAndMakeVisible (orb);
     addChildComponent (popup);
+    addChildComponent (lightView);
 
+    handControl.isInstrumentAt = [this] (juce::Point<float> p) { return lightView.isOpen() && lightView.isSkyAt (lightView.getLocalPoint (this, p)); };
+    handControl.onPlay = [this] (int hand, const HandControl::Playing& p) { lightView.play (hand, lightView.getLocalPoint (this, p.position), p.loudness); };
+    lightView.onClose = [this] { showLightView (false); };
     orb.setTitle (juce::String::fromUTF8 ("跟 AURORA 说话"));
     orb.onClick = [this] { showAssistantPopup (! popup.isVisible()); };
     orb.onContextMenu = [this] { showOrbMenu(); };
@@ -40,6 +44,18 @@ void MainComponent::showHomeScreen (bool visible)
         grabKeyboardFocus();
 }
 
+void MainComponent::showLightView (bool visible)
+{
+    if (lightView.isOpen() == visible)
+        return;
+    popup.setVisible (false);
+    lightView.setBounds (getLocalBounds());
+    lightView.toFront (false);
+    lightView.open (visible);
+    if (! visible && isShowing())
+        grabKeyboardFocus();
+}
+
 void MainComponent::setBodyState (ParticleOrb::State state, float level, double beat, bool playing, bool connected)
 {
     home.setState (state, connected);
@@ -62,6 +78,7 @@ void MainComponent::setOrbPreferences (bool hidden, bool reduced)
     reducedMotion = reduced;
     orb.setReducedMotion (reduced);
     home.setReducedMotion (reduced);
+    lightView.setReducedMotion (reduced);
     workspaces.getAIStudio().getSky().setReducedMotion (reduced);
     if (hidden)
         popup.setVisible (false);
@@ -131,6 +148,7 @@ void MainComponent::showStatusMessage (const juce::String& message, bool isError
 {
     statusMessage = message;
     statusIsError = isError;
+    lightView.showMessage (message);   // it covers the status bar
     repaint (statusBarArea);
 }
 
@@ -178,6 +196,7 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     home.setBounds (getLocalBounds());
+    lightView.setBounds (getLocalBounds());
     workspaces.setVisible (! home.isVisible());
     transportBar.setVisible (! home.isVisible());
 

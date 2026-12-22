@@ -10,7 +10,7 @@
 namespace aurora::desktop
 {
 /** The first thing AURORA shows: the time, the orb and a dock with New, Open,
-    Continue and Settings, and a way back to the project
+    Continue, the light instrument and Settings, and a way back to the project
     that is already open. Only shows things and reports clicks. */
 class HomeScreen final : public juce::Component,
                          private juce::Timer
@@ -18,7 +18,7 @@ class HomeScreen final : public juce::Component,
 public:
     HomeScreen();
 
-    std::function<void()> onNew, onOpen, onSettings, onResume;
+    std::function<void()> onNew, onOpen, onLight, onSettings, onResume;
     std::function<void (const juce::File&)> onRecent;
 
     ParticleOrb& getOrb() noexcept { return orb; }
@@ -28,6 +28,7 @@ public:
     /** Offers the way back; not at launch, when there is nothing to go back to. */
     void setCanResume (bool can) { resumeButton.setVisible (can); }
     juce::Button& getResumeButton() noexcept { return resumeButton; }
+    juce::Button& getLightButton() noexcept { return lightButton; }
     /** Every connected AI is a small planet around the orb. */
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
@@ -47,7 +48,7 @@ private:
     class DockButton final : public juce::Button
     {
     public:
-        enum class Icon { add, folder, clock, sliders };
+        enum class Icon { add, folder, clock, note, sliders };
         DockButton (const juce::String& text, Icon);
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
     private:
@@ -63,7 +64,7 @@ private:
     juce::Image background;
     ParticleOrb orb { false };
     juce::Label clock, greeting, spokenLine, brainLine;
-    DockButton newButton, openButton, recentButton, settingsButton;
+    DockButton newButton, openButton, recentButton, lightButton, settingsButton;
     juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
     std::vector<std::unique_ptr<PlanetButton>> planets;
     bool reducedMotion = false;

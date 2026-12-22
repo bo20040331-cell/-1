@@ -87,7 +87,8 @@ public:
         exportMidiCommand,
         analyseClipsCommand,
         showHome,
-        handControl
+        handControl,
+        lightInstrument
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */

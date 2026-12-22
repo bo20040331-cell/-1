@@ -12,7 +12,7 @@ namespace aurora::desktop
 namespace
 {
     constexpr float shownSize = 92.0f;     // wrist to middle finger base, in pixels
-    constexpr float pictureScale = 0.75f;  // drawn a little smaller and enlarged: soft anyway, and quick
+    constexpr float pictureScale = 0.5f;   // drawn smaller and enlarged: soft anyway, and quick
 
     struct Capsule { hand::Point a, b; float ra, rb; };
 
@@ -43,39 +43,50 @@ BubbleHand::BubbleHand()
     setWantsKeyboardFocus (false);
 }
 
-juce::Image BubbleHand::render (const hand::HandPose& pose, float size, juce::Point<float>& origin)
+juce::Image BubbleHand::render (const hand::HandPose& pose, float size, juce::Point<float> body, juce::Point<float>& origin)
 {
-    const auto unit = juce::jmax (0.01f, pose.size());
-    const auto k = size / unit;
+    const auto k = size / juce::jmax (0.01f, pose.size());
+    const auto palmPoint = pose.pointer();
     std::array<hand::Point, hand::HandPose::numPoints> p;
-    auto minX = std::numeric_limits<float>::max(), minY = minX, maxX = -minX, maxY = -minX;
-    const auto margin = size * 0.62f;
     for (std::size_t i = 0; i < p.size(); ++i)
     {
-        p[i] = (pose.points[i] - pose.points[0]) * k;
-        // A hand never reaches further than this; a wild point must not make a giant picture.
-        if (const auto far = p[i].length(); far > size * 3.0f)
-            p[i] = p[i] * (size * 3.0f / far);
-        minX = juce::jmin (minX, p[i].x);  maxX = juce::jmax (maxX, p[i].x);
-        minY = juce::jmin (minY, p[i].y);  maxY = juce::jmax (maxY, p[i].y);
+        p[i] = (pose.points[i] - palmPoint) * k;
+        // Finger tips are further from the eyes than the wrist. And a hand never reaches
+        // further than this: a wild point must not make a giant picture.
+        const auto far = 1.0f / (1.0f - 0.1f * juce::jlimit (-2.6f, 1.2f, p[i].y / size));
+        p[i] = p[i] * juce::jmin (far, size * 2.0f / juce::jmax (1.0f, p[i].length()));
+    }
+
+    // The arm: the way the hand comes from, and a little towards the user.
+    const auto unit = [] (hand::Point v) { return v * (1.0f / juce::jmax (0.001f, v.length())); };
+    const auto way = unit (unit (p[0] - p[9]) * 0.9f + unit ({ body.x, body.y }) * 0.3f);
+    auto elbow = p[0] + way * (size * 2.7f), armEnd = p[0] + way * (size * 1.75f);
+
+    auto minX = armEnd.x, minY = armEnd.y, maxX = minX, maxY = minY;
+    const auto margin = size * 0.62f;
+    for (const auto& q : p)
+    {
+        minX = juce::jmin (minX, q.x);  maxX = juce::jmax (maxX, q.x);
+        minY = juce::jmin (minY, q.y);  maxY = juce::jmax (maxY, q.y);
     }
     const hand::Point shift { margin - minX, margin - minY };
     for (auto& q : p)
         q = q + shift;
-    const auto tip = (pose.pointer() - pose.points[0]) * k + shift;
-    origin = { tip.x, tip.y };
+    elbow = elbow + shift;
+    armEnd = armEnd + shift;
+    origin = { shift.x, shift.y };
 
     const auto w = juce::roundToInt (maxX - minX + margin * 2.0f), h = juce::roundToInt (maxY - minY + margin * 2.0f);
     juce::Image image (juce::Image::ARGB, juce::jmax (1, w), juce::jmax (1, h), true, juce::SoftwareImageType());
 
     // Five fingers and a palm. Short, round, child-like: the radii do that.
     std::array<std::array<Capsule, 3>, 5> fingers;
-    static constexpr float thick[] { 0.175f, 0.172f, 0.178f, 0.170f, 0.150f };
+    static constexpr float thick[] { 0.172f, 0.166f, 0.172f, 0.164f, 0.145f };
     for (std::size_t f = 0; f < 5; ++f)
     {
         const auto base = 1 + f * 4;
         for (std::size_t s = 0; s < 3; ++s)
-            fingers[f][s] = { p[base + s], p[base + s + 1], size * thick[f] * (1.06f - 0.03f * (float) s), size * thick[f] * (1.03f - 0.03f * (float) s) };
+            fingers[f][s] = { p[base + s], p[base + s + 1], size * thick[f] * (1.06f - 0.03f * (float) s), size * thick[f] * (s == 2 ? 0.88f : 1.03f - 0.03f * (float) s) };
     }
     // The palm is wider than its bones and round at the bottom, like a balloon.
     const auto across = [&] (std::size_t knuckle, float along) { return p[0] + (p[knuckle] - p[0]) * along; };
@@ -88,22 +99,31 @@ juce::Image BubbleHand::render (const hand::HandPose& pose, float size, juce::Po
 
     const auto stride = w + 1;
     std::vector<float> field ((size_t) (stride * (h + 1)), 1.0e6f), creases ((size_t) (stride * (h + 1)), 0.0f);
+    const Capsule arm { across (9, 0.1f), elbow, size * 0.31f, size * 0.50f };
+    const Capsule nearHand { across (9, 0.5f), across (9, 1.0f), size * 1.45f, size * 1.45f }, nearArm { p[0], armEnd, size * 0.6f, size * 0.6f };
     for (int y = 0; y <= h; ++y)
         for (int x = 0; x <= w; ++x)
         {
             const auto fx = (float) x, fy = (float) y;
-            auto d = 1.0e6f;
-            for (const auto& c : palm)
-                d = smoothMin (d, distanceTo (c, fx, fy), size * 0.12f);
-            auto crease = 0.0f;
-            for (const auto& finger : fingers)
+            const bool byHand = distanceTo (nearHand, fx, fy) < 0.0f;
+            if (! byHand && distanceTo (nearArm, fx, fy) > 0.0f)
+                continue;   // nothing near: no work
+            auto d = 1.0e6f, crease = 0.0f;
+            if (byHand)
+                for (const auto& c : palm)
+                    d = smoothMin (d, distanceTo (c, fx, fy), size * 0.12f);
+            d = smoothMin (d, distanceTo (arm, fx, fy), size * 0.22f);
+            if (byHand)
             {
-                const auto first = distanceTo (finger[0], fx, fy);
-                const auto outer = juce::jmin (distanceTo (finger[1], fx, fy), distanceTo (finger[2], fx, fy));
-                const auto own = juce::jmin (first, outer);
-                if (outer < 0.0f)   // the finger's own edge still shows where it lies over the palm or another finger
-                    crease = juce::jmax (crease, std::pow (juce::jlimit (0.0f, 1.0f, 1.0f + outer / (size * 0.055f)), 2.0f));
-                d = smoothMin (d, own, size * 0.10f);
+                const auto back = juce::jlimit (0.0f, 1.0f, (d / size + 0.10f) / 0.12f);   // folded fingers are on the far side
+                for (const auto& finger : fingers)
+                {
+                    const auto first = distanceTo (finger[0], fx, fy);
+                    const auto outer = juce::jmin (distanceTo (finger[1], fx, fy), distanceTo (finger[2], fx, fy));
+                    if (outer < 0.0f)   // the finger's own edge still shows where it lies over another one
+                        crease = juce::jmax (crease, back * std::pow (juce::jlimit (0.0f, 1.0f, 1.0f + outer / (size * 0.055f)), 2.0f));
+                    d = smoothMin (d, juce::jmin (first, outer), size * 0.10f);
+                }
             }
             const auto i = (size_t) (y * stride + x);
             field[i] = d;
@@ -112,6 +132,7 @@ juce::Image BubbleHand::render (const hand::HandPose& pose, float size, juce::Po
 
     juce::Image::BitmapData data (image, juce::Image::BitmapData::writeOnly);
     const auto flow = (float) std::fmod (pose.time * 0.12, 1.0);
+    const auto length = juce::jmax (1.0f, (elbow - p[0]).length());
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x)
         {
@@ -134,7 +155,10 @@ juce::Image BubbleHand::render (const hand::HandPose& pose, float size, juce::Po
             const auto band = std::exp (-std::pow ((depth - 0.075f) / 0.028f, 2.0f));
             const auto shine = band * std::pow (juce::jmax (0.0f, facing), 5.0f) + 0.35f * band * std::pow (juce::jmax (0.0f, -facing), 8.0f);
 
-            const auto alpha = cover * juce::jlimit (0.0f, 0.94f, 0.07f + 0.60f * rim + 0.24f * wide + 0.38f * creases[i] * (1.0f - rim) + 0.85f * shine);
+            // The arm melts away towards the user.
+            const auto along = (((float) x - p[0].x) * way.x + ((float) y - p[0].y) * way.y) / length;
+            const auto fade = juce::jlimit (0.0f, 1.0f, (0.62f - along) / 0.52f);
+            const auto alpha = cover * fade * fade * (3.0f - 2.0f * fade) * juce::jlimit (0.0f, 0.94f, 0.09f + 0.60f * rim + 0.24f * wide + 0.38f * creases[i] * (1.0f - rim) + 0.85f * shine);
             const auto white = juce::jlimit (0.0f, 1.0f, 0.28f * rim + shine);
             const auto mix = [&] (float c) { return (juce::uint8) juce::roundToInt (255.0f * alpha * (c + (1.0f - c) * white)); };
             reinterpret_cast<juce::PixelARGB*> (data.getPixelPointer (x, y))
@@ -150,14 +174,24 @@ juce::Rectangle<int> BubbleHand::area() const
         .getSmallestIntegerContainer().getUnion (juce::Rectangle<float> (44.0f, 44.0f).withCentre (pointer).getSmallestIntegerContainer()).expanded (2);
 }
 
-void BubbleHand::show (const hand::HandPose& pose, juce::Point<float> newPointer, bool isClosed)
+void BubbleHand::show (const hand::HandPose& pose, juce::Point<float> newPointer, bool isClosed, float nearness)
 {
     if (picture.isValid())
         repaint (area());
-    picture = render (pose, shownSize * pictureScale, origin);
+    const juce::Point<float> body ((float) getWidth() * 0.5f - newPointer.x, (float) getHeight() * 1.35f - newPointer.y);
+    picture = render (pose, shownSize * pictureScale * juce::jlimit (0.6f, 1.4f, nearness), body, origin);
     pointer = newPointer;
     closed = isClosed;
     setVisible (true);
+    repaint (area());
+}
+
+void BubbleHand::moveTo (juce::Point<float> newPointer)
+{
+    if (! picture.isValid() || newPointer.getDistanceFrom (pointer) < 0.2f)
+        return;
+    repaint (area());
+    pointer = newPointer;
     repaint (area());
 }
 

@@ -1,0 +1,16 @@
+# aurora_jam is plain C++: the light instrument the hands play, and the players
+# who listen and answer. No JUCE, no platform: it tests fast and can move anywhere.
+add_library(aurora_jam STATIC
+    include/aurora/jam/Harmony.h
+    include/aurora/jam/Players.h
+    include/aurora/jam/Synth.h
+    include/aurora/jam/LightInstrument.h
+    src/Harmony.cpp
+    src/Players.cpp
+    src/Synth.cpp
+    src/LightInstrument.cpp)
+add_library(aurora::jam ALIAS aurora_jam)
+target_include_directories(aurora_jam PUBLIC include)
+target_compile_features(aurora_jam PUBLIC cxx_std_20)
+aurora_set_warnings(aurora_jam)
+set_target_properties(aurora_jam PROPERTIES FOLDER "core")

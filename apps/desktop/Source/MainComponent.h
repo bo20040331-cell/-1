@@ -4,6 +4,7 @@
 #include "AssistantPopup.h"
 #include "HandControl.h"
 #include "HomeScreen.h"
+#include "LightView.h"
 #include "ParticleOrb.h"
 #include "TransportBar.h"
 #include "Workspaces.h"
@@ -41,6 +42,10 @@ public:
     HomeScreen& getHomeScreen() noexcept         { return home; }
     ParticleOrb& getAssistantOrb() noexcept      { return orb; }
     HandControl& getHandControl() noexcept       { return handControl; }
+    LightView& getLightView() noexcept           { return lightView; }
+    /** Lives here because it has to outlive the audio callback, which AppController owns. */
+    jam::LightInstrument& getLightInstrument() noexcept { return lightInstrument; }
+    void showLightView (bool visible);
     AssistantPopup& getAssistantPopup() noexcept { return popup; }
 
     /** Left-hand side of the status bar: build and audio device. */
@@ -69,6 +74,8 @@ private:
     bool statusIsError = false;
     bool playtestAutoApproveBannerVisible = false;
     juce::Rectangle<int> statusBarArea;
+    jam::LightInstrument lightInstrument;
+    LightView lightView { lightInstrument };
     HandControl handControl { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

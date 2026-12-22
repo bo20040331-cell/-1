@@ -1369,17 +1369,32 @@ private:
                     view.showAssistantPopup (false);
                     view.showHomeScreen (true);
                     double seconds = 1.0;
+                    juce::Point<float> shown (0.5f, 0.5f);   // where the hand is in the picture
+                    const auto showHand = [&] (hand::SampleShape shape)
+                    {
+                        const std::array poses { hand::samplePose (shape, shown.x, shown.y, seconds) };
+                        control.posesArrived (poses);
+                        seconds += 1.0 / 30.0;
+                    };
+                    // As a person does it: move until the pointer is there.
                     const auto handAt = [&] (hand::SampleShape shape, juce::Point<float> at, int frames)
                     {
-                        for (int i = 0; i < frames; ++i, seconds += 1.0 / 30.0)
-                            control.poseArrived (hand::samplePose (shape, at.x / (float) view.getWidth(), at.y / (float) view.getHeight(), seconds));
+                        const juce::Point<float> goal (at.x / (float) view.getWidth(), at.y / (float) view.getHeight());
+                        for (int i = 0; i < frames; ++i)
+                        {
+                            showHand (shape);
+                            const auto& s = control.getState();
+                            if (s.visible)
+                                shown += (goal - juce::Point<float> (s.x, s.y)) * 0.25f;
+                        }
                     };
+                    const auto holdHand = [&] (hand::SampleShape shape, int frames) { for (int i = 0; i < frames; ++i) showHand (shape); };
                     const auto centreOf = [&view] (juce::Component& c) { return view.getLocalPoint (&c, c.getLocalBounds().toFloat().getCentre()); };
                     const auto clickOn = [&] (juce::Point<float> at)
                     {
-                        handAt (hand::SampleShape::open, at, 25);
-                        handAt (hand::SampleShape::pinch, at, 5);
-                        handAt (hand::SampleShape::open, at, 3);
+                        handAt (hand::SampleShape::open, at, 120);
+                        holdHand (hand::SampleShape::pinch, 6);
+                        holdHand (hand::SampleShape::open, 5);
                     };
 
                     clickOn (centreOf (home.getResumeButton()));
@@ -1396,12 +1411,20 @@ private:
                         plain.clear (plain.getBounds(), juce::Colours::grey);
                         bool any = false;
                         for (int i = 0; finder != nullptr && i < 5; ++i)
-                            any = any || HandWatcher::look (*finder, plain, 1.0 + i).visible;
+                            any = any || HandWatcher::look (*finder, plain, 1.0 + i)[0].visible;
                         check (! any, "no hand in a plain picture");
                     }
 #endif
 
-                    handAt (hand::SampleShape::open, centreOf (home.getOrb()), 25);
+                    {
+                        juce::Point<float> origin;
+                        const auto before = juce::Time::getMillisecondCounterHiRes();
+                        for (int i = 0; i < 10; ++i)
+                            (void) BubbleHand::render (hand::samplePose (hand::SampleShape::open, 0.5f, 0.5f, 1.0 + i), 55.0f, { 0.0f, 400.0f }, origin);
+                        const auto each = (juce::Time::getMillisecondCounterHiRes() - before) / 10.0;
+                        check (each < 60.0, "drawing a hand takes " + juce::String (each, 1) + " ms");
+                    }
+                    handAt (hand::SampleShape::open, centreOf (home.getOrb()), 120);
                     saveShot ("-hand-home");
                     clickOn (centreOf (*home.getPlanets().front()).translated (0.0f, -20.0f));
                     check (! view.isHomeScreenVisible() && panel.isVisible(), "the hand touches a planet and it opens");
@@ -1410,12 +1433,11 @@ private:
                     const auto volume = editSession->getMasterVolumeDb();
                     const auto undoSteps = document->getCommandBus().getNumUndoSteps();
                     const auto thumb = view.getLocalPoint (&fader, juce::Point<float> ((float) fader.getPositionOfValue (volume), (float) fader.getHeight() * 0.5f));
-                    handAt (hand::SampleShape::open, thumb, 25);
-                    handAt (hand::SampleShape::fist, thumb, 4);
-                    for (int i = 1; i <= 40; ++i)
-                        handAt (hand::SampleShape::fist, thumb.translated (-2.0f * (float) i, 0.0f), 1);
+                    handAt (hand::SampleShape::open, thumb, 120);
+                    holdHand (hand::SampleShape::fist, 14);
+                    handAt (hand::SampleShape::fist, thumb.translated (-80.0f, 0.0f), 80);
                     saveShot ("-hand-drag");
-                    handAt (hand::SampleShape::open, thumb.translated (-80.0f, 0.0f), 3);
+                    holdHand (hand::SampleShape::open, 5);
                     check (editSession->getMasterVolumeDb() < volume - 3.0f
                              && document->getCommandBus().getNumUndoSteps() == undoSteps + 1, "the hand pulls the fader; one undo step");
                     check (commands.invokeDirectly (AppController::undo, false)
@@ -1423,6 +1445,36 @@ private:
 
                     clickOn (centreOf (view.getTransportBar().getHomeButton()));
                     check (view.isHomeScreenVisible(), "the hand presses the Home button");
+
+                    {
+                        // The light instrument: two hands play, the mouse and the hand reach its buttons.
+                        auto& page = view.getLightView();
+                        clickOn (view.getLocalPoint (&home, home.getLightButton().getBounds().toFloat().getCentre()));
+                        check (page.isOpen(), "the hand opens the light instrument");
+                        check (view.getLightInstrument().isOpen(), "the instrument may sound");
+                        const auto sing = [&] (float left, float right)
+                        {
+                            const std::array both { hand::samplePose (hand::SampleShape::open, 0.3f, left, seconds),
+                                                    hand::samplePose (hand::SampleShape::open, 0.75f, right, seconds) };
+                            control.posesArrived (both);
+                            page.refresh();
+                            seconds += 1.0 / 30.0;
+                        };
+                        control.setEnabled (false);
+                        control.setEnabled (true);
+                        for (int i = 0; i < 40; ++i)
+                        {
+                            sing (0.5f + 0.25f * std::sin ((float) i * 0.15f), 0.45f);
+                            juce::Thread::sleep (8);
+                        }
+                        check (control.getState (0).visible && control.getState (1).visible && control.getBubble (1).isVisible(), "two hands play");
+                        saveShot ("-light");
+                        control.setEnabled (false);
+                        control.setEnabled (true);
+                        shown = { 0.5f, 0.5f };
+                        clickOn (view.getLocalPoint (&page, page.getCloseButton().getBounds().toFloat().getCentre()));
+                        check (! page.isOpen() && ! view.getLightInstrument().isOpen() && view.isHomeScreenVisible(), "the hand closes it again");
+                    }
                     control.setEnabled (false);
                     check (! control.getBubble().isVisible(), "hand control off: no hand");
                     studio.pickAgent ({});

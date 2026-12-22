@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "aurora/jam/Players.h"
+#include "aurora/jam/Synth.h"
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+namespace aurora::jam
+{
+/** Turns the height of a hand into a note. A slow hand is drawn to the notes of
+    the key, a quick one slides freely. One per hand; not thread-safe. */
+class PitchGuide
+{
+public:
+    struct Result { float pitch = 60.0f; int note = 60; };
+
+    void reset() noexcept { *this = {}; }
+    /** @param height 0 lowest .. 1 highest; @param time seconds, rising */
+    Result update (float height, double time, Key, VoiceKind) noexcept;
+
+private:
+    bool started = false;
+    float wanted = 0.0f, speed = 0.0f;
+    int note = 60;
+    double last = 0.0;
+};
+
+/** The light instrument: two hands sing, four players listen and answer.
+
+    The message thread says what the hands do and reads what to show; render()
+    runs on the audio thread, without locks or allocation. */
+class LightInstrument
+{
+public:
+    static constexpr std::size_t numHands = 2;
+
+    // Message thread (any single thread).
+    void setOpen (bool) noexcept;                       ///< closed: silent, and nothing listens
+    bool isOpen() const noexcept                        { return open.load (std::memory_order_relaxed); }
+    void setKey (Key) noexcept;
+    Key getKey() const noexcept;
+    void setVoice (VoiceKind k) noexcept                { voice.store ((int) k, std::memory_order_relaxed); }
+    VoiceKind getVoice() const noexcept                 { return (VoiceKind) voice.load (std::memory_order_relaxed); }
+    /** Loudness 0 is silence. */
+    void sing (std::size_t hand, PitchGuide::Result, float bright, float loud) noexcept;
+    void setPlayer (Player p, bool plays) noexcept      { players[(std::size_t) p].store (plays, std::memory_order_relaxed); }
+    bool getPlayer (Player p) const noexcept            { return players[(std::size_t) p].load (std::memory_order_relaxed); }
+    /** The players begin by themselves when you do. After stopBand() they wait until startBand(). */
+    void startBand() noexcept                           { bandWish.store (1, std::memory_order_release); }
+    void stopBand() noexcept                            { bandWish.store (-1, std::memory_order_release); }
+
+    /** What is going on, for the screen. */
+    struct Shown
+    {
+        bool playing = false;
+        int step = 0;                                   ///< sixteenth notes since they began
+        int speaker = nobody, spokenNote = 0;
+        Players::Exchange exchange;
+        float loudness = 0.0f;                          ///< of what is heard, 0..1
+    };
+    Shown getShown() const noexcept;
+
+    /** Allocates: before the audio starts, never on the audio thread. */
+    void prepare (double sampleRate);
+
+    /** Audio thread: adds the instrument to `mono`. Untouched while closed and faded out. */
+    void render (float* mono, std::size_t count) noexcept;
+
+private:
+    static constexpr std::size_t blockSize = 128;
+    void renderBlock (float*, std::size_t) noexcept;
+
+    struct Hand { std::atomic<float> pitch { 60.0f }, bright { 0.5f }, loud { 0.0f }; std::atomic<int> note { 60 }; };
+    std::array<Hand, numHands> hands;
+    std::array<std::atomic<bool>, numPlayers> players { true, true, true, true };
+    std::atomic<bool> open { false };
+    std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
+    std::atomic<bool> minor { false };
+
+    std::atomic<bool> shownPlaying { false };
+    std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };
+    std::atomic<std::uint64_t> shownExchange { 0 };     ///< count, from and to together, so that they belong together
+    std::atomic<float> shownLoudness { 0.0f };
+
+    // Audio thread.
+    double sampleRate = 48000.0, seconds = 0.0, untilStep = 0.0;
+    float gate = 0.0f, loudness = 0.0f;
+    bool waitForStart = false;
+    Players band;
+    PlayerSounds sounds;
+    std::array<SingingVoice, numHands> voices;
+    Echo echo;
+    std::array<float, blockSize> mine {}, theirs {};
+};
+} // namespace aurora::jam

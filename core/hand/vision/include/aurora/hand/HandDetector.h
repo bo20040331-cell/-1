@@ -3,6 +3,7 @@
 
 #include "aurora/hand/HandPose.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -21,7 +22,10 @@ struct Picture
     int red = 2, green = 1, blue = 0;     ///< byte of each colour within a pixel
 };
 
-/** Finds one hand in camera pictures and follows it from picture to picture,
+/** Up to two hands. A hand keeps its place in the list for as long as it is seen. */
+using HandPair = std::array<HandPose, 2>;
+
+/** Finds the hands in camera pictures and follows them from picture to picture,
     with the MediaPipe hand models (Apache-2.0, from OpenCV Zoo) on this
     computer. Nothing is stored or sent. One thread at a time; takes some
     milliseconds, so never on the message or audio thread. */
@@ -34,8 +38,8 @@ public:
                                                  std::span<const std::byte> handModel, std::string& error);
     virtual ~HandDetector() = default;
 
-    /** @param time seconds, rising. The pose is mirrored, as HandPose wants it;
-        without a hand it is not visible. */
-    virtual HandPose find (const Picture&, double time) = 0;
+    /** @param time seconds, rising. The poses are mirrored, as HandPose wants them;
+        a hand that is not there is not visible. */
+    virtual HandPair find (const Picture&, double time) = 0;
 };
 } // namespace aurora::hand
