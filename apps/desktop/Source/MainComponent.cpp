@@ -43,6 +43,10 @@ MainComponent::MainComponent (juce::String status)
     };
     orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
     orb.addMouseListener (this, false);
+    addAndMakeVisible (assistantPopup);
+    assistantPopup.setVisible (false);
+    transportBar.onAssistantOrbClicked = [this] { orbHidden = false; resized(); };
+    startTimerHz (8);
     setWantsKeyboardFocus (true);
     setSize (1280, 800);
 }
@@ -54,7 +58,25 @@ void MainComponent::setRecentProjects (const juce::StringArray& paths) { recentP
 void MainComponent::mouseUp (const juce::MouseEvent& event)
 {
     if (event.eventComponent == &orb && event.mouseWasClicked())
-        workspaces.showWorkspace (Workspace::aiStudio);
+    {
+        assistantPopup.setBounds (getWidth() - 350, getHeight() - 470, 330, 340);
+        assistantPopup.setVisible (true);
+        assistantPopup.toFront (false);
+    }
+}
+
+void MainComponent::mouseDown (const juce::MouseEvent& event)
+{
+    if (event.eventComponent == &orb && event.mods.isRightButtonDown())
+    { orbHidden = true; assistantPopup.setVisible (false); resized(); }
+}
+
+void MainComponent::timerCallback()
+{
+    const auto& panel = workspaces.getAssistantPanel();
+    orb.setState (panel.isThinking() ? ParticleOrb::State::think
+                 : transportBar.isShowingRecording() ? ParticleOrb::State::listen
+                 : transportBar.getPositionText() != "0:00.000" ? ParticleOrb::State::play : ParticleOrb::State::rest);
 }
 
 void MainComponent::setBuildStatus (const juce::String& status)
@@ -81,6 +103,14 @@ void MainComponent::setPlaytestAutoApproveBannerVisible (bool visible)
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
+    if (assistantPopup.isVisible())
+    {
+        const auto box = assistantPopup.getBounds().toFloat();
+        g.setColour (theme::panelRaised.withAlpha (0.96f)); g.fillRoundedRectangle (box, 12.0f);
+        g.setColour (theme::outline); g.drawRoundedRectangle (box, 12.0f, 1.0f);
+        g.setColour (theme::text); g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.drawText ("AURORA AI", assistantPopup.getBounds().withHeight (34).reduced (14, 0), juce::Justification::centredLeft);
+    }
 
     if (homeVisible)
     {
@@ -143,7 +173,7 @@ void MainComponent::resized()
         homeOrb.setBounds ((getWidth() - orbSize) / 2, (int) (getHeight() * .47f) - orbSize / 2, orbSize, orbSize);
         return;
     }
-    homeOrb.setVisible (false); workspaces.setVisible (true); transportBar.setVisible (true); orb.setVisible (true);
+    homeOrb.setVisible (false); workspaces.setVisible (true); transportBar.setVisible (true); orb.setVisible (! orbHidden);
     homeNew.setVisible (false); homeOpen.setVisible (false); homeRecent.setVisible (false); homeSettings.setVisible (false);
     auto area = getLocalBounds();
     statusBarArea = area.removeFromBottom (26);
@@ -151,7 +181,8 @@ void MainComponent::resized()
         area.removeFromTop (34);
     transportBar.setBounds (area.removeFromTop (56));
     workspaces.setBounds (area);
-    orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
+    orb.setBounds (getWidth() - 106, getHeight() - 106, 84, 84);
+    if (assistantPopup.isVisible()) assistantPopup.setBounds (getWidth() - 350, getHeight() - 470, 330, 340);
 }
 
 } // namespace aurora::desktop

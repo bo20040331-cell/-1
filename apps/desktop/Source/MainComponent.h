@@ -12,7 +12,7 @@ namespace aurora::desktop
 
 /** Window content: transport bar on top, workspace tabs, status bar at the
     bottom. Layout and drawing only; behaviour lives in AppController. */
-class MainComponent final : public juce::Component, private juce::MouseListener
+class MainComponent final : public juce::Component, private juce::MouseListener, private juce::Timer
 {
 public:
     explicit MainComponent (juce::String buildAndAudioStatus);
@@ -39,12 +39,16 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void timerCallback() override;
 
 private:
     TransportBar transportBar;
     WorkspaceTabs workspaces;
     ParticleOrb orb { true };
     ParticleOrb homeOrb { false };
+    juce::Component assistantPopup;
+    bool orbHidden = false, reducedMotion = false;
     juce::TextButton homeNew { "✚\n新建" }, homeOpen { "▱\n開啟" }, homeRecent { "◷\n接著做" }, homeSettings { "⚙\n設定" };
     bool homeVisible = true, brainConnected = false;
     juce::StringArray recentPaths;

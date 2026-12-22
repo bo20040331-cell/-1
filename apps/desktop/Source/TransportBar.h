@@ -38,6 +38,7 @@ public:
     juce::Slider& getMasterVolumeSlider() noexcept { return masterVolume; }
 
     void setPlaying (bool);
+    std::function<void()> onAssistantOrbClicked;
     void setRecording (bool);
     bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
@@ -54,6 +55,7 @@ private:
                      recordButton { juce::String::fromUTF8 ("●") };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
+    juce::TextButton assistantOrbButton { "•" };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)
