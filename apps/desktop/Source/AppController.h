@@ -81,7 +81,8 @@ public:
         clearSelectionCommand,
         importMidiCommand,
         exportMidiCommand,
-        analyseClipsCommand
+        analyseClipsCommand,
+        showHome
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -106,6 +107,10 @@ public:
     bool needsDiscardConfirmation();
 
     bool isPlaying() const;
+
+    /** Back to the start screen; the project stays open. Playback pauses, and a
+        recording has to be stopped first. */
+    void goHome();
 
     /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
     bool suppressDialogs = false;

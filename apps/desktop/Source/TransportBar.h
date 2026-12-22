@@ -18,6 +18,8 @@ class TransportBar final : public juce::Component
 public:
     TransportBar();
 
+    /** Back to the start screen (the big orb). */
+    std::function<void()> onHomeClicked;
     std::function<void()> onPlayClicked;
     std::function<void()> onStopClicked;
     std::function<void()> onRecordClicked;
@@ -50,10 +52,14 @@ public:
     void setPositionText (const juce::String&);
     const juce::String getPositionText() const   { return positionValue.getText(); }
 
+    juce::Button& getHomeButton() noexcept       { return homeButton; }
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    static constexpr int homeWidth = 64;   // the button and the gap after it
+    juce::TextButton homeButton { juce::String::fromUTF8 ("首页") };
     juce::TextButton stopButton { juce::String::fromUTF8 ("■") }, playButton { juce::String::fromUTF8 ("▶") },
                      recordButton { juce::String::fromUTF8 ("●") };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;

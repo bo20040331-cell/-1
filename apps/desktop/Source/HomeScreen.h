@@ -9,20 +9,24 @@
 namespace aurora::desktop
 {
 /** The first thing AURORA shows: the time, the orb and a dock with New, Open,
-    Continue and Settings. Only shows things and reports clicks. */
+    Continue and Settings, and a way back to the project
+    that is already open. Only shows things and reports clicks. */
 class HomeScreen final : public juce::Component,
                          private juce::Timer
 {
 public:
     HomeScreen();
 
-    std::function<void()> onNew, onOpen, onSettings;
+    std::function<void()> onNew, onOpen, onSettings, onResume;
     std::function<void (const juce::File&)> onRecent;
 
     ParticleOrb& getOrb() noexcept { return orb; }
     void setRecentProjects (const juce::StringArray& paths) { recentPaths = paths; }
     /** The orb's state decides the line under it. */
     void setState (ParticleOrb::State, bool brainConnected);
+    /** Offers the way back; not at launch, when there is nothing to go back to. */
+    void setCanResume (bool can) { resumeButton.setVisible (can); }
+    juce::Button& getResumeButton() noexcept { return resumeButton; }
     juce::String getSpokenLine() const { return spokenLine.getText(); }
 
     void paint (juce::Graphics&) override;
@@ -52,6 +56,7 @@ private:
     ParticleOrb orb { false };
     juce::Label clock, greeting, spokenLine, brainLine;
     DockButton newButton, openButton, recentButton, settingsButton;
+    juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
     juce::Rectangle<int> dock;
     juce::StringArray recentPaths;
     ParticleOrb::State state = ParticleOrb::State::rest;

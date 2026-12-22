@@ -8,6 +8,12 @@ namespace aurora::desktop
 
 TransportBar::TransportBar()
 {
+    homeButton.setTooltip (juce::String::fromUTF8 ("回开始画面（专案会留着）"));
+    homeButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    homeButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    homeButton.onClick = [this] { if (onHomeClicked) onHomeClicked(); };
+    addAndMakeVisible (homeButton);
+
     stopButton.setTooltip ("Stop and return to the transport start");
     stopButton.setColour (juce::TextButton::textColourOffId, theme::stopped);
     stopButton.setColour (juce::TextButton::buttonColourId, theme::button);
@@ -122,7 +128,7 @@ void TransportBar::paint (juce::Graphics& g)
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
-    auto controls = juce::Rectangle<int> (8, 8, 132, 40);
+    auto controls = juce::Rectangle<int> (8 + homeWidth, 8, 132, 40);
     g.setColour (theme::background);
     g.fillRoundedRectangle (controls.toFloat(), 8.0f);
     g.setColour (theme::outline);
@@ -132,10 +138,16 @@ void TransportBar::paint (juce::Graphics& g)
 void TransportBar::resized()
 {
     auto area = getLocalBounds().reduced (8);
-    area.removeFromLeft (132); // joined transport controls
-    recordButton.setBounds (8, 8, 44, 40);
-    playButton.setBounds (52, 8, 44, 40);
-    stopButton.setBounds (96, 8, 44, 40);
+    // The right side first, so a narrow window shortens the fader, not the buttons.
+    assistantOrbButton.setBounds (area.removeFromRight (40).withHeight (36).withY (10));
+    area.removeFromRight (8);
+    mixerButton.setBounds (area.removeFromRight (100).withHeight (36).withY (10));
+    area.removeFromRight (8);
+
+    homeButton.setBounds (area.removeFromLeft (homeWidth).withTrimmedRight (8));
+    auto controls = area.removeFromLeft (132); // joined transport controls
+    for (auto* b : { &recordButton, &playButton, &stopButton })
+        b->setBounds (controls.removeFromLeft (44));
     area.removeFromLeft (12);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);
@@ -150,9 +162,6 @@ void TransportBar::resized()
 
     masterCaption.setBounds (area.removeFromLeft (60));
     masterVolume.setBounds (area.removeFromLeft (220));
-    assistantOrbButton.setBounds (area.removeFromRight (40).withHeight (36).withY (10));
-    area.removeFromRight (8);
-    mixerButton.setBounds (area.removeFromRight (100).withHeight (36).withY (10));
 }
 
 } // namespace aurora::desktop

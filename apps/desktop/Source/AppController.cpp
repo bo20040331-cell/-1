@@ -199,6 +199,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onNew = [this] { createNewProject(); };
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
+    home.onResume = [this] { view.showHomeScreen (false); commandManager.commandStatusChanged(); };
     home.onRecent = [this] (const juce::File& folder)
     {
         confirmDiscardChanges ([this, folder] { (void) openProjectFolder (folder); });
@@ -226,6 +227,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     drummerStrip.onSourceChosen = [this] (bool external) { (void) setDrummerSource (external); };
 
     auto& transport = view.getTransportBar();
+    transport.onHomeClicked = [this] { goHome(); };
     transport.onPlayClicked = [this] { togglePlayPause(); };
     transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
@@ -2868,6 +2870,20 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
     view.setBuildStatus (describeStatus (session.getEngineHost()));
 }
 
+void AppController::goHome()
+{
+    if (session.isRecording())
+    {
+        view.showStatusMessage ("Stop recording first (R or Space)", true);
+        return;
+    }
+    finishPendingEdit();
+    if (isPlaying())
+        togglePlayPause();   // the start screen has no Stop button
+    view.showHomeScreen (true);
+    commandManager.commandStatusChanged();
+}
+
 void AppController::afterProjectReplaced()
 {
     view.showHomeScreen (false);   // New, Open and recovery all lead to the workspace
@@ -3103,7 +3119,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
                          pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
                          importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand });
+                         analyseClipsCommand, showHome });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -3265,6 +3281,10 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
             break;
+        case showHome:
+            info.setInfo ("Home", "Back to the start screen; the project stays open", "View", 0);
+            info.setActive (! view.isHomeScreenVisible());
+            break;
         case zoomIn:
             info.setInfo ("Zoom In", "Show less time, in more detail", "View", 0);
             info.addDefaultKeypress ('=', cmd);
@@ -3300,11 +3320,13 @@ bool AppController::perform (const InvocationInfo& info)
 {
     // Nothing happens behind the start screen: a shortcut that is not about
     // files shows the workspace it works on first.
-    if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings)
+    if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings
+        && info.commandID != showHome)
         view.showHomeScreen (false);
 
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
+    if (info.commandID == showHome)      { goHome(); return true; }
     if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
@@ -3440,6 +3462,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, analyseClipsCommand);
             break;
         case 2:
+            menu.addCommandItem (&commandManager, showHome);
+            menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
             menu.addSeparator();

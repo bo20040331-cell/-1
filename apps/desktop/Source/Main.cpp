@@ -315,6 +315,7 @@ private:
 
             auto& home = view.getHomeScreen();
             check (view.isHomeScreenVisible() && ! view.getAssistantOrb().isVisible(), "start screen appears at launch");
+            check (! home.getResumeButton().isVisible(), "nothing to go back to at launch");
             check (home.getSpokenLine().isNotEmpty() && home.getOrb().isShowing(), "start screen shows the orb and its line");
             saveShot ("-home");
             home.onNew();
@@ -369,6 +370,18 @@ private:
             check (view.getWorkspaces().getArrangeView().getContent().clips.size() == 1
                      && view.getWorkspaces().getArrangeView().getContent().tracks.size() == 1, "clip shown in Arrange");
             check (editSession->getContentEndSeconds() > 0.9, "clip length");
+
+            // Home and back: the open project is untouched.
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before Home");
+            view.getTransportBar().onHomeClicked();
+            check (view.isHomeScreenVisible() && ! controller->isPlaying(), "Home shows the start screen and pauses");
+            check (home.getResumeButton().isVisible(), "the start screen offers the way back");
+            saveShot ("-home-again");
+            home.onResume();
+            check (! view.isHomeScreenVisible() && editSession->getAudioClips().size() == 1, "back in the same project");
+            check (commands.invokeDirectly (AppController::showHome, false) && view.isHomeScreenVisible(), "View > Home");
+            home.onResume();
+            saveShot ("-home-button");
 
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play");
             check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop");
