@@ -34,6 +34,7 @@ add_subdirectory(core/commands)
 add_subdirectory(core/project)
 add_subdirectory(core/agent)
 add_subdirectory(core/analysis)
+add_subdirectory(core/jam)
 add_subdirectory(apps/mcp-bridge)
 
 if(AURORA_BUILD_APP)

@@ -20,3 +20,8 @@
 ## MCP 核准後執行動作
 
 新增 `undo`、`redo`、`export_wav`、`new_project`、`open_project`、`save_project`。它們沿用提議與核准 UI（包含 playtest auto-approve），但由 `Agent` 直接執行 action 回呼，不產生 Command 或 transaction。錄音或 transaction 中拒絕 undo/redo；新建／開啟遇到未存檔變更拒絕；匯出只允許寫入呼叫者指定的既有資料夾中的新 `.wav` 檔；存檔只允許原位置或新路徑。專案流程透過 `ProjectActions` 由 AppController 注入。
+
+
+## 即興合奏的身體（假大腦階段）
+
+新增 `core/jam`、`engine::JamSession` 與 Transport > Jam with Drums (Experimental)。目前只有假大腦：數四下後照原速打鼓，不會跟著吉他變速。詳見 docs/JAM.md。尚未在開發者的 Windows 電腦上實機試用。

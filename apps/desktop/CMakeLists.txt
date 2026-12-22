@@ -36,6 +36,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/ClipAnalyser.cpp
     Source/AudioSettingsDialog.h
     Source/AudioSettingsDialog.cpp
+    Source/JamWindow.h
+    Source/JamWindow.cpp
     Source/SmokeTest.h
     Source/SmokeTest.cpp)
 

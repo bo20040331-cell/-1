@@ -4,6 +4,7 @@
 #include <map>
 
 #include "ClipAnalyser.h"
+#include "JamWindow.h"
 #include "MainComponent.h"
 
 #include "aurora/agent/Agent.h"
@@ -80,7 +81,8 @@ public:
         clearSelectionCommand,
         importMidiCommand,
         exportMidiCommand,
-        analyseClipsCommand
+        analyseClipsCommand,
+        jamCommand
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -105,6 +107,9 @@ public:
     bool needsDiscardConfirmation();
 
     bool isPlaying() const;
+
+    /** nullptr until Transport > Jam with Drums was opened once. */
+    JamWindow* getJamWindow() const noexcept   { return jamWindow.get(); }
 
     /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
     bool suppressDialogs = false;
@@ -334,6 +339,7 @@ private:
     void afterProjectReplaced();
     void importAudioWithChooser();
     void openAudioSettings();
+    void openJamWindow();
     void setTempoFromText (const juce::String&);
     void togglePlayPause();
     void stopTransport();
@@ -377,6 +383,7 @@ private:
     MainComponent& view;
     juce::ApplicationCommandManager commandManager;
     std::unique_ptr<juce::FileChooser> fileChooser;
+    std::unique_ptr<JamWindow> jamWindow;   ///< experimental live drums (docs/JAM.md)
     bool shownAsPlaying = false;
     bool shownAsRecording = false;
     int recordingInput = 0;

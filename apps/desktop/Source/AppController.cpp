@@ -2,6 +2,7 @@
 #include "AppController.h"
 
 #include "AudioSettingsDialog.h"
+#include "JamWindow.h"
 
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
@@ -301,6 +302,7 @@ private:
 AppController::~AppController()
 {
     *alive = false;
+    jamWindow.reset();    // stops the live drums before the audio device goes away
     pluginScan.reset();   // stops a running scan first
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
@@ -2670,6 +2672,14 @@ void AppController::openAudioSettings()
     showAudioSettings (session.getEngineHost().getAudioDeviceManager(), &view);
 }
 
+void AppController::openJamWindow()
+{
+    if (jamWindow == nullptr)
+        jamWindow = std::make_unique<JamWindow> (session.getEngineHost().getAudioDeviceManager(), &view);
+    jamWindow->setVisible (true);
+    jamWindow->toFront (true);
+}
+
 //==============================================================================
 bool AppController::needsDiscardConfirmation()
 {
@@ -2854,7 +2864,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
                          pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
                          importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand });
+                         analyseClipsCommand, jamCommand });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -2935,6 +2945,9 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case audioSettings:
             info.setInfo ("Audio Settings...", "Choose the output device, sample rate and buffer size", "File", 0);
             info.addDefaultKeypress (',', cmd);
+            break;
+        case jamCommand:
+            info.setInfo ("Jam with Drums (Experimental)...", "Count in four beats on the guitar and play along with live drums", "Transport", 0);
             break;
         case addTrackCommand:
             info.setInfo ("Add Track", "Add an empty audio track at the bottom", "Edit", 0);
@@ -3117,6 +3130,7 @@ bool AppController::perform (const InvocationInfo& info)
         case exportMidiCommand: exportMidiWithChooser(); return true;
         case analyseClipsCommand: analyseSelectedOrAllClips(); return true;
         case audioSettings: openAudioSettings(); return true;
+        case jamCommand: openJamWindow(); return true;
 
         case showArrange:
         case showCompose:
@@ -3204,6 +3218,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
                     inputs.addItem (recordingInputMenuBase - 1, "(no input: turn one on in File > Audio Settings)", false, false);
                 menu.addSubMenu ("Recording Input", inputs);
             }
+            menu.addSeparator();
+            menu.addCommandItem (&commandManager, jamCommand);
             break;
         default:
             break;

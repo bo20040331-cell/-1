@@ -50,6 +50,8 @@ aurora_agent_llm (core/agent/llm)       本機小模型（M6d）：唯一連結 
                                         可用 -DAURORA_WITH_LOCAL_LLM=OFF 關閉。模型下載與檢查在 core/agent/daw 的 LocalModelStore；
                                         雲端模型（M6e）：core/agent 的 CloudModel（請求／回答／每月上限）＋ core/agent/daw 的 CloudModelClient（HTTPS）
 
+aurora_jam (core/jam)                   即興合奏的身體與大腦介面（純 C++20，只含假大腦）；經 engine::JamSession 接到音效裝置，見 docs/JAM.md
+
 aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 
 aurora_project (core/project)           純 C++20

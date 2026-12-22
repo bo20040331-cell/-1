@@ -1353,6 +1353,34 @@ private:
                 check (document->saveAs (toPath (recProject)).wasOk(), "save before recording");   // takes go to its audio folder
 
                 engine::testing::HostedAudio audio (*engineHost, 44100.0, 512, 2);
+
+                writeSmokeLogLine ("jam: open window, start, stop");
+                check (commands.invokeDirectly (AppController::jamCommand, false) && controller->getJamWindow() != nullptr
+                         && controller->getJamWindow()->isVisible(), "Jam window opens");
+                if (auto* jam = controller->getJamWindow())
+                {
+                    check (jam->startOrStop() && jam->isJamming(), "Jam starts");
+                    juce::AudioBuffer<float> silence (2, 512);
+                    silence.clear();
+                    audio.process (silence);
+                    const auto image = jam->getContentComponent()->createComponentSnapshot (jam->getContentComponent()->getLocalBounds());
+                    check (image.isValid(), "Jam window painted");
+                    if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
+                    {
+                        const juce::File target (shot);
+                        juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-jam.png"));
+                        if (out.openedOk())
+                        {
+                            out.setPosition (0);
+                            out.truncate();
+                            juce::PNGImageFormat().writeImageToStream (image, out);
+                        }
+                    }
+                    check (jam->startOrStop() && ! jam->isJamming(), "Jam stops");
+                    check (jam->startOrStop(), "Jam starts again");
+                    jam->closeButtonPressed();
+                    check (! jam->isJamming() && ! jam->isVisible(), "closing the window stops the jam");
+                }
                 check (! editSession->getAudioInputs().empty(), "virtual inputs");
 
                 juce::AudioBuffer<float> block (2, audio.getBlockSize());
