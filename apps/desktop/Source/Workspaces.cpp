@@ -35,7 +35,7 @@ WorkspaceTabs::WorkspaceTabs()
     aiStudio = new AIStudioView();
     auto assistant = std::make_unique<AssistantPanel>();
     assistantPanel = assistant.get();
-    aiStudio->setAssistantPanel (std::move (assistant));
+    aiStudio->setSettingsPanel (std::move (assistant));
     tabs.addTab ("AI Studio", theme::panel, aiStudio, true);
     pianoRoll = new PianoRollView();
     mixView = new MixView();
@@ -125,7 +125,7 @@ void WorkspaceTabs::resized()
         mixView->setBounds (dock);
         pianoRoll->setBounds (dock);
     }
-    else { resizeHandle->setBounds ({ }); mixView->setBounds ({ }); pianoRoll->setBounds ({ }); }
+    else { resizeHandle->setBounds ({ }); mixView->setBounds ({ }); pianoRoll->setBounds ({ }); mixerTab.setBounds ({ }); pianoTab.setBounds ({ }); }
     if (onLayoutChanged) onLayoutChanged();
 }
 void WorkspaceTabs::mouseDown (const juce::MouseEvent& e)

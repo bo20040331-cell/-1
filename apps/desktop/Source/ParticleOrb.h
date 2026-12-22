@@ -20,8 +20,24 @@ class ParticleOrb final : public juce::Component,
 public:
     enum class State { rest, listen, think, speak, play };
 
+    /** What makes one orb different from another. The default is AURORA itself. */
+    struct Style
+    {
+        struct Ring { float size, lean, roll, width; };   ///< size in sphere radii; angles in radians
+
+        juce::Colour deep { 0xff8e3b54 }, middle { 0xffc98a9e }, high { 0xffb9a3e3 }, light { 0xffe2d7f4 },   ///< the cloud, dark to bright
+                     ring { 0xffa9a2b6 };
+        std::vector<Ring> rings;         ///< empty: AURORA's own ring
+        double startTime = 0.0;          ///< so that two orbs do not move alike
+
+        /** A look of its own for a planet: random, but always the same for the same seed. */
+        static Style planet (juce::int64 seed);
+    };
+
     /** @param small the corner orb: fewer particles, ring kept inside the bounds. */
     explicit ParticleOrb (bool small);
+    /** A planet: the same sphere as the corner orb in its own colours and rings, with fewer frames. */
+    explicit ParticleOrb (const Style&);
     ~ParticleOrb() override;
 
     void setState (State);
@@ -60,16 +76,20 @@ private:
     struct Particle { float x, y, z, depth; };
     struct Look { float radius, spread, spin, pulse; };
 
+    ParticleOrb (bool small, bool planet, const Style&);
     static Look lookFor (State) noexcept;
     void timerCallback() override;
     void updateTimer();
     void rebuildImages (float scale);
     void drawParticles();
-    void drawRing (juce::Graphics&, bool behind) const;
+    void drawRing (juce::Graphics&, const Style::Ring&, bool behind) const;
+    int activeFramesPerSecond() const noexcept { return planet ? 15 : 30; }
     void splat (juce::Image::BitmapData&, float x, float y, float size, float strength, int colour) const;
     float getPulse() const noexcept;
 
-    const bool small;
+    const bool small, planet;
+    const Style style;
+    std::vector<Style::Ring> rings;
     State state = State::rest;
     Look look = lookFor (State::rest);
     bool reducedMotion = false, beatRunning = false, dragged = false;

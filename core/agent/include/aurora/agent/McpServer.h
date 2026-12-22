@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace aurora::agent
 {
@@ -83,6 +84,12 @@ public:
     /** The client's name from initialize ("an MCP client" before that). */
     const std::string& getClientName() const noexcept   { return clientName; }
 
+    /** Names of the clients that have introduced themselves and are still there, each once, sorted. */
+    std::vector<std::string> getConnectedClients() const;
+
+    /** The connection was switched off as a whole: nobody is connected any more. */
+    void forgetClients()   { clients.clear(); }
+
     /** The MCP tool list (name, description, inputSchema), as tools/list answers. */
     Json listTools() const;
 
@@ -104,6 +111,7 @@ private:
     ApprovalHandler& approvals;
     std::string version;
     std::string clientName = "an MCP client";
+    std::map<std::uint64_t, std::string> clients;   ///< by session
     std::shared_ptr<WaitingMap> waiting = std::make_shared<WaitingMap>();   ///< weakly held by approval callbacks
     std::uint64_t nextTicket = 1;
 };

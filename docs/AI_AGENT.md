@@ -136,7 +136,7 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 
 ## 助手面板（M6b）
 
-AI Studio 分頁是 `AssistantPanel`（獨立的 Component；M5 的 AIStudioView 完成後會放在其中一區）。
+對話在右下角小球上方的 `AssistantPopup`；`AssistantPanel` 保存狀態。AI Studio 沒有聊天區，是一片星空：「生出星球」→ 選一個 AI 放上去 → 取名字。接上的 AI 會以小星球出現在首頁。新接上的 AI 若還沒有星球會自動得到一顆；使用者移除過的不會自己回來。名單存在 `Assistant.settings` 的 `planets`。移除星球不會切斷那個 AI 的連線。
 
 - 輸入一句話，按 Enter 或 **Preview**：`AppController::previewAiRequest` 用規則解析並 `Agent::prepare`，面板列出步驟（要靠前面步驟的會註明「執行時再檢查」）。**專案不會改變。**
 - **Apply**：`applyAiChange` 先結束推桿拖動，錄音中則拒絕；再 `Agent::approve`。成功後顯示「Done」，整組是一個 Undo 步驟；失敗則顯示原因，專案不變。
@@ -157,7 +157,7 @@ AI 應用程式 ──stdin/stdout（MCP, JSON-RPC 一行一則）──▶ auro
 
 - **開關**：AI Studio 的「Allow AI apps (MCP)」，預設關閉，記在 `<使用者應用程式資料>/AURORA/Assistant.settings`。打開時只在 127.0.0.1 的空閒埠聆聽，並把埠號與隨機權杖寫入 `<使用者應用程式資料>/AURORA/mcp.json`（Windows：`%APPDATA%\AURORA\mcp.json`；非 Windows 一建立就是只有本人可讀寫（0600），做不到就不啟動）；關閉或正常結束時刪除。沒有正確權杖的連線會收到「Not authorised」並被斷開。
 - **工具**：`tools/list` 提供所有唯讀工具（立即回答）、每個修改工具（一次呼叫＝提議一步）以及 `propose_change`（多步、一次 Undo）。說明文字會告訴 AI：修改必須等使用者在 AURORA 按 Apply，回答在那之後才會來。
-- **同意流程**：提議先經 `Agent::prepare` 檢查（不合格立即回錯誤，使用者不會看到），再顯示在助手面板（摘要前標示用戶端名稱），並切到 AI Studio。Apply → 執行並回報結果；Cancel、使用者改打別的指令、另一個提議取代、預覽後專案有變、關掉 MCP → 回報「未套用」與原因。一次只有一個等待中的提議。用戶端送 `notifications/cancelled` 或斷線時，它等待中的提議會從面板撤下（依 MCP 規定，被取消的請求不再回答）。
+- **同意流程**：提議先經 `Agent::prepare` 檢查（不合格立即回錯誤，使用者不會看到），再打開小球的對話顯示（寫明是哪個用戶端想改），不切換頁面。Apply → 執行並回報結果；Cancel、使用者改打別的指令、另一個提議取代、預覽後專案有變、關掉 MCP → 回報「未套用」與原因。一次只有一個等待中的提議。用戶端送 `notifications/cancelled` 或斷線時，它等待中的提議會從面板撤下（依 MCP 規定，被取消的請求不再回答）。
 - **aurora-mcp**：放在 AURORA 旁邊（建置後自動複製；Windows CI 一起上傳）。AURORA 沒開或 MCP 關閉時，每個請求都回「AURORA is not running, or MCP is off…」；下一個請求會再試一次連線。stdin 結束時，最多等 10 分鐘把還欠的回答收完再結束。可用環境變數 `AURORA_MCP_CONNECTION_FILE` 指定連線檔。
 - **版本**：支援 MCP 協定 2025-06-18、2025-03-26、2024-11-05（用戶端要求的版本不支援時回最新版）。`initialize` 必須帶字串 `protocolVersion`。
 - **防護**：欄位型別不對的訊息一律回錯誤，不會讓 AURORA 出例外。單行超過 1 MB（aurora-mcp 與 AURORA 都檢查）、一個用戶端有超過 64 則訊息排隊等訊息執行緒、未讀回覆超過 8 MB，或有回覆要寫但用戶端 3 秒都不讀：該用戶端被斷開。

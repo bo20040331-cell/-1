@@ -363,6 +363,26 @@ TEST_CASE ("MCP: a client that goes away withdraws its waiting change", "[agent]
     CHECK (f.replies.size() == 1);
 }
 
+TEST_CASE ("MCP: connected clients are known by name until they leave", "[agent][mcp]")
+{
+    Fixture f;
+    CHECK (f.server.getConnectedClients().empty());
+    const auto hello = [] (int id, const char* name)
+    {
+        return Json { { "jsonrpc", "2.0" }, { "id", id }, { "method", "initialize" },
+                      { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", name } } } } } };
+    };
+    f.send (hello (1, "opencode"), 1);
+    f.send (hello (1, "codex"), 2);
+    f.send (hello (1, "codex"), 3);
+    CHECK (f.server.getConnectedClients() == std::vector<std::string> { "codex", "opencode" });
+    f.server.closeSession (2);
+    CHECK (f.server.getConnectedClients().size() == 2);   // the other codex is still there
+    f.server.closeSession (3);
+    f.server.closeSession (9);
+    CHECK (f.server.getConnectedClients() == std::vector<std::string> { "opencode" });
+}
+
 TEST_CASE ("aurora-mcp skips over-long messages", "[agent][mcp]")
 {
     std::istringstream in (std::string (R"({"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":")") + std::string (300, 'x') + "\"}}\n"

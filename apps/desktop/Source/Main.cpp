@@ -1253,19 +1253,6 @@ private:
                          && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun
                          && editSession->getNumAudioTracks() == 0, "AI preview changes nothing");
 
-                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
-                {
-                    const juce::File target (shot);
-                    const auto image = panel.createComponentSnapshot (panel.getLocalBounds());
-                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-ai.png"));
-                    if (out.openedOk())
-                    {
-                        out.setPosition (0);
-                        out.truncate();
-                        juce::PNGImageFormat().writeImageToStream (image, out);
-                    }
-                }
-
                 check (controller->applyAiChange().wasOk() && editSession->getNumAudioTracks() == 2
                          && editSession->getAudioTracks()[1].muted && editSession->getAudioTracks()[1].instrument
                          && ! panel.hasPreview(), "AI apply");
@@ -1322,8 +1309,52 @@ private:
                               { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", "Smoke Client" } } } } } }, collect);
                 mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 2 }, { "method", "tools/call" },
                               { "params", { { "name", "set_tempo" }, { "arguments", { { "bpm", 133 } } } } } }, collect);
+                {
+                    // The user makes a planet, puts an AI on it and names it; the app that
+                    // connected by itself has one too. Connected ones are on the start screen.
+                    controller->refreshAgents();
+                    auto& studio = view.getWorkspaces().getAIStudio();
+                    const auto find = [] (const auto& planets, const juce::String& ai) -> const AgentInfo*
+                    {
+                        for (const auto& p : planets)
+                            if (p->getInfo().ai == ai && ! p->getBounds().isEmpty())
+                                return &p->getInfo();
+                        return nullptr;
+                    };
+                    const auto* client = find (studio.getSky().getPlanets(), "app:Smoke Client");
+                    check (client != nullptr && client->connected && find (home.getPlanets(), "app:Smoke Client") != nullptr,
+                           "a connected AI app is a planet on both pages");
+
+                    view.showAssistantPopup (false);
+                    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+                    view.getWorkspaces().finishSliding();   // the mixer is closed
+                    studio.getSky().onCreate();
+                    check (panel.isVisible() && panel.getShownPlanet().ai.isEmpty(), "a new planet is empty and opens");
+                    panel.chooseAi ("app:Smoke Client");
+                    panel.enterName (juce::String::fromUTF8 ("小夜"));
+                    client = find (home.getPlanets(), "app:Smoke Client");
+                    check (client != nullptr && client->name == juce::String::fromUTF8 ("小夜") && home.getPlanets().size() >= 1,
+                           "the AI moved to the new planet, and the start screen shows its name");
+                    saveShot ("-ai-settings");
+
+                    const char* others[] { "brain", "cloud", "apps" };
+                    for (const auto* ai : others)
+                    {
+                        studio.getSky().onCreate();
+                        panel.chooseAi (ai);
+                        check (panel.getShownPlanet().ai == ai, "an AI is put on a planet");
+                        check (find (home.getPlanets(), ai) == nullptr, "an AI that is not connected is not on the start screen");
+                    }
+                    studio.pickAgent ({});
+                    check (! panel.isVisible(), "no planet picked: no settings");
+                    saveShot ("-ai");
+                    view.showHomeScreen (true);
+                    saveShot ("-home-agents");
+                    view.showHomeScreen (false);
+                    view.showAssistantPopup (true);
+                }
                 check (mcpReplies.size() == 1 && panel.hasPreview() && panel.getPreview().summary.contains ("Smoke Client")
-                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio
+                         && view.getAssistantPopup().isOfferingChange() && view.getAssistantPopup().isVisible()
                          && ! juce::exactlyEqual (document->getSettings().tempoBpm, 133.0), "MCP change waits in the panel");
                 check (controller->applyAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 133.0)
                          && mcpReplies.size() == 2 && mcpReplies[1]["result"]["isError"] == false, "MCP change applied after Apply");

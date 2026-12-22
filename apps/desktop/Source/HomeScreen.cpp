@@ -133,6 +133,58 @@ void HomeScreen::setState (ParticleOrb::State newState, bool brainConnected)
     }
 }
 
+void HomeScreen::setAgents (const std::vector<AgentInfo>& agents)
+{
+    std::vector<AgentInfo> connectedOnes;
+    for (const auto& a : agents)
+        if (a.connected)
+            connectedOnes.push_back (a);
+
+    bool same = connectedOnes.size() == planets.size();
+    for (size_t i = 0; same && i < planets.size(); ++i)
+        same = planets[i]->getInfo() == connectedOnes[i];
+    if (same)
+        return;
+
+    planets.clear();
+    for (const auto& a : connectedOnes)
+    {
+        auto p = std::make_unique<PlanetButton> (a);
+        p->setReducedMotion (reducedMotion);
+        p->onClick = [this, id = a.id] { if (onAgent) onAgent (id); };
+        addAndMakeVisible (*p);
+        planets.push_back (std::move (p));
+    }
+    placePlanets();
+}
+
+void HomeScreen::setReducedMotion (bool reduced)
+{
+    reducedMotion = reduced;
+    orb.setReducedMotion (reduced);
+    for (auto& p : planets)
+        p->setReducedMotion (reduced);
+}
+
+/** Beside the orb, left and right in turn, at a height and distance of its own. */
+void HomeScreen::placePlanets()
+{
+    const auto centre = orb.getBounds().getCentre().toFloat();
+    const auto radius = (float) orb.getWidth() / 2.7f;
+    static constexpr float heights[] { -0.35f, 0.30f, 0.75f, -0.85f };
+    for (size_t i = 0; i < planets.size(); ++i)
+    {
+        juce::Random random (PlanetButton::seedFor (planets[i]->getInfo().id));
+        const auto side = i % 2 == 0 ? 1.0f : -1.0f;
+        const auto column = (float) (i / 8);
+        const auto size = 84 + random.nextInt (30);
+        const auto x = centre.x + side * (radius * (1.62f + 0.18f * random.nextFloat()) + 110.0f * column);
+        const auto y = centre.y + radius * (heights[(i / 2) % 4] + (side < 0.0f ? 0.12f : 0.0f));
+        planets[i]->setBounds (juce::Rectangle<float> (118.0f, (float) (size + PlanetButton::labelHeight))
+                                   .withCentre ({ x, y }).toNearestInt().constrainedWithin (getLocalBounds()));
+    }
+}
+
 void HomeScreen::showRecentMenu()
 {
     juce::PopupMenu menu;
@@ -195,6 +247,7 @@ void HomeScreen::resized()
     for (auto* b : { &newButton, &openButton, &recentButton, &settingsButton })
         b->setBounds (row.removeFromLeft (each));
 
+    placePlanets();
     drawBackground();
 }
 

@@ -5,6 +5,7 @@
 
 #include "ClipAnalyser.h"
 #include "MainComponent.h"
+#include "PlanetList.h"
 
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/CloudModel.h"
@@ -111,6 +112,11 @@ public:
     /** Back to the start screen; the project stays open. Playback pauses, and a
         recording has to be stopped first. */
     void goHome();
+
+    /** Shows which AIs are connected (the planets in AI Studio and on the start screen). */
+    void refreshAgents();
+    /** Makes a new, empty planet and opens it; returns its id. */
+    juce::String createPlanet();
 
     /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
     bool suppressDialogs = false;
@@ -455,6 +461,9 @@ private:
     agent::cloud::CloudSettings cloudSettings;
     std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
     bool cloudSettingsPersist = false;
+    PlanetList planets;
+    void savePlanets();
+    void planetsChanged();
     void stopThinking();
     std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
     int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
