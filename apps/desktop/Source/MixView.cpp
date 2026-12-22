@@ -317,6 +317,29 @@ public:
         auto area = getLocalBounds().reduced (6);
         nameArea = area.removeFromTop (18);
         area.removeFromTop (16);
+        if (getHeight() < compactHeight)
+        {
+            // A low panel: everything else left, so that the fader keeps its length.
+            valueArea = area.removeFromBottom (18);
+            if (! master)
+            {
+                outputBox.setBounds (area.removeFromBottom (22).reduced (1, 0));
+                area.removeFromBottom (4);
+                auto left = area.removeFromLeft (46);
+                pan.setBounds (left.removeFromTop (34).withSizeKeepingCentre (34, 34));
+                left.removeFromTop (12);
+                auto buttons = left.removeFromTop (20);
+                muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+                soloButton.setBounds (buttons.reduced (1, 0));
+                left.removeFromTop (4);
+                for (auto& b : effectButtons)
+                    b->setBounds (left.removeFromTop (18).reduced (1, 1));
+                addFxButton.setBounds (left.removeFromTop (18).reduced (1, 1));
+            }
+            meterArea = area.removeFromRight (12);
+            fader.setBounds (area);
+            return;
+        }
         if (! master)
         {
             pan.setBounds (area.removeFromTop (44).withSizeKeepingCentre (44, 44));
@@ -341,6 +364,7 @@ public:
         fader.setBounds (area);
     }
 
+    static constexpr int compactHeight = 380;
     juce::Slider fader, pan;
     juce::TextButton muteButton { "M" }, soloButton { "S" };
     juce::ComboBox outputBox;
@@ -527,7 +551,7 @@ public:
 
         for (auto& k : knobs)
         {
-            auto column = area.removeFromLeft (84);
+            auto column = area.removeFromLeft (84).withTrimmedBottom (std::max (0, area.getHeight() - 110));
             k->name.setBounds (column.removeFromTop (14));
             k->value.setBounds (column.removeFromBottom (14));
             k->slider.setBounds (column.withSizeKeepingCentre (std::min (column.getWidth(), column.getHeight()), column.getHeight()));
@@ -713,7 +737,13 @@ void MixView::resized()
 {
     auto area = getLocalBounds();
     if (effectPanel != nullptr && effectPanel->isVisible())
-        effectPanel->setBounds (area.removeFromBottom (effectPanelHeight));
+    {
+        // Beside the strips when the panel is low, so that the faders stay in reach.
+        if (area.getHeight() < 460 && area.getWidth() > 760)
+            effectPanel->setBounds (area.removeFromRight (juce::jmin (560, area.getWidth() / 2)));
+        else
+            effectPanel->setBounds (area.removeFromBottom (effectPanelHeight));
+    }
     master->setBounds (area.removeFromRight (stripWidth + 12));
     viewport.setBounds (area);
     const auto height = std::max (0, area.getHeight() - viewport.getScrollBarThickness());

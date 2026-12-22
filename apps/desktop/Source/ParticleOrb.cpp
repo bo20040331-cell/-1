@@ -356,7 +356,9 @@ void ParticleOrb::drawRing (juce::Graphics& g, bool behind) const
             const auto near = 2.13f / (2.13f - z);
             g.setColour (ringGrey.interpolatedWith (pale, light)
                              .withAlpha (behind ? 0.14f + 0.30f * light : 0.34f + 0.66f * light));
-            g.drawLine ({ from, to }, (small ? 0.8f : 1.0f) * near * near * (0.6f + 0.7f * light));
+            // A little longer than its share, so that no gap shows between two pieces.
+            const juce::Line<float> piece (from, to);
+            g.drawLine (piece.withLengthenedEnd (0.35f), (small ? 0.8f : 1.0f) * near * near * (0.6f + 0.7f * light));
         }
         from = to;
         z = nextZ;

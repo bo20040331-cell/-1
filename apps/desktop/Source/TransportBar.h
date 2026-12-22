@@ -42,6 +42,7 @@ public:
     std::function<void()> onAssistantOrbClicked;
     void setRecording (bool);
     void setMixerOpen (bool open) { mixerButton.setToggleState (open, juce::dontSendNotification); }
+    bool isShowingMixerOpen() const              { return mixerButton.getToggleState(); }
     bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
     void setTimeSignatureText (const juce::String&);

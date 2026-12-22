@@ -24,6 +24,14 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::Label::textWhenEditingColourId, text);
     setColour (juce::Label::backgroundWhenEditingColourId, panelRaised);
     setColour (juce::Label::outlineWhenEditingColourId, accent);
+    setColour (juce::TextEditor::backgroundColourId, background);
+    setColour (juce::TextEditor::textColourId, text);
+    setColour (juce::TextEditor::outlineColourId, outline);
+    setColour (juce::TextEditor::focusedOutlineColourId, accent);
+    setColour (juce::CaretComponent::caretColourId, accent);
+    setColour (juce::ScrollBar::thumbColourId, buttonPressed);
+    setColour (juce::ListBox::backgroundColourId, background);
+    setColour (juce::ToggleButton::tickColourId, accent);
     setColour (juce::TextEditor::highlightColourId, accent.withAlpha (0.4f));
 
     setColour (juce::TabbedComponent::backgroundColourId, panel);
@@ -32,6 +40,8 @@ AuroraLookAndFeel::AuroraLookAndFeel()
     setColour (juce::TabbedButtonBar::frontTextColourId, tabFrontText);
 
     setColour (juce::PopupMenu::backgroundColourId, panel);
+    setColour (juce::PopupMenu::textColourId, text);
+    setColour (juce::PopupMenu::highlightedTextColourId, text);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.25f));
 }
 

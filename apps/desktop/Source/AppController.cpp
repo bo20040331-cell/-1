@@ -211,7 +211,6 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
     auto& transport = view.getTransportBar();
-    view.getWorkspaces().onWorkspaceChanged = [&transport] (Workspace w) { transport.setMixerOpen (w == Workspace::mix); };
     transport.onPlayClicked = [this] { togglePlayPause(); };
     transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
@@ -363,6 +362,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
     {
+        view.getTransportBar().setMixerOpen (w == Workspace::mix);
         view.showStatusMessage (getWorkspaceName (w) + " workspace");
     };
 

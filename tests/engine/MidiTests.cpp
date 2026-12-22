@@ -142,8 +142,9 @@ namespace
 
         ~BuiltInDrumCacheHold()
         {
-            if (moved)
-                held.moveFileTo (source);
+            // Another test process may have made the samples again meanwhile.
+            if (moved && (source.exists() || ! held.moveFileTo (source)))
+                held.deleteRecursively();
         }
 
         bool moveAside()

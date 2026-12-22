@@ -327,7 +327,8 @@ private:
 
             writeSmokeLogLine ("workspace: show Mix");
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
-            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
+            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix
+                     && view.getTransportBar().isShowingMixerOpen(), "Mix workspace shown");
             {
                 // The corner orb: a conversation that changes nothing until Apply.
                 auto& orb = view.getAssistantOrb();
@@ -679,7 +680,9 @@ private:
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
 
+                view.getWorkspaces().finishSliding();
                 const auto image = pianoRoll.createComponentSnapshot (pianoRoll.getLocalBounds());
+                saveShot ("-pianoroll-panel");
                 check (image.isValid() && pianoRoll.getWidth() > 300, "piano roll painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
                 {
@@ -847,7 +850,9 @@ private:
                          && mix.getContent().strips[0].effects[1].effectId == reverbId, "undo brings the reverb back");
                 mix.selectEffect (track, reverbId);
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
+                saveShot ("-mixer-panel");
                 check (image.isValid() && mix.getWidth() > 300, "mixer painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
                 {
@@ -1048,6 +1053,7 @@ private:
                          && mix.getContent().strips.at (0).effects[0].effectId == fxId, "undo brings the plug-in back");
                 mix.selectEffect (track, fxId);
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
                 check (image.isValid(), "plug-in panel painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
@@ -1098,6 +1104,7 @@ private:
                 check (commands.invokeDirectly (AppController::redo, false) && editSession->getTrackOutput (track) == busId
                          && mix.getOutputBox (track)->getSelectedId() == 2, "redo: into the bus again");
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
                 check (image.isValid(), "bus painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())

@@ -1,13 +1,15 @@
-# Fake Brain
+# 假大脑
 
-This Python 3 example connects only to `127.0.0.1`. It reads a JSON connection file (default: `%USERPROFILE%/.aurora/body-link.json`) containing `{"port":47800,"token":"..."}`. Start AURORA's BodyLink listener first, then run:
+用来测试 AURORA「身体」接口的小程序（Python 3，只用标准库，只连 `127.0.0.1`）。先打开 AURORA，再运行：
 
-```powershell
+```
 python examples/fake_brain/fake_brain.py
 ```
 
-Use `--connection-file PATH` to select another connection file. After hello/version negotiation it sends one heartbeat per second. For each newly observed pair of playing beats it schedules C major (C4/E4/G4) one beat ahead, and cycles the five AI states. Ctrl+C closes the local TCP socket cleanly.
+它从 AURORA 写的连接文件读端口和密码（Windows 在 `%APPDATA%\AURORA\body-link.json`），然后：
 
-Wire payloads use little-endian fields: hello is `<minimum u16, maximum u16, token byte length u16, UTF-8 token>`; successful hello reply is selected version u16. Transport is `<beat f64, bpm f64, playing u8>`. Note is `<track u8, pitch u8, velocity u8, start beat f64, length beats f64>`. State is one enum byte and heartbeat is a u64 sequence. Audio chunks are `<sample rate u32, float32 mono samples...>`.
+- 每半秒送一次心跳。
+- 印出麦克风的音量。
+- AURORA 播放时，每两拍提前排一个和弦（C、Am、F、G），由 AURORA 试听出来，不会写进专案。
 
-The client intentionally has no external dependencies and opens no cloud connections.
+`--connection-file 路径` 指定别的连接文件，`--seconds 10` 跑十秒就停。消息格式见 [docs/BODY_LINK.md](../../docs/BODY_LINK.md)。

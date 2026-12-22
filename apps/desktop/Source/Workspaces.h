@@ -41,6 +41,8 @@ public:
     /** The part of the bottom panel that shows right now, while it slides too. */
     int getShownPanelHeight() const noexcept { return juce::jmin (panelHeight, juce::jmax (0, getHeight() - 180)); }
     std::function<void()> onLayoutChanged;
+    /** Ends the slide at once (the smoke test does not wait for it). */
+    void finishSliding() { stopTimer(); panelHeight = targetHeight; resized(); }
     int getRememberedPanelHeight() const noexcept { return savedHeight; }
     void setRememberedPanelHeight (int h) noexcept { savedHeight = juce::jlimit (120, 900, h); }
     void setPanelHeight (int);
@@ -63,8 +65,8 @@ private:
     MixView* mixView = nullptr;
     AIStudioView* aiStudio = nullptr;
     AssistantPanel* assistantPanel = nullptr;
-    juce::TextButton mixerTab { juce::String::fromUTF8 ("\xe6\xb7\xb7\xe9\x9f\xb3\xe5\x99\xa8") };
-    juce::TextButton pianoTab { juce::String::fromUTF8 ("\xe9\x8b\xbc\xe7\x90\xb4\xe6\x8d\xb2\xe7\xb0\xbe") };
+    juce::TextButton mixerTab { juce::String::fromUTF8 ("混音器") };
+    juce::TextButton pianoTab { juce::String::fromUTF8 ("钢琴卷帘") };
     std::unique_ptr<PanelResizeHandle> resizeHandle;
     int panelHeight = 0, targetHeight = 0, savedHeight = 300, dragStartHeight = 0;
     bool dragging = false;
