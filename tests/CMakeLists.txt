@@ -74,14 +74,13 @@ if(AURORA_BUILD_APP)
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
         aurora::agent_daw
-        aurora::body
+        aurora::body_server
         aurora::mcp_bridge
         aurora::analysis
         Catch2::Catch2)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)
     target_compile_definitions(aurora_engine_tests PRIVATE
-        JUCE_MODAL_LOOPS_PERMITTED=0
         AURORA_TEST_PLUGIN="$<GENEX_EVAL:$<TARGET_PROPERTY:aurora_test_gain_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>")
 
     aurora_set_warnings(aurora_engine_tests)

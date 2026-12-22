@@ -150,6 +150,7 @@ void AssistantPanel::requestPreview()
     conversation.moveCaretToEnd();
     conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n\n你：") + input.getText().trim(), juce::dontSendNotification);
     conversation.moveCaretToEnd();
+    lastAnswer.clear();
     if (onPreview)
         onPreview (input.getText().trim());
 }
@@ -165,8 +166,10 @@ void AssistantPanel::showPreview (const AssistantPreview& p)
     previewButton.setEnabled (true);
     applyButton.setEnabled (hasPreview());
     cancelButton.setEnabled (hasPreview());
+    lastAnswer.clear();
     updateVisibility();
     repaint();
+    stateChanged();
 }
 
 void AssistantPanel::showAnswer (const juce::String& question, const juce::String& answer)
@@ -178,6 +181,7 @@ void AssistantPanel::showAnswer (const juce::String& question, const juce::Strin
 {
     juce::ignoreUnused (question);
     answerCommand = suggestedCommand;
+    lastAnswer = answer;
     answerCommandButton.setVisible (answerCommand.isNotEmpty());
     conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n助手：") + answer, juce::dontSendNotification);
     conversation.moveCaretToEnd();
@@ -192,12 +196,14 @@ void AssistantPanel::clearPreview()
     cancelButton.setEnabled (thinking);
     updateVisibility();
     repaint();
+    stateChanged();
 }
 
 void AssistantPanel::showMessage (const juce::String& text, bool isError)
 {
     message.setColour (juce::Label::textColourId, isError ? theme::error : theme::accent);
     message.setText (text, juce::dontSendNotification);
+    stateChanged();
 }
 
 void AssistantPanel::setMcpState (bool enabled, const juce::String& status)
@@ -252,6 +258,7 @@ void AssistantPanel::setThinking (bool isThinking)
     applyButton.setEnabled (! thinking && hasPreview());
     cancelButton.setEnabled (thinking || hasPreview());
     updateVisibility();
+    stateChanged();
 }
 
 void AssistantPanel::setUndoEnabled (bool enabled)

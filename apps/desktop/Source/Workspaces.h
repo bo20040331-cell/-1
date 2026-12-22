@@ -6,52 +6,68 @@
 #include "AssistantPanel.h"
 #include "PianoRollView.h"
 #include "MixView.h"
-
 #include <juce_gui_basics/juce_gui_basics.h>
-
 #include <array>
 #include <functional>
+#include <memory>
 
 namespace aurora::desktop
 {
-
-/** The four product workspaces. All of them show the same project. */
+class PanelResizeHandle final : public juce::Component
+{
+public:
+    std::function<void (int)> onDrag;
+    void mouseDown (const juce::MouseEvent&) override { startHeight = height; }
+    void mouseDrag (const juce::MouseEvent& e) override { if (onDrag) onDrag (startHeight - e.getDistanceFromDragStartY()); }
+    int height = 300;
+private:
+    int startHeight = 300;
+};
 enum class Workspace { arrange, compose, mix, aiStudio };
-
-inline constexpr std::array<Workspace, 4> allWorkspaces { Workspace::arrange, Workspace::compose,
-                                                          Workspace::mix, Workspace::aiStudio };
-
+inline constexpr std::array<Workspace, 2> allWorkspaces { Workspace::arrange, Workspace::aiStudio };
 juce::String getWorkspaceName (Workspace);
 
-/** Tabs for the four workspaces. Arrange holds the multitrack timeline (M2),
-    Compose the piano roll (M3), Mix the mixer (M4), AI Studio the music
-    analysis (M5b) and the AI assistant (M6b). */
-class WorkspaceTabs final : public juce::TabbedComponent
+class WorkspaceTabs final : public juce::Component, private juce::Timer
 {
 public:
     WorkspaceTabs();
-
     void showWorkspace (Workspace);
     Workspace getCurrentWorkspace() const;
-
+    void showMixer();
+    void showPianoRoll();
+    void toggleMixer();
+    bool isBottomPanelVisible() const noexcept { return targetHeight > 0; }
+    int getPanelHeight() const noexcept { return panelHeight; }
+    /** The part of the bottom panel that shows right now, while it slides too. */
+    int getShownPanelHeight() const noexcept { return juce::jmin (panelHeight, juce::jmax (0, getHeight() - 180)); }
+    std::function<void()> onLayoutChanged;
+    int getRememberedPanelHeight() const noexcept { return savedHeight; }
+    void setRememberedPanelHeight (int h) noexcept { savedHeight = juce::jlimit (120, 900, h); }
+    void setPanelHeight (int);
     std::function<void (Workspace)> onWorkspaceChanged;
-
-    ArrangeView& getArrangeView() noexcept   { return *arrangeView; }
-    PianoRollView& getPianoRoll() noexcept   { return *pianoRoll; }
-    MixView& getMixView() noexcept           { return *mixView; }
-    AIStudioView& getAIStudio() noexcept     { return *aiStudio; }
+    ArrangeView& getArrangeView() noexcept { return *arrangeView; }
+    PianoRollView& getPianoRoll() noexcept { return *pianoRoll; }
+    MixView& getMixView() noexcept { return *mixView; }
+    AIStudioView& getAIStudio() noexcept { return *aiStudio; }
     AssistantPanel& getAssistantPanel() noexcept { return *assistantPanel; }
-
+    void resized() override;
+    void paint (juce::Graphics&) override;
 private:
-    void currentTabChanged (int newIndex, const juce::String&) override;
-
-    ArrangeView* arrangeView = nullptr;   // owned by the tab
-    PianoRollView* pianoRoll = nullptr;   // owned by the tab
-    MixView* mixView = nullptr;           // owned by the tab
-    AIStudioView* aiStudio = nullptr;     // owned by the tab
-    AssistantPanel* assistantPanel = nullptr;   // owned by aiStudio
-
+    void timerCallback() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    ArrangeView* arrangeView = nullptr;
+    PianoRollView* pianoRoll = nullptr;
+    MixView* mixView = nullptr;
+    AIStudioView* aiStudio = nullptr;
+    AssistantPanel* assistantPanel = nullptr;
+    juce::TextButton mixerTab { juce::String::fromUTF8 ("\xe6\xb7\xb7\xe9\x9f\xb3\xe5\x99\xa8") };
+    juce::TextButton pianoTab { juce::String::fromUTF8 ("\xe9\x8b\xbc\xe7\x90\xb4\xe6\x8d\xb2\xe7\xb0\xbe") };
+    std::unique_ptr<PanelResizeHandle> resizeHandle;
+    int panelHeight = 0, targetHeight = 0, savedHeight = 300, dragStartHeight = 0;
+    bool dragging = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WorkspaceTabs)
 };
-
-} // namespace aurora::desktop
+}

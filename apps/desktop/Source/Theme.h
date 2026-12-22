@@ -7,14 +7,7 @@
 namespace aurora::desktop::theme
 {
     inline const juce::Colour background { 0xff1c1a22 };
-    inline const juce::Colour orbCore { 0xff8e3b54 };
-    inline const juce::Colour orbRose { 0xffc98a9e };
     inline const juce::Colour orbLavender { 0xffb9a3e3 };
-    inline const juce::Colour orbRing { 0xffa9a2b6 };
-    inline const juce::Colour orbHighlight { 0xffe2d7f4 };
-    inline const juce::Colour orbGlassLight { 0xff4a4060 };
-    inline const juce::Colour orbGlassMid { 0xff2a2437 };
-    inline const juce::Colour orbGlassDark { 0xff15121c };
     inline const juce::Colour homeGlow { 0xff2e2838 };
     inline const juce::Colour homeMid { 0xff211e29 };
     inline const juce::Colour homeEdge { 0xff19171f };

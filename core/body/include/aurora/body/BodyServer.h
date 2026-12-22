@@ -9,8 +9,12 @@
 
 namespace aurora::body
 {
-/** Single-client BodyLink TCP endpoint. All callbacks run on its connection thread.
-    send* methods may be called from non-audio threads only. */
+/** Single-client BodyLink TCP endpoint on 127.0.0.1. All callbacks run on its
+    connection thread and must not block or touch the UI.
+
+    send* methods only queue (they never wait for the network) but do allocate and
+    lock, so they are for non-audio threads. They send nothing, and return false,
+    until the client has proved that it knows the token. */
 class BodyServer
 {
 public:
@@ -31,17 +35,19 @@ public:
     bool start (const juce::File& connectionFile = {}, int requestedPort = 0);
     void stop();
     bool isRunning() const noexcept;
+    /** True only after the client sent the right token. Safe on the audio thread. */
     bool isConnected() const noexcept;
     int port() const noexcept;
     std::string token() const;
+    /** Frames not sent because the client read too slowly. */
+    std::uint64_t droppedFrameCount() const noexcept;
     bool sendTransport (const Transport&);
     bool sendMicrophone (const Microphone&);
-    bool sendVoice (const Voice&);
     bool sendUserSpeaking (const UserSpeaking&);
     static juce::File connectionFile();
 
 private:
     struct State;
-    std::shared_ptr<State> state;
+    std::unique_ptr<State> state;
 };
 }

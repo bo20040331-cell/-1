@@ -21,6 +21,7 @@ public:
     std::function<void()> onPlayClicked;
     std::function<void()> onStopClicked;
     std::function<void()> onRecordClicked;
+    std::function<void()> onMixerClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
 
@@ -40,6 +41,7 @@ public:
     void setPlaying (bool);
     std::function<void()> onAssistantOrbClicked;
     void setRecording (bool);
+    void setMixerOpen (bool open) { mixerButton.setToggleState (open, juce::dontSendNotification); }
     bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
     void setTimeSignatureText (const juce::String&);
@@ -55,7 +57,8 @@ private:
                      recordButton { juce::String::fromUTF8 ("●") };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
-    juce::TextButton assistantOrbButton { "•" };
+    juce::TextButton assistantOrbButton { juce::String::fromUTF8 ("●") };
+    juce::TextButton mixerButton { juce::String::fromUTF8 ("\xe6\xb7\xb7\xe9\x9f\xb3\xe5\x99\xa8") };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)

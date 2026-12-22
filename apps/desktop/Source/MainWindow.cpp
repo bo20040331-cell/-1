@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "MainWindow.h"
+#include "MainComponent.h"
 #include "Theme.h"
 
 namespace aurora::desktop
@@ -27,6 +28,12 @@ MainWindow::MainWindow (const juce::String& title, std::unique_ptr<juce::Compone
 {
     setUsingNativeTitleBar (true);
     setContentOwned (content.release(), true);
+    if (persistState)
+    {
+        juce::PropertiesFile settings (windowSettingsOptions());
+        if (auto* main = dynamic_cast<MainComponent*> (getContentComponent()))
+            main->getWorkspaces().setRememberedPanelHeight (settings.getIntValue ("bottomPanelHeight", 300));
+    }
     setResizable (true, true);
     setResizeLimits (800, 500, 10000, 10000);
     centreWithSize (getWidth(), getHeight());
@@ -66,6 +73,8 @@ MainWindow::~MainWindow()
     if (! persistState) return;
     juce::PropertiesFile settings (windowSettingsOptions());
     settings.setValue ("mainWindowState", getWindowStateAsString());
+    if (auto* main = dynamic_cast<MainComponent*> (getContentComponent()))
+        settings.setValue ("bottomPanelHeight", main->getWorkspaces().getRememberedPanelHeight());
     settings.saveIfNeeded();
 }
 

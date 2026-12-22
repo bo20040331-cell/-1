@@ -117,7 +117,7 @@ public:
 
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove, engineHost.get());
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
 
         mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content), ! smoke);
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
@@ -131,9 +131,15 @@ public:
         mainComponent.grabKeyboardFocus();   // so shortcuts work right away
 
         if (smoke)
+        {
+            (void) controller->startBodyLink (getSmokeTestFolder().getChildFile ("body-link.json"));
             startSmokeTest (status, mainComponent);
+        }
         else
         {
+            if (const auto r = controller->startBodyLink(); r.failed())
+                juce::Logger::writeToLog ("Body link: " + juce::String (r.getError()));
+            controller->restoreHomeSettings();
             controller->offerRecovery();
             controller->restoreAssistantSettings();   // MCP on, if the user left it on
         }
@@ -293,8 +299,24 @@ private:
             check (controller->isBodyServerListening() && ! controller->isBodyClientConnected(),
                    "BodyServer listens on loopback and starts disconnected");
 
-            check (view.isHomeScreenVisible(), "start screen appears at launch");
-            view.clickHomeNew();
+            const auto saveShot = [&view] (const juce::String& suffix)
+            {
+                const auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {});
+                if (shot.isEmpty())
+                    return;
+                const juce::File target (shot);
+                const auto file = target.getSiblingFile (target.getFileNameWithoutExtension() + suffix + ".png");
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                if (out.openedOk())
+                    juce::PNGImageFormat().writeImageToStream (view.createComponentSnapshot (view.getLocalBounds()), out);
+            };
+
+            auto& home = view.getHomeScreen();
+            check (view.isHomeScreenVisible() && ! view.getAssistantOrb().isVisible(), "start screen appears at launch");
+            check (home.getSpokenLine().isNotEmpty() && home.getOrb().isShowing(), "start screen shows the orb and its line");
+            saveShot ("-home");
+            home.onNew();
             check (! view.isHomeScreenVisible(), "New enters the arrangement workspace");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange, "New opens Arrange");
 
@@ -306,10 +328,35 @@ private:
             writeSmokeLogLine ("workspace: show Mix");
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
             check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
-            check (view.getAssistantOrb().isVisible(), "assistant orb is present in workspace");
-            view.getWorkspaces().showWorkspace (Workspace::aiStudio);
-            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "assistant orb opens AI Studio");
-            check (commands.invokeDirectly (AppController::showMix, false), "return to Mix after orb check");
+            {
+                // The corner orb: a conversation that changes nothing until Apply.
+                auto& orb = view.getAssistantOrb();
+                auto& popup = view.getAssistantPopup();
+                check (orb.isVisible() && view.getLocalBounds().contains (orb.getBounds()), "assistant orb is in the workspace");
+                orb.onClick();
+                check (popup.isVisible() && ! popup.isOfferingChange(), "the orb opens the conversation");
+
+                popup.submit (juce::String::fromUTF8 ("怎么录音？"));
+                check (popup.getReplyText().isNotEmpty() && ! popup.isOfferingChange(), "a question is only answered");
+
+                const auto tracks = editSession->getNumAudioTracks();
+                popup.submit ("add a track");
+                check (popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks, "a request is shown first");
+                saveShot ("-orb");
+                popup.clickNotNow();
+                check (! popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks, "Not now changes nothing");
+                popup.submit ("add a track");
+                popup.clickApply();
+                check (! popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks + 1, "Apply makes the change");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == tracks, "undo the orb's change");
+                popup.onClose();
+                check (! popup.isVisible(), "the conversation closes");
+
+                view.setOrbPreferences (true, true);
+                check (! orb.isVisible(), "the orb can be hidden");
+                view.setOrbPreferences (false, false);
+                check (orb.isVisible(), "the orb comes back");
+            }
 
             // M1a: import a generated WAV, play it, undo the import.
             writeSmokeLogLine ("audio: write test WAV");
@@ -524,7 +571,16 @@ private:
 
                 arrange.onOpenMidiClip (clip);
                 check (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && pianoRoll.getContent().clipId == clip,
-                       "double-click opens the piano roll");
+                       "double-click opens the piano roll in the bottom panel");
+
+                auto& workspaces = view.getWorkspaces();
+                workspaces.setPanelHeight (360);
+                check (workspaces.getRememberedPanelHeight() == 360, "bottom panel height is remembered");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && workspaces.getCurrentWorkspace() == Workspace::mix, "X opens the mixer from the piano roll");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && ! workspaces.isBottomPanelVisible(), "X closes the mixer");
+                workspaces.showPianoRoll();
 
                 pianoRoll.onAddNote (clip, { 60, 0.0, 1.0, 100 });
                 pianoRoll.onAddNote (clip, { 64, 1.0, 1.0, 100 });

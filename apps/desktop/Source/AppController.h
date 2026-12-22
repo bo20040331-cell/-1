@@ -89,7 +89,7 @@ public:
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
-                   bool playtestAutoApprove = false, engine::EngineHost* host = nullptr);
+                   bool playtestAutoApprove = false);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -244,6 +244,12 @@ public:
 
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
+
+    /** Opens the local connection a brain uses (docs/BODY_LINK.md). The default file is
+        in the user's settings folder; the smoke test passes its own. */
+    core::Result startBodyLink (const juce::File& connectionFile = {});
+    /** Recent projects and orb preferences; from then on they are saved too. */
+    void restoreHomeSettings();
     bool isBodyServerListening() const noexcept { return bodyServer != nullptr && bodyServer->isRunning(); }
     bool isBodyClientConnected() const noexcept { return bodyServer != nullptr && bodyServer->isConnected(); }
 
@@ -455,11 +461,14 @@ private:
     project::Autosave* autosave = nullptr;
     struct BodyAudioCallback;
     struct BodyMicSender;
-    engine::EngineHost* engineHost = nullptr;
     std::unique_ptr<body::BodyServer> bodyServer;
     std::unique_ptr<body::AudioBridge> audioBridge;
     std::unique_ptr<BodyAudioCallback> bodyAudio;
     std::unique_ptr<BodyMicSender> bodyMicSender;
+    void updateBody();
+    void rememberRecentProject (const juce::File& folder);
+    juce::StringArray recentProjects;
+    bool homeSettingsPersist = false;   ///< only after restoreHomeSettings (the smoke test never writes the user's settings)
     std::atomic<body::AiState> bodyState { body::AiState::resting };
     bool playtestAutoApprove = false;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot

@@ -39,6 +39,8 @@ public:
     std::function<void()> onApply;
     std::function<void()> onCancel;
     std::function<void()> onUndo;
+    /** The preview, message, answer or thinking state changed (AssistantPopup follows it). */
+    std::function<void()> onStateChanged;
     /** "Allow AI apps (MCP)" was switched (by the user). */
     std::function<void (bool)> onMcpToggled;
     /** "Copy setup" was pressed. */
@@ -81,6 +83,8 @@ public:
     void showMessage (const juce::String&, bool isError);
     void showAnswer (const juce::String& question, const juce::String& answer);
     void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand);
+    /** The answer to the last request, empty when that was no question. */
+    const juce::String& getLastAnswer() const noexcept     { return lastAnswer; }
     juce::String getMessage() const                        { return message.getText(); }
 
     void setUndoEnabled (bool);
@@ -90,6 +94,8 @@ public:
 
     /** The typed request (the smoke test types through this). */
     void setRequestText (const juce::String&);
+    /** Sends the typed request, like the button and Enter. */
+    void submit()                                          { requestPreview(); }
     juce::String getRequestText() const                    { return input.getText(); }
     void triggerSuggestedCommand()                          { if (answerCommandButton.onClick) answerCommandButton.onClick(); }   // synchronous, for the smoke test
 
@@ -119,7 +125,8 @@ private:
     juce::TextButton previewButton { juce::String::fromUTF8 ("发送") }, applyButton { juce::String::fromUTF8 ("确认执行") },
                      cancelButton { juce::String::fromUTF8 ("取消") }, undoButton { juce::String::fromUTF8 ("撤销 AI 修改") },
                      answerCommandButton { juce::String::fromUTF8 ("帮我做") };
-    juce::String answerCommand;
+    juce::String answerCommand, lastAnswer;
+    void stateChanged()                                    { if (onStateChanged) onStateChanged(); }
     AssistantPreview preview;
     juce::Rectangle<int> stepsArea;
 

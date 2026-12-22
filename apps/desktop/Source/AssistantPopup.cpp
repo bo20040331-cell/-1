@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "AssistantPopup.h"
+#include "Theme.h"
+
+namespace aurora::desktop
+{
+namespace { juce::String zh (const char* utf8) { return juce::String::fromUTF8 (utf8); } }
+
+AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
+{
+    asked.setFont (juce::FontOptions (15.0f));
+    asked.setColour (juce::Label::textColourId, theme::text);
+    asked.setColour (juce::Label::backgroundColourId, theme::buttonPressed);
+    asked.setMinimumHorizontalScale (1.0f);
+
+    reply.setMultiLine (true, true);
+    reply.setReadOnly (true);
+    reply.setCaretVisible (false);
+    reply.setFont (juce::FontOptions (15.0f));
+    reply.setIndents (10, 8);
+    reply.setColour (juce::TextEditor::backgroundColourId, theme::button);
+    reply.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    reply.setColour (juce::TextEditor::textColourId, theme::text);
+
+    input.setFont (juce::FontOptions (15.0f));
+    input.setIndents (8, 8);
+    input.setTextToShowWhenEmpty (zh ("想做什么，或想问什么"), theme::dimText);
+    input.setTitle (zh ("跟 AURORA 说"));
+    input.onReturnKey = [this] { submit (input.getText()); };
+    input.onEscapeKey = [this] { if (onClose) onClose(); };
+
+    applyButton.setButtonText (zh ("套用"));
+    applyButton.setColour (juce::TextButton::buttonColourId, theme::wine);
+    applyButton.onClick = [this] { if (panel.onApply) panel.onApply(); };
+    notNowButton.onClick = [this] { if (panel.onCancel) panel.onCancel(); };
+    sendButton.setButtonText (zh ("发送"));
+    sendButton.onClick = [this] { submit (input.getText()); };
+    closeButton.setButtonText (zh ("×"));
+    closeButton.setTitle (zh ("关闭"));
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+
+    for (auto* c : std::initializer_list<juce::Component*> { &asked, &reply, &input, &sendButton, &closeButton })
+        addAndMakeVisible (c);
+    addChildComponent (applyButton);
+    addChildComponent (notNowButton);
+    refresh();
+}
+
+void AssistantPopup::open()
+{
+    refresh();
+    setVisible (true);
+    toFront (false);
+    if (isShowing())
+        input.grabKeyboardFocus();
+}
+
+void AssistantPopup::submit (const juce::String& request)
+{
+    const auto text = request.trim();
+    if (text.isEmpty() || panel.isThinking())
+        return;
+
+    asked.setText (text, juce::dontSendNotification);
+    input.clear();
+    panel.setRequestText (text);
+    panel.submit();
+}
+
+void AssistantPopup::refresh()
+{
+    juce::String text;
+    if (panel.isThinking())
+    {
+        text = zh ("让我想一下……");
+    }
+    else if (panel.hasPreview())
+    {
+        text = zh ("我打算这样做：");
+        int number = 0;
+        for (const auto& step : panel.getPreview().steps)
+            text << "\n" << ++number << ". " << step.text;
+        text << zh ("\n要套用吗？");
+    }
+    else
+    {
+        text = panel.getLastAnswer().isNotEmpty() ? panel.getLastAnswer() : panel.getMessage();
+        if (text.isEmpty())
+            text = zh ("我在。可以问我怎么用，也可以直接叫我改，改之前会先问你。");
+    }
+    if (reply.getText() != text)
+        reply.setText (text, juce::dontSendNotification);
+
+    asked.setVisible (asked.getText().isNotEmpty());
+    applyButton.setVisible (panel.hasPreview() && ! panel.isThinking());
+    notNowButton.setVisible (panel.hasPreview() || panel.isThinking());
+    notNowButton.setButtonText (zh (panel.isThinking() ? "停下" : "先不要"));
+    sendButton.setEnabled (! panel.isThinking());
+    resized();
+}
+
+bool AssistantPopup::keyPressed (const juce::KeyPress& key)
+{
+    if (key != juce::KeyPress::escapeKey)
+        return false;
+    if (onClose)
+        onClose();
+    return true;
+}
+
+void AssistantPopup::paint (juce::Graphics& g)
+{
+    const auto box = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (theme::panelRaised);
+    g.fillRoundedRectangle (box, 14.0f);
+    g.setColour (theme::outline);
+    g.drawRoundedRectangle (box, 14.0f, 1.0f);
+
+    g.setColour (theme::dimText);
+    g.setFont (juce::FontOptions (14.0f));
+    g.drawText ("AURORA", getLocalBounds().removeFromTop (36).withTrimmedLeft (16), juce::Justification::centredLeft, false);
+}
+
+void AssistantPopup::resized()
+{
+    auto area = getLocalBounds().reduced (12);
+    closeButton.setBounds (area.removeFromTop (24).removeFromRight (28));
+    area.removeFromTop (6);
+
+    auto inputRow = area.removeFromBottom (36);
+    sendButton.setBounds (inputRow.removeFromRight (64));
+    inputRow.removeFromRight (8);
+    input.setBounds (inputRow);
+    area.removeFromBottom (8);
+
+    if (applyButton.isVisible() || notNowButton.isVisible())
+    {
+        auto buttons = area.removeFromBottom (36);
+        if (applyButton.isVisible())
+        {
+            applyButton.setBounds (buttons.removeFromLeft (100));
+            buttons.removeFromLeft (8);
+        }
+        notNowButton.setBounds (buttons.removeFromLeft (100));
+        area.removeFromBottom (8);
+    }
+    if (asked.isVisible())
+    {
+        asked.setBounds (area.removeFromTop (32).withTrimmedLeft (36));
+        area.removeFromTop (8);
+    }
+    reply.setBounds (area);
+}
+} // namespace aurora::desktop

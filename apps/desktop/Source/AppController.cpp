@@ -11,7 +11,6 @@
  #include "aurora/agent/LocalLlmPlanner.h"
 #endif
 #include "aurora/agent/RuleBasedIntentParser.h"
-#include "aurora/engine/EngineHost.h"
 #include "aurora/core/BuildInfo.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/AutomationCommands.h"
@@ -72,52 +71,76 @@ namespace
     }
 
     constexpr int positionRefreshHz = 30;
-    juce::PropertiesFile::Options recentOptions()
+
+    /** The start screen and the orb: recent projects, hidden orb, less movement. */
+    juce::PropertiesFile::Options homeSettingsOptions()
     {
-        juce::PropertiesFile::Options o; o.applicationName = "Assistant"; o.folderName = "AURORA";
-        o.filenameSuffix = "settings"; o.osxLibrarySubFolder = "Application Support"; return o;
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Home";
+       #if JUCE_LINUX
+        o.folderName = ".config/AURORA";
+       #else
+        o.folderName = "AURORA";
+       #endif
+        o.filenameSuffix = "settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return o;
     }
-    void rememberRecentProject (const juce::File& folder)
-    {
-        juce::PropertiesFile settings (recentOptions()); juce::StringArray paths;
-        paths.add (folder.getFullPathName());
-        for (int i = 0; i < 3; ++i) { auto p = settings.getValue ("recentProject" + juce::String (i)); if (p.isNotEmpty() && p != folder.getFullPathName()) paths.add (p); }
-        for (int i = 0; i < 3; ++i) settings.setValue ("recentProject" + juce::String (i), i < paths.size() ? paths[i] : juce::String());
-        settings.saveIfNeeded();
-    }
+
+    constexpr const char* recentProjectsKey = "recentProjects";
+    constexpr const char* orbHiddenKey = "orbHidden";
+    constexpr const char* reducedMotionKey = "reducedMotion";
+    constexpr int maxRecentProjects = 5;
 }
 
 //==============================================================================
+/** Lets the brain hear the microphone and be heard. A second callback next to
+    the engine's own: JUCE hands it a scratch buffer to fill and adds that to the output. */
 struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
-    explicit BodyAudioCallback (body::AudioBridge& b) : bridge (b) {}
-    body::AudioBridge& bridge;
-    std::atomic<double> beat { 0.0 }, bpm { 120.0 };
-    std::atomic<double> sampleRate { 48000.0 };
-    std::atomic<bool> playing { false };
-    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs,
-        int numOutputs, int samples, const juce::AudioIODeviceCallbackContext&) override
+    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s) : bridge (b), server (s) {}
+
+    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
+                                           int numSamples, const juce::AudioIODeviceCallbackContext&) override
     {
-        if (numInputs > 0 && inputs[0] != nullptr)
-            bridge.pushMicrophone (inputs[0], (std::size_t) samples);
-        if (numOutputs <= 0 || outputs == nullptr || outputs[0] == nullptr) return;
-        float preview[body::AudioBridge::maxBlockSamples];
-        const auto n = (std::size_t) juce::jmin (samples, (int) body::AudioBridge::maxBlockSamples);
-        bridge.renderPreview (preview, n, sampleRate.load (std::memory_order_relaxed), beat.load (std::memory_order_relaxed),
-                              bpm.load (std::memory_order_relaxed), playing.load (std::memory_order_relaxed));
-        for (int channel = 0; channel < numOutputs; ++channel)
-            if (outputs[channel] != nullptr)
-                for (std::size_t i = 0; i < n; ++i) outputs[channel][i] += preview[i];
+        const auto rate = sampleRate.load (std::memory_order_relaxed);
+        const auto* input = numInputs > 0 ? inputs[0] : nullptr;
+        const bool listening = input != nullptr && server.isConnected();   // nobody else may hear the microphone
+
+        for (int done = 0; done < numSamples;)
+        {
+            const auto count = juce::jmin (numSamples - done, (int) body::AudioBridge::maxBlockSamples);
+            if (listening)
+                bridge.pushMicrophone (input + done, (std::size_t) count);
+
+            const auto position = clock.advance ((std::size_t) count, rate);
+            bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
+
+            for (int channel = 0; channel < numOutputs; ++channel)
+                if (outputs[channel] != nullptr)
+                    juce::FloatVectorOperations::copy (outputs[channel] + done, preview.data(), count);   // replace, never add
+            done += count;
+        }
     }
+
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
-    { if (device != nullptr) sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed); }
+    {
+        if (device != nullptr)
+            sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
+    }
     void audioDeviceStopped() override {}
+
+    body::AudioBridge& bridge;
+    const body::BodyServer& server;
+    body::BeatClock clock;
+    std::atomic<double> sampleRate { 48000.0 };
+    std::array<float, body::AudioBridge::maxBlockSamples> preview {};
 };
 
 struct AppController::BodyMicSender final : juce::Thread
 {
     BodyMicSender (body::AudioBridge& b, body::BodyServer& s, BodyAudioCallback& c)
-        : juce::Thread ("AURORA BodyLink microphone"), bridge (b), server (s), callback (c) { startThread(); }
+        : juce::Thread ("AURORA BodyLink microphone"), bridge (b), server (s), callback (c) { startThread (Priority::high); }
     ~BodyMicSender() override { stopThread (2000); }
     void run() override
     {
@@ -140,39 +163,45 @@ struct AppController::BodyMicSender final : juce::Thread
 };
 
 AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
-                              project::Autosave* autosaveSlot, bool autoApprove, engine::EngineHost* host)
-    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), engineHost (host), playtestAutoApprove (autoApprove)
+                              project::Autosave* autosaveSlot, bool autoApprove)
+    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), playtestAutoApprove (autoApprove)
 {
     audioBridge = std::make_unique<body::AudioBridge>();
-    body::BodyServer::Callbacks bodyCallbacks;
+
+    body::BodyServer::Callbacks bodyCallbacks;   // these run on the connection thread
     bodyCallbacks.scheduledNote = [this] (const body::ScheduledNote& note) { audioBridge->schedule (note); };
-    bodyCallbacks.cancelFuture = [this] (const body::CancelFuture&) { audioBridge->transportChanged(); };
+    bodyCallbacks.cancelFuture = [this] (const body::CancelFuture&) { audioBridge->cancelFuture(); };
     bodyCallbacks.state = [this] (const body::State& s) { bodyState.store (s.value, std::memory_order_relaxed); };
-    bodyCallbacks.disconnected = [this] { audioBridge->disconnected(); bodyState.store (body::AiState::resting, std::memory_order_relaxed); };
-    bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
-    if (engineHost != nullptr)
+    bodyCallbacks.disconnected = [this]
     {
-        bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge);
-        engineHost->getAudioDeviceManager().addAudioCallback (bodyAudio.get());
-        bodyServer->start();
-        bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
-    }
-    view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
-    {
-        juce::PropertiesFile settings (recentOptions()); juce::StringArray paths;
-        for (int i = 0; i < 3; ++i) { auto p = settings.getValue ("recentProject" + juce::String (i)); if (p.isNotEmpty() && juce::File (p).getChildFile ("project.json").existsAsFile()) paths.add (p); }
-        view.setRecentProjects (paths);
-    }
-    view.onHomeNew = [this] { startNewProject(); };
-    view.onHomeOpen = [this] { openProjectWithChooser(); };
-    view.onHomeSettings = [this] { view.showHomeScreen (false); openAudioSettings(); };
-    view.onHomeRecent = [this] (const juce::File& folder)
-    {
-        confirmDiscardChanges ([this, folder]
-        {
-            if (openProjectFolder (folder).wasOk()) view.showHomeScreen (false);
-        });
+        audioBridge->disconnected();
+        bodyState.store (body::AiState::resting, std::memory_order_relaxed);
     };
+    bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
+    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer);
+    session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
+    bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
+
+    view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
+
+    auto& home = view.getHomeScreen();
+    home.onNew = [this] { createNewProject(); };
+    home.onOpen = [this] { openProjectWithChooser(); };
+    home.onSettings = [this] { openAudioSettings(); };
+    home.onRecent = [this] (const juce::File& folder)
+    {
+        confirmDiscardChanges ([this, folder] { (void) openProjectFolder (folder); });
+    };
+    view.onOrbPreferencesChanged = [this]
+    {
+        if (! homeSettingsPersist)
+            return;
+        juce::PropertiesFile settings (homeSettingsOptions());
+        settings.setValue (orbHiddenKey, view.isOrbHidden());
+        settings.setValue (reducedMotionKey, view.isMotionReduced());
+        settings.saveIfNeeded();
+    };
+
     analyser = std::make_unique<ClipAnalyser> (analysisStore);
     analysisStore.onChange = [this] { refreshAnalysisPanel(); };
 
@@ -182,9 +211,11 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
     auto& transport = view.getTransportBar();
+    view.getWorkspaces().onWorkspaceChanged = [&transport] (Workspace w) { transport.setMixerOpen (w == Workspace::mix); };
     transport.onPlayClicked = [this] { togglePlayPause(); };
     transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
+    transport.onMixerClicked = [this] { view.getWorkspaces().toggleMixer(); commandManager.commandStatusChanged(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
@@ -405,9 +436,8 @@ AppController::~AppController()
     if (mcpSocket != nullptr)
         mcpSocket->stop();   // no MCP message arrives after this
     bodyMicSender.reset();
-    if (bodyServer != nullptr) bodyServer->stop();
-    if (engineHost != nullptr && bodyAudio != nullptr)
-        engineHost->getAudioDeviceManager().removeAudioCallback (bodyAudio.get());
+    bodyServer->stop();
+    session.getEngineHost().getAudioDeviceManager().removeAudioCallback (bodyAudio.get());
     bodyAudio.reset();
     mcpAnswer = nullptr;
     endMasterVolumeDrag();
@@ -615,7 +645,7 @@ void AppController::showAiPreview (const juce::String& from)
 
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.showPreview (preview);
-    panel.showMessage ("Check the steps, then press Apply (or Cancel).", false);
+    panel.showMessage (juce::String::fromUTF8 ("先看看步骤，没问题再按「确认执行」。"), false);
 }
 
 core::Result AppController::previewAiRequest (const juce::String& request)
@@ -917,14 +947,14 @@ core::Result AppController::applyAiChange()
 
     if (! report.succeeded)
     {
-        const auto text = "Nothing was changed. " + juce::String::fromUTF8 (report.error.c_str());
+        const auto text = juce::String::fromUTF8 ("没有改动任何东西。") + juce::String::fromUTF8 (report.error.c_str());
         panel.showMessage (text, true);
         view.showStatusMessage (text, true);
         return core::Result::fail (report.error);
     }
 
-    const auto text = "Done: " + juce::String (report.stepsApplied) + (report.stepsApplied == 1 ? " step" : " steps")
-                    + ". Ctrl+Z or \"Undo AI change\" takes it all back.";
+    const auto text = juce::String::fromUTF8 ("改好了，一共 ") + juce::String (report.stepsApplied)
+                    + juce::String::fromUTF8 (" 步。不满意可以按 Ctrl+Z 全部撤销。");
     panel.showMessage (text, false);
     view.showStatusMessage (juce::String::fromUTF8 (report.undoDescription.c_str()));
     return core::Result::ok();
@@ -938,7 +968,7 @@ void AppController::cancelAiChange()
     declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
-    panel.showMessage (wasThinking ? "Stopped the local model. Nothing was changed." : "Cancelled. Nothing was changed.", false);
+    panel.showMessage (juce::String::fromUTF8 (wasThinking ? "停下了，没有改动任何东西。" : "好，先不改。"), false);
 }
 
 core::Result AppController::undoAiChange()
@@ -955,7 +985,7 @@ core::Result AppController::undoAiChange()
     refreshViews();
 
     auto& panel = view.getWorkspaces().getAssistantPanel();
-    panel.showMessage (result.wasOk() ? juce::String ("The AI change was undone.")
+    panel.showMessage (result.wasOk() ? juce::String::fromUTF8 ("刚才的 AI 改动已经撤销。")
                                       : juce::String::fromUTF8 (result.getError().c_str()), result.failed());
     return result;
 }
@@ -1294,7 +1324,7 @@ void AppController::openMidiClip (engine::ClipId clip)
 
     openMidiClipId = clip;
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
-    view.getWorkspaces().showWorkspace (Workspace::compose);
+    view.getWorkspaces().showPianoRoll();
 }
 
 core::Result AppController::addNote (engine::ClipId clip, const PianoRollNote& note)
@@ -2608,25 +2638,74 @@ void AppController::refreshPosition()
     arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
 }
 
+/** Tells the brain and the audio thread where the playhead is, and the orbs what to show. */
+void AppController::updateBody()
+{
+    const auto bpm = session.getTempoBpm();
+    const auto beat = juce::jmax (0.0, session.secondsToBeats (session.getPositionSeconds()));
+    const auto playing = session.isPlaying();
+    bodyAudio->clock.publish (beat, bpm, playing);
+    const auto connected = bodyServer->isConnected();
+    if (connected)
+        (void) bodyServer->sendTransport ({ beat, bpm, playing });
+
+    using Orb = ParticleOrb::State;
+    auto shown = view.getWorkspaces().getAssistantPanel().isThinking() ? Orb::think
+               : session.isRecording() ? Orb::listen
+               : playing ? Orb::play : Orb::rest;
+    if (connected)
+    {
+        switch (bodyState.load (std::memory_order_relaxed))
+        {
+            case body::AiState::listening: shown = Orb::listen; break;
+            case body::AiState::thinking:  shown = Orb::think; break;
+            case body::AiState::speaking:  shown = Orb::speak; break;
+            case body::AiState::playing:   shown = Orb::play; break;
+            case body::AiState::resting:   break;   // then it shows what AURORA does
+        }
+    }
+
+    // RMS of speech and playing is small: scale it so the orb visibly follows.
+    const auto level = juce::jmin (1.0f, 4.0f * juce::jmax (connected ? audioBridge->inputRms() : 0.0f, audioBridge->outputRms()));
+    view.setBodyState (shown, level, beat, playing, connected);
+}
+
+core::Result AppController::startBodyLink (const juce::File& connectionFile)
+{
+    return bodyServer->start (connectionFile) ? core::Result::ok()
+                                              : core::Result::fail ("Could not open the local connection for the brain");
+}
+
+void AppController::rememberRecentProject (const juce::File& folder)
+{
+    recentProjects.removeString (folder.getFullPathName());
+    recentProjects.insert (0, folder.getFullPathName());
+    recentProjects.removeRange (maxRecentProjects, recentProjects.size());
+    view.getHomeScreen().setRecentProjects (recentProjects);
+
+    if (homeSettingsPersist)
+    {
+        juce::PropertiesFile settings (homeSettingsOptions());
+        settings.setValue (recentProjectsKey, recentProjects.joinIntoString ("\n"));
+        settings.saveIfNeeded();
+    }
+}
+
+void AppController::restoreHomeSettings()
+{
+    homeSettingsPersist = true;
+    juce::PropertiesFile settings (homeSettingsOptions());
+    recentProjects.clear();
+    for (const auto& path : juce::StringArray::fromLines (settings.getValue (recentProjectsKey)))
+        if (path.isNotEmpty() && juce::File::isAbsolutePath (path) && juce::File (path).getChildFile ("project.json").existsAsFile())
+            recentProjects.add (path);
+    view.getHomeScreen().setRecentProjects (recentProjects);
+    view.setOrbPreferences (settings.getBoolValue (orbHiddenKey, false), settings.getBoolValue (reducedMotionKey, false));
+}
+
 void AppController::timerCallback()
 {
-    if (bodyAudio != nullptr)
-    {
-        const auto bpmNow = session.getTempoBpm();
-        const auto beatNow = session.secondsToBeats (session.getPositionSeconds());
-        const auto playingNow = session.isPlaying();
-        bodyAudio->beat.store (beatNow, std::memory_order_relaxed);
-        bodyAudio->bpm.store (bpmNow, std::memory_order_relaxed);
-        bodyAudio->playing.store (playingNow, std::memory_order_relaxed);
-        bodyServer->sendTransport ({ beatNow, bpmNow, playingNow });
-        const auto connected = bodyServer->isRunning() && bodyServer->isConnected();
-        const auto state = bodyState.load (std::memory_order_relaxed);
-        const auto orbState = state == body::AiState::listening ? ParticleOrb::State::listen
-            : state == body::AiState::thinking ? ParticleOrb::State::think
-            : state == body::AiState::speaking ? ParticleOrb::State::speak
-            : state == body::AiState::playing ? ParticleOrb::State::play : ParticleOrb::State::rest;
-        view.setBodyState (orbState, juce::jmax (audioBridge->inputRms(), audioBridge->outputRms()), beatNow, playingNow, connected);
-    }
+    updateBody();
     updateTransport();
     updateMeters();
     deliverAnalysisResults();
@@ -2741,6 +2820,7 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void AppController::afterProjectReplaced()
 {
+    view.showHomeScreen (false);   // New, Open and recovery all lead to the workspace
     // ProjectDocument has already replaced the Edit's content (cleared or loaded).
     session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
@@ -2841,7 +2921,6 @@ core::Result AppController::openProjectFolder (const juce::File& folder)
 
     afterProjectReplaced();
     rememberRecentProject (folder);
-    view.showHomeScreen (false);
 
     const auto missing = session.getMissingAudioFiles();
     if (missing.empty())
@@ -3157,7 +3236,9 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             const auto w = workspaceForCommand (id);
             info.setInfo (getWorkspaceName (w), "Show the " + getWorkspaceName (w) + " workspace", "View", 0);
             info.setTicked (view.getWorkspaces().getCurrentWorkspace() == w);
-            info.addDefaultKeypress ('1' + (int) w, cmd);
+            if (id == showMix) info.addDefaultKeypress ('x', 0);
+            else if (id == showCompose) info.setActive (false);
+            else info.addDefaultKeypress ('1' + (int) w, cmd);
             break;
         }
         default:
@@ -3167,6 +3248,11 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool AppController::perform (const InvocationInfo& info)
 {
+    // Nothing happens behind the start screen: a shortcut that is not about
+    // files shows the workspace it works on first.
+    if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings)
+        view.showHomeScreen (false);
+
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
     if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
@@ -3242,7 +3328,8 @@ bool AppController::perform (const InvocationInfo& info)
         case showCompose:
         case showMix:
         case showAIStudio:
-            view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
+            if (info.commandID == showMix) view.getWorkspaces().toggleMixer();
+            else view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
             commandManager.commandStatusChanged();
             return true;
 
@@ -3303,7 +3390,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, analyseClipsCommand);
             break;
         case 2:
-            for (auto id : { showArrange, showCompose, showMix, showAIStudio })
+            for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
             menu.addSeparator();
             for (auto id : { zoomIn, zoomOut, zoomToFit })

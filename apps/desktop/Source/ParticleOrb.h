@@ -3,32 +3,90 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include <functional>
+#include <vector>
 
 namespace aurora::desktop
 {
-/** Small public contract for the replaceable assistant orb renderer. */
-class ParticleOrb final : public juce::Component, private juce::Timer
+/** AURORA's face: a glass sphere holding a drifting cloud of light, with a
+    tilted ring of light around it.
+
+    Purely visual. Message thread only; it never touches the audio thread, the
+    owner feeds it a state, a level and the beat position. Particles are written
+    straight into a preallocated image, so animating allocates no particle data. */
+class ParticleOrb final : public juce::Component,
+                          private juce::Timer
 {
 public:
     enum class State { rest, listen, think, speak, play };
 
+    /** @param small the corner orb: fewer particles, ring kept inside the bounds. */
     explicit ParticleOrb (bool small);
+    ~ParticleOrb() override;
+
     void setState (State);
-    void setLevel (float level /* 0..1 */);
-    void setBeat (double beatPosition, bool playing);
+    State getState() const noexcept { return state; }
+    std::size_t getNumParticles() const noexcept { return particles.size(); }
+
+    /** Microphone or voice level, 0..1. Used while listening and speaking. */
+    void setLevel (float newLevel);
+
+    /** Position in beats; the orb pulses on each beat while State::play. */
+    void setBeat (double beatPosition, bool isPlaying);
+
+    /** Stops the movement; state changes still show, without animation. */
     void setReducedMotion (bool);
 
-private:
-    friend struct ParticleOrbTestAccess;
-    struct Dot { float x, y, z, energy; };
-    void timerCallback() override;
-    void paint (juce::Graphics&) override;
+    /** Called for a click that was not a drag. */
+    std::function<void()> onClick;
+    /** Called for a right click. */
+    std::function<void()> onContextMenu;
 
-    std::array<Dot, 4000> dots {};
-    std::size_t pointCount = dots.size();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool hitTest (int x, int y) override;
+    void visibilityChanged() override;
+    void parentHierarchyChanged() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    /** Moves the animation on by a fixed time; for tests and still pictures. */
+    void advance (double seconds);
+
+private:
+    struct Particle { float x, y, z, depth; };
+    struct Look { float radius, spread, spin, pulse; };
+
+    static Look lookFor (State) noexcept;
+    void timerCallback() override;
+    void updateTimer();
+    void rebuildImages (float scale);
+    void drawParticles();
+    void drawRing (juce::Graphics&, bool behind) const;
+    void splat (juce::Image::BitmapData&, float x, float y, float size, float strength, int colour) const;
+    float getPulse() const noexcept;
+
+    const bool small;
     State state = State::rest;
-    float phase = 0.0f, blend = 0.12f, targetBlend = 0.12f, level = 0.0f;
-    double beatPosition = 0.0;
-    bool beatPlaying = false, reducedMotion = false;
+    Look look = lookFor (State::rest);
+    bool reducedMotion = false, beatRunning = false, dragged = false;
+    float level = 0.0f, shownLevel = 0.0f;
+    double beat = 0.0, time = 0.0, lastTick = 0.0;
+    float spinAngle = 0.0f, yaw = 0.0f, pitch = 0.0f, targetYaw = 0.0f, targetPitch = 0.0f;
+    juce::Point<float> dragStart;
+
+    juce::Point<float> centre;
+    float radius = 0.0f, imageScale = 0.0f;
+    int particleStep = 1;
+    double averageMs = 0.0;
+
+    std::vector<Particle> particles;
+    std::array<std::array<float, 3>, 24> colours {};
+    juce::Image glassImage, particleImage, shineImage;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParticleOrb)
 };
-}
+} // namespace aurora::desktop

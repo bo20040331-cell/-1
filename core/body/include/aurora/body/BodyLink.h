@@ -83,27 +83,67 @@ private:
 };
 
 struct ScheduledNote { std::uint8_t track = 0, pitch = 60, velocity = 100; double beat = 0, length = 1; };
+
+/** Notes waiting for their beat. schedule(), cancelFuture() and disconnected()
+    belong to one producer thread (the connection), the rest to the audio thread. */
 class NoteScheduler
 {
 public:
     static constexpr std::size_t capacity = 256;
-    bool schedule(const ScheduledNote&) noexcept;
+    bool schedule (const ScheduledNote&) noexcept;
+    /** Forgets the notes scheduled so far; notes scheduled after this call stay. */
     void cancelFuture() noexcept;
-    void transportChanged() noexcept;
+    /** Like cancelFuture, and asks for the sounding notes to fade out. */
     void disconnected() noexcept;
-    bool popDue(double beat, ScheduledNote&) noexcept;
-    std::uint64_t pendingDroppedCount() const noexcept { return pendingDropped.load(std::memory_order_relaxed); }
-    std::uint64_t fifoDroppedCount() const noexcept { return notes.droppedCount(); }
-    void notePendingDrop() noexcept { pendingDropped.fetch_add(1, std::memory_order_relaxed); }
-    bool voiceShouldFade() const noexcept { return fadeVoice.load(std::memory_order_acquire); }
-    void voiceStarted() noexcept { fadeVoice.store(false, std::memory_order_release); }
+
+    /** Audio thread: the playhead jumped, stopped or changed speed. */
+    void transportChanged() noexcept;
+    /** Audio thread: moves what was scheduled into the waiting list. Once per block. */
+    void collect() noexcept;
+    /** Audio thread: takes the earliest note at or before this beat. */
+    bool popDue (double beat, ScheduledNote&) noexcept;
+    /** Audio thread: true once after disconnected(). */
+    bool takeFadeRequest() noexcept { return fadeRequested.exchange (false, std::memory_order_acq_rel); }
+
+    void noteDropped() noexcept { dropped.fetch_add (1, std::memory_order_relaxed); }
+    std::uint64_t droppedCount() const noexcept { return dropped.load (std::memory_order_relaxed) + events.droppedCount(); }
+
 private:
-    SpscFifo<ScheduledNote, capacity> notes;
-    std::atomic<bool> fadeVoice { false };
+    // Cancelling travels in the queue, in order with the notes, so a brain can
+    // cancel and send its new notes at once without losing the new ones.
+    struct Event { bool cancel = false; ScheduledNote note; };
+    SpscFifo<Event, capacity> events;
+    std::atomic<bool> cancelRequested { false }, fadeRequested { false };
     std::array<ScheduledNote, capacity> pending {};
     std::size_t pendingCount = 0;
-    std::atomic<bool> clearRequested { false };
-    std::atomic<std::uint64_t> pendingDropped { 0 };
+    std::atomic<std::uint64_t> dropped { 0 };
+};
+
+/** The playhead as the audio thread sees it. The message thread publishes the
+    real position now and then (about 30 times a second); in between, the audio
+    thread counts samples. Small differences are smoothed out, a jump is taken
+    over at once. */
+class BeatClock
+{
+public:
+    struct Position { double beat = 0.0, bpm = 120.0; bool playing = false; };
+
+    /** One publishing thread. Never blocks. */
+    void publish (double beat, double bpm, bool playing) noexcept;
+
+    /** Audio thread: the position of the first sample of a block of this length. */
+    Position advance (std::size_t numSamples, double sampleRate) noexcept;
+
+private:
+    // A sequence lock whose fields are atomics: the audio thread never waits, it
+    // keeps counting when it meets a half-written position.
+    std::atomic<std::uint32_t> sequence { 0 };
+    std::atomic<double> publishedBeat { 0.0 }, publishedBpm { 120.0 };
+    std::atomic<bool> publishedPlaying { false };
+
+    std::uint32_t seen = 0;
+    Position now;
+    double correction = 0.0;
 };
 
 /** Fixed-storage audio boundary. The callback only copies samples, updates atomics,
@@ -114,31 +154,34 @@ public:
     static constexpr std::size_t blockCapacity = 64;
     static constexpr std::size_t maxBlockSamples = 2048;
     struct AudioBlock { std::uint32_t count = 0; std::array<float, maxBlockSamples> samples {}; };
+
+    /** Audio thread. Longer buffers must be handed over in parts of maxBlockSamples. */
     bool pushMicrophone (const float*, std::size_t) noexcept;
     bool popMicrophone (AudioBlock& b) noexcept { return microphone.pop (b); }
     float inputRms() const noexcept { return inRms.load (std::memory_order_relaxed); }
     float outputRms() const noexcept { return outRms.load (std::memory_order_relaxed); }
-    std::uint64_t scheduledDroppedCount() const noexcept { return scheduler.pendingDroppedCount() + scheduler.fifoDroppedCount(); }
+
+    /** Audio thread. Replaces the contents of `mono`. */
     void renderPreview (float* mono, std::size_t count, double sampleRate, double startBeat,
                         double bpm, bool playing) noexcept;
+
+    // The connection thread.
     void schedule (const ScheduledNote& n) noexcept { scheduler.schedule (n); }
-    void transportChanged() noexcept { scheduler.transportChanged(); }
+    void cancelFuture() noexcept { scheduler.cancelFuture(); }
     void disconnected() noexcept { scheduler.disconnected(); }
+
+    std::uint64_t scheduledDroppedCount() const noexcept { return scheduler.droppedCount(); }
+
 private:
+    struct Tone { int pitch = -1; float velocity = 0.0f; double phase = 0.0; std::uint64_t start = 0, off = 0, end = 0; };
+    void releaseAll (double sampleRate, double seconds) noexcept;
+
     SpscFifo<AudioBlock, blockCapacity> microphone;
     NoteScheduler scheduler;
     std::atomic<float> inRms { 0.0f }, outRms { 0.0f };
-    std::atomic<int> fadeRemaining { 0 };
-    int fadeTotal = 0;
+    std::array<Tone, 16> tones {};
     std::uint64_t renderSample = 0;
-    double phase = 0.0;
-    bool fadingOut = false;
-    bool haveTransport = false;
+    bool wasPlaying = false;
     double lastBpm = 0.0, expectedBeat = 0.0;
-    int activePitch = -1;
-    std::uint64_t noteOffSample = 0;
-    struct Voice { int pitch = -1; float velocity = 0.0f; double phase = 0.0; std::uint64_t start = 0, off = 0; };
-    std::array<Voice, 16> voices {};
-    int transitionFadeRemaining = 0;
 };
 } // namespace aurora::body

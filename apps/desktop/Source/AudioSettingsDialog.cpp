@@ -23,8 +23,8 @@ public:
         addAndMakeVisible (measureButton);
         addAndMakeVisible (deviceInfo);
         addAndMakeVisible (result);
-        measureButton.setButtonText ("測量延遲");
-        result.setText ("尚未測量", juce::dontSendNotification);
+        measureButton.setButtonText (juce::String::fromUTF8 ("测量延迟"));
+        result.setText (juce::String::fromUTF8 ("还没测量"), juce::dontSendNotification);
         updateDeviceInfo();
         measureButton.onClick = [this] { beginMeasurement(); };
         setSize (520, 540);
@@ -49,7 +49,7 @@ private:
     {
         if (manager.getCurrentAudioDevice() == nullptr)
         {
-            result.setText (unavailableText, juce::dontSendNotification);
+            result.setText (juce::String::fromUTF8 (unavailableText), juce::dontSendNotification);
             return;
         }
 
@@ -58,7 +58,7 @@ private:
         timedOut = false;
         timeoutTicks = 0;
         measureButton.setEnabled (false);
-        result.setText ("正在測量…", juce::dontSendNotification);
+        result.setText (juce::String::fromUTF8 ("正在测量…"), juce::dontSendNotification);
         manager.addAudioCallback (this);
         startTimerHz (20);
     }
@@ -85,7 +85,7 @@ private:
             const bool pulse = measurement.process (input);
             for (int ch = 0; ch < numOutputs; ++ch)
                 if (outputs[ch] != nullptr)
-                    outputs[ch][i] += pulse ? 0.12f : 0.0f;
+                    outputs[ch][i] = pulse ? 0.12f : 0.0f;   // a scratch buffer that JUCE adds to the output
 
             if (measurement.completed() && !found.exchange (true, std::memory_order_relaxed))
                 measuredSamples.store (measurement.roundTripSamples(), std::memory_order_relaxed);
@@ -102,9 +102,9 @@ private:
             stopTimer();
             measureButton.setEnabled (true);
             if (rate > 0.0)
-                result.setText (juce::String (1000.0 * static_cast<double> (samples) / rate, 2) + " ms（來回）", juce::dontSendNotification);
+                result.setText (juce::String (1000.0 * static_cast<double> (samples) / rate, 2) + juce::String::fromUTF8 (" 毫秒（来回）"), juce::dontSendNotification);
             else
-                result.setText (unavailableText, juce::dontSendNotification);
+                result.setText (juce::String::fromUTF8 (unavailableText), juce::dontSendNotification);
             return;
         }
 
@@ -116,7 +116,7 @@ private:
                 manager.removeAudioCallback (this);
                 stopTimer();
                 measureButton.setEnabled (true);
-                result.setText (unavailableText, juce::dontSendNotification);
+                result.setText (juce::String::fromUTF8 (unavailableText), juce::dontSendNotification);
                 return;
             }
         }
@@ -129,16 +129,16 @@ private:
         if (auto* device = manager.getCurrentAudioDevice())
         {
             const auto* type = manager.getCurrentDeviceTypeObject();
-            deviceInfo.setText ("驅動：" + juce::String (type != nullptr ? type->getTypeName() : "未知")
-                                + "　緩衝：" + juce::String (device->getCurrentBufferSizeSamples())
-                                + "　取樣率：" + juce::String (device->getCurrentSampleRate(), 0) + " Hz",
+            deviceInfo.setText (juce::String::fromUTF8 ("驱动：") + juce::String (type != nullptr ? type->getTypeName() : juce::String ("?"))
+                                + juce::String::fromUTF8 ("　缓冲：") + juce::String (device->getCurrentBufferSizeSamples())
+                                + juce::String::fromUTF8 ("　采样率：") + juce::String (device->getCurrentSampleRate(), 0) + " Hz",
                                 juce::dontSendNotification);
         }
         else
-            deviceInfo.setText ("驅動：未選擇　緩衝：—　取樣率：—", juce::dontSendNotification);
+            deviceInfo.setText (juce::String::fromUTF8 ("还没选声卡"), juce::dontSendNotification);
     }
 
-    static constexpr const char* unavailableText = "量不到，請把輸出接回輸入或靠近麥克風";
+    static constexpr const char* unavailableText = "量不到，请把输出接回输入，或把麦克风靠近喇叭";
     juce::AudioDeviceManager& manager;
     juce::AudioDeviceSelectorComponent selector;
     juce::TextButton measureButton;

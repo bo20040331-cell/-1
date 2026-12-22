@@ -2,7 +2,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include "aurora/body/BodyLink.h"
 #include "aurora/body/LatencyMeasurement.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <thread>
+#include <vector>
 using namespace aurora::body;
 TEST_CASE("latency probe measures a simulated loop and reports no result without one")
 {
@@ -12,7 +16,7 @@ TEST_CASE("latency probe measures a simulated loop and reports no result without
         probe.process (sample == 96 ? 0.5f : 0.0f);
     REQUIRE (probe.completed());
     CHECK (probe.roundTripSamples() == 96);
-    CHECK (static_cast<double> (probe.roundTripSamples()) * 1000.0 / 48000.0 == Catch::Approx (2.0));
+    CHECK (static_cast<double> (probe.roundTripSamples()) * 1000.0 / 48000.0 == 2.0);
 
     probe.arm();
     for (int sample = 0; sample < 480; ++sample)
@@ -44,13 +48,6 @@ TEST_CASE("every BodyLink payload round trips and rejects malformed bytes")
     State state; CHECK_FALSE(decodePayload(std::array{std::byte{9}},state));
     Transport transport; CHECK_FALSE(decodePayload(std::array{std::byte{0}},transport));
 }
-TEST_CASE("body scheduler drops stale notes on disconnect or transport change")
-{
-    NoteScheduler s; ScheduledNote n {0,60,90,2,1}, out;
-    REQUIRE(s.schedule(n)); CHECK_FALSE(s.popDue(1,out)); REQUIRE(s.popDue(2,out)); CHECK(out.pitch==60);
-    REQUIRE(s.schedule(n)); s.transportChanged(); CHECK_FALSE(s.popDue(10,out));
-    REQUIRE(s.schedule(n)); s.disconnected(); CHECK(s.voiceShouldFade()); CHECK_FALSE(s.popDue(10,out));
-}
 TEST_CASE("audio bridge copies microphone blocks and publishes RMS")
 {
     AudioBridge bridge; const std::array<float,4> input {1.0f,-1.0f,1.0f,-1.0f};
@@ -59,55 +56,184 @@ TEST_CASE("audio bridge copies microphone blocks and publishes RMS")
     AudioBridge::AudioBlock block; REQUIRE(bridge.popMicrophone(block));
     CHECK(block.count==4); CHECK(block.samples[2]==1.0f);
 }
-TEST_CASE("preview renders notes at beat sample and cancels on tempo change and disconnect")
+
+namespace
 {
-    AudioBridge bridge; constexpr double rate=48000.0; std::array<float,256> out {};
-    bridge.schedule(ScheduledNote{0,69,100,0.01,0.2});
-    bridge.renderPreview(out.data(),256,rate,0.0,120.0,true);
-    auto first=std::find_if(out.begin(),out.end(),[](float x){return std::abs(x)>0.001f;});
-    REQUIRE(first!=out.end()); CHECK(std::distance(out.begin(),first)>=239 && std::distance(out.begin(),first)<=241);
-    bridge.schedule(ScheduledNote{0,60,100,10.0,1.0}); bridge.transportChanged();
-    out.fill(0); bridge.renderPreview(out.data(),256,rate,10.0,120.0,true);
-    CHECK(std::all_of(out.begin(),out.end(),[](float x){return x==0.0f;}));
-    bridge.schedule(ScheduledNote{0,60,100,0.0,2.0}); bridge.renderPreview(out.data(),256,rate,0,120,true);
-    bridge.disconnected(); out.fill(0); bridge.renderPreview(out.data(),256,rate,0,120,true);
-    CHECK(std::any_of(out.begin(),out.end(),[](float x){return std::abs(x)>0.0f;}));
-    for(int i=0;i<10;++i) bridge.renderPreview(out.data(),256,rate,0,120,true);
-    CHECK(std::all_of(out.begin(),out.end(),[](float x){return x==0.0f;}));
-}
-TEST_CASE("preview plays notes queued while stopped and accepts out of order events")
+constexpr double rate = 48000.0;
+
+bool isSilent (const std::vector<float>& v) { return std::all_of (v.begin(), v.end(), [] (float x) { return std::abs (x) < 1.0e-7f; }); }
+std::size_t firstSound (const std::vector<float>& v)
 {
-    AudioBridge bridge; constexpr double rate = 48000.0; std::array<float, 512> out {};
-    bridge.schedule(ScheduledNote{0, 60, 100, .02, .2});
-    bridge.schedule(ScheduledNote{0, 72, 100, .01, .2});
-    bridge.renderPreview(out.data(), 512, rate, 0.0, 120.0, false);
-    out.fill(0.0f);
-    bridge.renderPreview(out.data(), 512, rate, 0.0, 120.0, true);
-    CHECK(std::any_of(out.begin() + 239, out.end(), [](float x) { return std::abs(x) > .001f; }));
-    CHECK(bridge.outputRms() > 0.0f);
+    return static_cast<std::size_t> (std::find_if (v.begin(), v.end(), [] (float x) { return std::abs (x) > 1.0e-5f; }) - v.begin());
 }
-TEST_CASE("preview plays a chord with independent voices")
+/** The largest step between neighbouring samples: a click shows as a big one. */
+float largestStep (const std::vector<float>& v)
 {
-    AudioBridge bridge; constexpr double rate = 48000.0; std::array<float, 512> out {};
-    bridge.schedule(ScheduledNote{0, 60, 100, 0, .2});
-    bridge.schedule(ScheduledNote{0, 64, 100, 0, .2});
-    bridge.schedule(ScheduledNote{0, 67, 100, 0, .2});
-    bridge.renderPreview(out.data(), out.size(), rate, 0, 120, true);
-    CHECK(std::count_if(out.begin(), out.end(), [](float x) { return std::abs(x) > .001f; }) > 100);
+    float result = 0.0f;
+    for (std::size_t i = 1; i < v.size(); ++i)
+        result = std::max (result, std::abs (v[i] - v[i - 1]));
+    return result;
 }
-TEST_CASE("disconnect from another thread requests audio-thread cleanup and full queues count drops")
+
+/** Renders like the app does: small blocks on the audio thread, the playhead
+    published only every 33 ms by the message thread. */
+std::vector<float> renderLikeTheApp (AudioBridge& bridge, BeatClock& clock, double seconds, double startBeat, double bpm = 120.0,
+                                     double publishError = 0.0)
+{
+    constexpr std::size_t block = 256, publishEvery = 1584;
+    std::vector<float> all;
+    std::array<float, block> out {};
+    std::size_t nextPublish = 0;
+    int publishes = 0;
+    while (static_cast<double> (all.size()) < seconds * rate)
+    {
+        if (all.size() >= nextPublish)
+        {
+            const auto error = (publishes++ % 2 == 0 ? 1.0 : -1.0) * publishError;
+            clock.publish (startBeat + static_cast<double> (all.size()) / rate * bpm / 60.0 + error, bpm, true);
+            nextPublish += publishEvery;
+        }
+        out.fill (99.0f);   // JUCE's scratch buffer holds old data: it must be replaced
+        const auto position = clock.advance (block, rate);
+        bridge.renderPreview (out.data(), block, rate, position.beat, position.bpm, position.playing);
+        all.insert (all.end(), out.begin(), out.end());
+    }
+    return all;
+}
+}
+
+TEST_CASE ("a scheduled note sounds on its beat although the playhead is published rarely")
+{
+    AudioBridge bridge;
+    BeatClock clock;
+    bridge.schedule ({ 0, 69, 100, 2.0, 0.5 });   // beat 2 at 120 bpm = 1 s
+    const auto audio = renderLikeTheApp (bridge, clock, 1.6, 0.0);
+    const auto start = firstSound (audio);
+    CHECK (start >= 48000);
+    CHECK (start < 48000 + 48);                    // within 1 ms
+    CHECK (std::abs (audio.back()) < 1.0e-7f);     // and it ended
+    CHECK (*std::max_element (audio.begin(), audio.end()) < 0.2f);
+}
+
+TEST_CASE ("an unsteady published playhead neither cancels nor repeats notes")
+{
+    AudioBridge bridge;
+    BeatClock clock;
+    bridge.schedule ({ 0, 69, 100, 2.0, 0.25 });
+    const auto audio = renderLikeTheApp (bridge, clock, 1.6, 0.0, 120.0, 0.03);   // 15 ms early, 15 ms late, ...
+    const auto start = firstSound (audio);
+    REQUIRE (start < audio.size());
+    CHECK (std::abs (static_cast<double> (start) - 48000.0) < 0.02 * rate);
+}
+
+TEST_CASE ("the beat clock counts between positions, follows drift and takes jumps at once")
+{
+    BeatClock clock;
+    CHECK_FALSE (clock.advance (480, rate).playing);
+    clock.publish (4.0, 120.0, true);
+    CHECK (clock.advance (480, rate).beat == 4.0);
+    CHECK (std::abs (clock.advance (480, rate).beat - 4.02) < 1.0e-9);
+
+    clock.publish (4.05, 120.0, true);   // 5 ms ahead: approached, not jumped to
+    const auto next = clock.advance (480, rate).beat;
+    CHECK (std::abs (next - 4.04) < 1.0e-9);
+
+    clock.publish (20.0, 120.0, true);
+    CHECK (clock.advance (480, rate).beat == 20.0);
+    clock.publish (20.0, 120.0, false);
+    CHECK_FALSE (clock.advance (480, rate).playing);
+    CHECK (clock.advance (480, rate).beat == 20.0);
+
+    clock.publish (std::nan (""), 120.0, true);   // refused
+    CHECK_FALSE (clock.advance (480, rate).playing);
+}
+
+TEST_CASE ("a jump, a new tempo and a stop drop what was scheduled and end sounding notes without a click")
+{
+    for (const int kind : { 0, 1, 2 })
+    {
+        AudioBridge bridge;
+        std::vector<float> audio (4800), after (4800);
+        bridge.schedule ({ 0, 60, 127, 0.0, 8.0 });
+        bridge.schedule ({ 0, 72, 127, 4.0, 1.0 });
+        bridge.renderPreview (audio.data(), audio.size(), rate, 0.0, 120.0, true);
+        REQUIRE_FALSE (isSilent (audio));
+
+        const auto beat = kind == 0 ? 3.9 : 0.2, bpm = kind == 1 ? 90.0 : 120.0;
+        bridge.renderPreview (after.data(), after.size(), rate, beat, bpm, kind != 2);
+        const auto step = std::max (largestStep (after), std::abs (after.front() - audio.back()));
+        CHECK (step < 0.02f);
+        const std::vector<float> tail (after.begin() + 480, after.end());   // 10 ms later
+        CHECK (isSilent (tail));
+    }
+}
+
+TEST_CASE ("notes can be scheduled while stopped, out of order, and as a chord")
+{
+    AudioBridge bridge;
+    std::vector<float> out (512);
+    bridge.schedule ({ 0, 60, 100, 0.02, 0.2 });
+    bridge.schedule ({ 0, 72, 100, 0.01, 0.2 });
+    bridge.renderPreview (out.data(), out.size(), rate, 0.0, 120.0, false);
+    CHECK (isSilent (out));
+    bridge.renderPreview (out.data(), out.size(), rate, 0.0, 120.0, true);
+    CHECK (firstSound (out) >= 240);
+    CHECK (firstSound (out) < 250);
+    CHECK (bridge.outputRms() > 0.0f);
+
+    AudioBridge one, three;
+    std::vector<float> a (4800), b (4800);
+    one.schedule ({ 0, 60, 100, 0.0, 1.0 });
+    for (const std::uint8_t pitch : { 60, 64, 67 })
+        three.schedule ({ 0, pitch, 100, 0.0, 1.0 });
+    one.renderPreview (a.data(), a.size(), rate, 0.0, 120.0, true);
+    three.renderPreview (b.data(), b.size(), rate, 0.0, 120.0, true);
+    CHECK (three.outputRms() > 1.5f * one.outputRms());
+}
+
+TEST_CASE ("cancelling keeps the notes sent right after it")
 {
     NoteScheduler scheduler;
-    std::thread socketThread([&] { scheduler.disconnected(); });
-    socketThread.join();
-    CHECK(scheduler.voiceShouldFade());
-    ScheduledNote output;
-    CHECK_FALSE(scheduler.popDue(100.0, output));
+    ScheduledNote out;
+    REQUIRE (scheduler.schedule ({ 0, 60, 90, 1.0, 1.0 }));
+    scheduler.cancelFuture();
+    REQUIRE (scheduler.schedule ({ 0, 72, 90, 1.0, 1.0 }));
+    scheduler.collect();
+    REQUIRE (scheduler.popDue (1.0, out));
+    CHECK (out.pitch == 72);
+    CHECK_FALSE (scheduler.popDue (100.0, out));
 
+    // A full queue still cancels everything.
+    for (int i = 0; i < 400; ++i)
+        (void) scheduler.schedule ({ 0, 60, 90, 1.0, 1.0 });
+    CHECK (scheduler.droppedCount() > 0);
+    scheduler.cancelFuture();
+    scheduler.collect();
+    CHECK_FALSE (scheduler.popDue (100.0, out));
+}
+
+TEST_CASE ("losing the brain fades its notes out and forgets the rest")
+{
     AudioBridge bridge;
-    for (int i = 0; i < 300; ++i)
-        bridge.schedule(ScheduledNote{0, 60, 90, 1000.0 + i, 1.0});
-    std::array<float, 64> audio {};
-    bridge.renderPreview(audio.data(), audio.size(), 48000.0, 0.0, 120.0, true);
-    CHECK(bridge.scheduledDroppedCount() > 0);
+    std::vector<float> out (4800);
+    bridge.schedule ({ 0, 60, 127, 0.0, 100.0 });
+    bridge.schedule ({ 0, 67, 127, 0.3, 100.0 });
+    bridge.renderPreview (out.data(), out.size(), rate, 0.0, 120.0, true);
+    std::thread connection ([&] { bridge.disconnected(); });
+    connection.join();
+    const auto last = out.back();
+    bridge.renderPreview (out.data(), out.size(), rate, 0.2, 120.0, true);
+    CHECK (std::max (largestStep (out), std::abs (out.front() - last)) < 0.02f);
+    CHECK_FALSE (isSilent (out));   // fading, not cut
+    for (int i = 0; i < 4; ++i)
+        bridge.renderPreview (out.data(), out.size(), rate, 0.4 + 0.2 * i, 120.0, true);
+    CHECK (isSilent (out));
+}
+
+TEST_CASE ("a preview without a usable position is silence, not old data")
+{
+    AudioBridge bridge;
+    std::vector<float> out (64, 5.0f);
+    bridge.renderPreview (out.data(), out.size(), 0.0, 0.0, 120.0, true);
+    CHECK (isSilent (out));
 }

@@ -11,85 +11,110 @@ MainComponent::MainComponent (juce::String status)
 {
     addAndMakeVisible (transportBar);
     addAndMakeVisible (workspaces);
+    addAndMakeVisible (home);
     addAndMakeVisible (orb);
-    addAndMakeVisible (homeOrb);
-    addAndMakeVisible (homeNew); addAndMakeVisible (homeOpen); addAndMakeVisible (homeRecent); addAndMakeVisible (homeSettings);
-    homeNew.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    homeNew.setColour (juce::TextButton::textColourOffId, theme::wineSoft);
-    homeOpen.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    homeOpen.setColour (juce::TextButton::textColourOffId, theme::dimText);
-    homeRecent.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    homeRecent.setColour (juce::TextButton::textColourOffId, theme::dimText);
-    homeSettings.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
-    homeSettings.setColour (juce::TextButton::textColourOffId, theme::orbLavender);
-    homeNew.onClick = [this] { if (onHomeNew) onHomeNew(); showHomeScreen (false); };
-    homeOpen.onClick = [this] { if (onHomeOpen) onHomeOpen(); };
-    homeSettings.onClick = [this]
-    {
-        juce::PopupMenu menu;
-        const auto* app = juce::JUCEApplication::getInstance();
-        menu.addItem (1, "AURORA " + (app != nullptr ? app->getApplicationVersion() : juce::String()), false);
-        menu.addSeparator(); menu.addItem (2, "音訊設定");
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&homeSettings), [this] (int id)
-        { if (id == 2 && onHomeSettings) onHomeSettings(); });
-    };
-    homeRecent.onClick = [this]
-    {
-        juce::PopupMenu menu;
-        for (int i = 0; i < recentPaths.size() && i < 3; ++i) menu.addItem (i + 1, juce::File (recentPaths[i]).getFileName());
-        if (recentPaths.isEmpty()) menu.addItem (1, "尚無最近專案", false);
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&homeRecent), [this] (int id)
-        { if (id > 0 && id <= recentPaths.size() && onHomeRecent) onHomeRecent (juce::File (recentPaths[id - 1])); });
-    };
-    orb.setBounds (getWidth() - 112, getHeight() - 112, 88, 88);
-    orb.addMouseListener (this, false);
-    addAndMakeVisible (assistantPopup);
-    assistantPopup.setVisible (false);
-    transportBar.onAssistantOrbClicked = [this] { orbHidden = false; resized(); };
-    startTimerHz (8);
+    addChildComponent (popup);
+
+    orb.setTitle (juce::String::fromUTF8 ("跟 AURORA 说话"));
+    orb.onClick = [this] { showAssistantPopup (! popup.isVisible()); };
+    orb.onContextMenu = [this] { showOrbMenu(); };
+    home.getOrb().onClick = [this] { showAssistantPopup (! popup.isVisible()); };
+    popup.onClose = [this] { showAssistantPopup (false); };
+    workspaces.getAssistantPanel().onStateChanged = [this] { popup.refresh(); };
+    workspaces.onLayoutChanged = [this] { placeAssistant(); };
+    transportBar.onAssistantOrbClicked = [this] { changeOrbPreferences (! orbHidden, reducedMotion); };
+
     setWantsKeyboardFocus (true);
     setSize (1280, 800);
 }
 
-void MainComponent::showHomeScreen (bool visible) { homeVisible = visible; resized(); repaint(); }
-void MainComponent::setBrainConnected (bool connected) { brainConnected = connected; repaint(); }
-void MainComponent::setBodyState (ParticleOrb::State stateNow, float levelNow, double beatNow, bool playingNow, bool connectedNow)
+void MainComponent::showHomeScreen (bool visible)
 {
-    bodyOrbState = stateNow; bodyLevel = levelNow; bodyBeat = beatNow; bodyPlaying = playingNow; bodyConnected = connectedNow;
-    brainConnected = connectedNow;
-    if (bodyConnected)
+    if (home.isVisible() == visible)
+        return;
+    home.setVisible (visible);
+    popup.setVisible (false);
+    resized();
+    if (isShowing())
+        grabKeyboardFocus();
+}
+
+void MainComponent::setBodyState (ParticleOrb::State state, float level, double beat, bool playing, bool connected)
+{
+    home.setState (state, connected);
+    orb.setState (state);
+    for (auto* o : { &orb, &home.getOrb() })
     {
-        orb.setState (bodyOrbState); homeOrb.setState (bodyOrbState);
-        orb.setLevel (bodyLevel); homeOrb.setLevel (bodyLevel);
-        orb.setBeat (bodyBeat, bodyPlaying); homeOrb.setBeat (bodyBeat, bodyPlaying);
+        o->setLevel (level);
+        o->setBeat (beat, playing);
     }
-    repaint();
-}
-void MainComponent::setRecentProjects (const juce::StringArray& paths) { recentPaths = paths; }
-
-void MainComponent::mouseUp (const juce::MouseEvent& event)
-{
-    if (event.eventComponent == &orb && event.mouseWasClicked())
+    if (brainConnected != connected)
     {
-        assistantPopup.setBounds (getWidth() - 350, getHeight() - 470, 330, 340);
-        assistantPopup.setVisible (true);
-        assistantPopup.toFront (false);
+        brainConnected = connected;
+        repaint (statusBarArea);
     }
 }
 
-void MainComponent::mouseDown (const juce::MouseEvent& event)
+void MainComponent::setOrbPreferences (bool hidden, bool reduced)
 {
-    if (event.eventComponent == &orb && event.mods.isRightButtonDown())
-    { orbHidden = true; assistantPopup.setVisible (false); resized(); }
+    orbHidden = hidden;
+    reducedMotion = reduced;
+    orb.setReducedMotion (reduced);
+    home.getOrb().setReducedMotion (reduced);
+    if (hidden)
+        popup.setVisible (false);
+    resized();
 }
 
-void MainComponent::timerCallback()
+void MainComponent::changeOrbPreferences (bool hidden, bool reduced)
 {
-    if (bodyConnected) return;
-    const auto& panel = workspaces.getAssistantPanel();
-    orb.setState (panel.isThinking() ? ParticleOrb::State::think
-                 : transportBar.isShowingRecording() ? ParticleOrb::State::listen
-                 : transportBar.getPositionText() != "0:00.000" ? ParticleOrb::State::play : ParticleOrb::State::rest);
+    setOrbPreferences (hidden, reduced);
+    if (onOrbPreferencesChanged)
+        onOrbPreferencesChanged();
+}
+
+void MainComponent::showOrbMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (1, juce::String::fromUTF8 ("隐藏小球（按上方 ● 叫回来）"));
+    menu.addItem (2, juce::String::fromUTF8 ("减少动态"), true, reducedMotion);
+    menu.addItem (3, juce::String::fromUTF8 ("回开始画面"));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&orb),
+                        [safe = juce::Component::SafePointer<MainComponent> (this)] (int id)
+    {
+        if (safe == nullptr)
+            return;
+        if (id == 1) safe->changeOrbPreferences (true, safe->reducedMotion);
+        if (id == 2) safe->changeOrbPreferences (safe->orbHidden, ! safe->reducedMotion);
+        if (id == 3) safe->showHomeScreen (true);
+    });
+}
+
+void MainComponent::showAssistantPopup (bool visible)
+{
+    if (visible)
+    {
+        placeAssistant();
+        popup.open();
+    }
+    else
+    {
+        popup.setVisible (false);
+        if (isShowing())
+            grabKeyboardFocus();   // so shortcuts work again
+    }
+}
+
+/** The orb sits above the bottom panel, the popup above the orb. */
+void MainComponent::placeAssistant()
+{
+    const auto bottom = home.isVisible() ? getHeight() - 104 : workspaces.getBottom() - workspaces.getShownPanelHeight();
+    orb.setVisible (! orbHidden && ! home.isVisible());
+    orb.setBounds (getWidth() - 100, bottom - 100, 84, 84);
+
+    const auto popupBottom = home.isVisible() ? bottom : bottom - 108;
+    const auto height = juce::jlimit (200, 340, popupBottom - 12);
+    popup.setBounds (getWidth() - 346, juce::jmax (8, popupBottom - height), 330, height);
 }
 
 void MainComponent::setBuildStatus (const juce::String& status)
@@ -116,39 +141,6 @@ void MainComponent::setPlaytestAutoApproveBannerVisible (bool visible)
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (theme::background);
-    if (assistantPopup.isVisible())
-    {
-        const auto box = assistantPopup.getBounds().toFloat();
-        g.setColour (theme::panelRaised.withAlpha (0.96f)); g.fillRoundedRectangle (box, 12.0f);
-        g.setColour (theme::outline); g.drawRoundedRectangle (box, 12.0f, 1.0f);
-        g.setColour (theme::text); g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-        g.drawText ("AURORA AI", assistantPopup.getBounds().withHeight (34).reduced (14, 0), juce::Justification::centredLeft);
-    }
-
-    if (homeVisible)
-    {
-        const auto w = (float) getWidth(), h = (float) getHeight();
-        juce::ColourGradient bg (theme::homeGlow, w * .5f, h * .42f, theme::homeEdge, 0, 0, true);
-        bg.addColour (.58, theme::homeMid);
-        g.setGradientFill (bg); g.fillAll();
-        juce::Random random (0x41555242);
-        g.setColour (theme::orbHighlight.withAlpha (.22f));
-        for (int i = 0; i < 70; ++i) { auto x = random.nextFloat() * w, y = random.nextFloat() * h; g.fillEllipse (x, y, 1.0f, 1.0f); }
-        g.setColour (brainConnected ? theme::wineSoft : theme::disabledText); g.fillEllipse (22, 23, 7, 7);
-        g.setColour (theme::dimText); g.setFont (juce::FontOptions (12)); g.drawText (brainConnected ? "大腦：已連線" : "大腦：未連線", 36, 17, 110, 20, juce::Justification::left);
-        const auto now = juce::Time::getCurrentTime();
-        const auto greeting = now.getHours() < 11 ? "早安，今天想做什麼？" : now.getHours() < 18 ? "午安，今天想做什麼？" : "晚安，今天想做什麼？";
-        g.setColour (theme::text); g.setFont (juce::FontOptions (52.0f));
-        g.drawText (now.toString ("HH:mm"), 0, 55, getWidth(), 62, juce::Justification::centred);
-        g.setColour (theme::dimText); g.setFont (juce::FontOptions (18)); g.drawText (greeting, 0, 120, getWidth(), 30, juce::Justification::centred);
-        g.setColour (theme::dimText); g.setFont (juce::FontOptions (14)); g.drawText ("我在。", 0, (int) (h * .78f), getWidth(), 24, juce::Justification::centred);
-        auto dock = juce::Rectangle<float> ((w - juce::jmin (720.0f, w - 40.0f)) * .5f, h - 112.0f,
-                                             juce::jmin (720.0f, w - 40.0f), 88.0f);
-        juce::ColourGradient dockGradient (theme::controlStrip, dock.getX(), dock.getY(), theme::homeMid, dock.getX(), dock.getBottom(), false);
-        g.setGradientFill (dockGradient); g.fillRoundedRectangle (dock, 18.0f);
-        return;
-    }
-
     if (playtestAutoApproveBannerVisible)
     {
         auto banner = getLocalBounds().removeFromTop (34);
@@ -165,6 +157,15 @@ void MainComponent::paint (juce::Graphics& g)
     auto text = statusBarArea.reduced (10, 0);
     g.setFont (juce::FontOptions (13.0f));
 
+    if (brainConnected)   // the brain hears the microphone: always say so
+    {
+        auto brain = text.removeFromRight (110);
+        g.setColour (theme::wineSoft);
+        g.fillEllipse (brain.removeFromLeft (20).toFloat().withSizeKeepingCentre (8.0f, 8.0f));
+        g.drawText (juce::String::fromUTF8 ("大脑正在听"), brain, juce::Justification::centredLeft, false);
+        text.removeFromRight (10);
+    }
+
     g.setColour (statusIsError ? theme::error : theme::text);
     g.drawText (statusMessage, text.removeFromRight (text.getWidth() / 2), juce::Justification::centredRight, true);
 
@@ -174,28 +175,17 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
-    if (homeVisible)
-    {
-        workspaces.setVisible (false); transportBar.setVisible (false); orb.setVisible (false); homeOrb.setVisible (true);
-        const int dockW = juce::jmin (720, getWidth() - 40), dockY = getHeight() - 108;
-        const int bw = dockW / 4;
-        homeNew.setVisible (true); homeOpen.setVisible (true); homeRecent.setVisible (true); homeSettings.setVisible (true);
-        homeNew.setBounds ((getWidth() - dockW) / 2, dockY, bw, 78); homeOpen.setBounds ((getWidth() - dockW) / 2 + bw, dockY, bw, 78);
-        homeRecent.setBounds ((getWidth() - dockW) / 2 + bw * 2, dockY, bw, 78); homeSettings.setBounds ((getWidth() - dockW) / 2 + bw * 3, dockY, bw, 78);
-        const int orbSize = juce::jmin (getHeight() * 54 / 100, getWidth() * 46 / 100);
-        homeOrb.setBounds ((getWidth() - orbSize) / 2, (int) (getHeight() * .47f) - orbSize / 2, orbSize, orbSize);
-        return;
-    }
-    homeOrb.setVisible (false); workspaces.setVisible (true); transportBar.setVisible (true); orb.setVisible (! orbHidden);
-    homeNew.setVisible (false); homeOpen.setVisible (false); homeRecent.setVisible (false); homeSettings.setVisible (false);
+    home.setBounds (getLocalBounds());
+    workspaces.setVisible (! home.isVisible());
+    transportBar.setVisible (! home.isVisible());
+
     auto area = getLocalBounds();
     statusBarArea = area.removeFromBottom (26);
     if (playtestAutoApproveBannerVisible)
         area.removeFromTop (34);
     transportBar.setBounds (area.removeFromTop (56));
     workspaces.setBounds (area);
-    orb.setBounds (getWidth() - 106, getHeight() - 106, 84, 84);
-    if (assistantPopup.isVisible()) assistantPopup.setBounds (getWidth() - 350, getHeight() - 470, 330, 340);
+    placeAssistant();
 }
 
 } // namespace aurora::desktop
