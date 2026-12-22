@@ -16,7 +16,9 @@ add_executable(aurora_tests
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
-    analysis/ClipAnalysisStoreTests.cpp)
+    analysis/ClipAnalysisStoreTests.cpp
+    jam/BeatSourceTests.cpp
+    jam/JamBodyTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
@@ -25,6 +27,7 @@ target_link_libraries(aurora_tests PRIVATE
     aurora::agent
     aurora::mcp_bridge
     aurora::analysis
+    aurora::jam
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
@@ -48,6 +51,7 @@ if(AURORA_BUILD_APP)
         engine/EditSessionTests.cpp
         engine/ExportAndVolumeTests.cpp
         engine/RecordingTests.cpp
+        engine/JamSessionTests.cpp
         engine/TrackTests.cpp
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp

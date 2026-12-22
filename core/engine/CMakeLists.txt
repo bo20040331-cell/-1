@@ -13,6 +13,7 @@ add_library(aurora_engine STATIC
     include/aurora/engine/EngineHost.h
     include/aurora/engine/AudioFileDecoding.h
     include/aurora/engine/EditSession.h
+    include/aurora/engine/JamSession.h
     include/aurora/engine/AudioClipCommands.h
     include/aurora/engine/MixerCommands.h
     include/aurora/engine/EffectCommands.h
@@ -25,6 +26,7 @@ add_library(aurora_engine STATIC
     src/SafeFileReplace.h
     src/EngineHost.cpp
     src/EditSession.cpp
+    src/JamSession.cpp
     src/AudioClipCommands.cpp
     src/MixerCommands.cpp
     src/EffectCommands.cpp
@@ -55,6 +57,7 @@ target_compile_definitions(aurora_engine
 target_link_libraries(aurora_engine
     PUBLIC
         aurora::commands
+        aurora::jam
         aurora::project
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

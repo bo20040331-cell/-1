@@ -17,3 +17,8 @@ Thumbs.db
 graphify-out/
 
 .codex-task-index
+
+# The real jam brain is private (docs/JAM.md)
+beat_ear.bin
+own_beat*.npz
+*.aurbrain
