@@ -14,6 +14,10 @@ target_sources(AuroraDesktop PRIVATE
     Source/Theme.cpp
     Source/ParticleOrb.h
     Source/ParticleOrb.cpp
+    Source/BubbleHand.h
+    Source/BubbleHand.cpp
+    Source/HandControl.h
+    Source/HandControl.cpp
     Source/PlanetList.h
     Source/PlanetList.cpp
     Source/AgentPlanets.h
@@ -63,6 +67,7 @@ target_link_libraries(AuroraDesktop
         aurora::project
         aurora::analysis
         aurora::body_server
+        aurora::hand
         aurora::engine
         aurora::agent_daw
     PUBLIC

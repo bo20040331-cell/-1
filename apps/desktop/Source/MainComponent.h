@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AssistantPopup.h"
+#include "HandControl.h"
 #include "HomeScreen.h"
 #include "ParticleOrb.h"
 #include "TransportBar.h"
@@ -39,6 +40,7 @@ public:
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }
     HomeScreen& getHomeScreen() noexcept         { return home; }
     ParticleOrb& getAssistantOrb() noexcept      { return orb; }
+    HandControl& getHandControl() noexcept       { return handControl; }
     AssistantPopup& getAssistantPopup() noexcept { return popup; }
 
     /** Left-hand side of the status bar: build and audio device. */
@@ -67,6 +69,7 @@ private:
     bool statusIsError = false;
     bool playtestAutoApproveBannerVisible = false;
     juce::Rectangle<int> statusBarArea;
+    HandControl handControl { *this };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };
