@@ -67,6 +67,9 @@ if(AURORA_BUILD_APP)
         engine/AudioDecodingTests.cpp
         engine/ThemeTests.cpp
         engine/ParticleOrbTests.cpp
+        engine/PlanetTests.cpp
+        ../apps/desktop/Source/AgentPlanets.cpp
+        ../apps/desktop/Source/PlanetList.cpp
         ../apps/desktop/Source/ParticleOrb.cpp
         engine/EngineTestUtils.h)
 

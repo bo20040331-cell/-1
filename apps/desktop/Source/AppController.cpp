@@ -199,6 +199,12 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onNew = [this] { createNewProject(); };
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
+    home.onAgent = [this] (const juce::String& id)
+    {
+        view.showHomeScreen (false);
+        view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+        view.getWorkspaces().getAIStudio().pickAgent (id);
+    };
     home.onResume = [this] { view.showHomeScreen (false); commandManager.commandStatusChanged(); };
     home.onRecent = [this] (const juce::File& folder)
     {
@@ -347,16 +353,23 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     mcpConnectionFile = agent::McpSocketServer::connectionFile();
     {
         auto& panel = view.getWorkspaces().getAssistantPanel();
-        juce::StringArray lines;
-        for (bool chinese : { true, false })
+        // Deferred: the change refreshes the panel whose control is still busy with this click.
+        std::weak_ptr<bool> alive = aliveToken;
+        const auto later = [alive] (std::function<void()> f)
         {
-            juce::StringArray some;
-            for (const auto& e : agent::RuleBasedIntentParser::examples (chinese))
-                if (some.size() < 4)
-                    some.add (juce::String::fromUTF8 (e.c_str()));
-            lines.add ((chinese ? "Try:  " : "Or:  ") + some.joinIntoString ("   |   "));
-        }
-        panel.setExamples (lines);
+            juce::MessageManager::callAsync ([alive, f = std::move (f)] { if (! alive.expired()) f(); });
+        };
+        panel.onPlanetNamed = [this] (const juce::String& id, const juce::String& name)
+        {
+            if (const auto* p = planets.find (id); p != nullptr && p->name != name.trim())
+            {
+                planets.rename (id, name);
+                planetsChanged();
+            }
+        };
+        panel.onPlanetAiChosen = [this] (const juce::String& id, const juce::String& ai) { planets.putIn (id, ai); planetsChanged(); };
+        panel.onPlanetRemoved = [this, later] (const juce::String& id) { later ([this, id] { planets.remove (id); planetsChanged(); }); };
+        view.getWorkspaces().getAIStudio().getSky().onCreate = [this] { (void) createPlanet(); };
         panel.onPreview = [this] (const juce::String& text) { (void) previewAiRequest (text); };
         panel.onApply = [this] { (void) applyAiChange(); };
         panel.onCancel = [this] { cancelAiChange(); };
@@ -653,6 +666,7 @@ void AppController::declineMcpRequest (const std::string& reason)
 void AppController::showAiPreview (const juce::String& from)
 {
     AssistantPreview preview;
+    preview.from = from;
     preview.summary = (from.isNotEmpty() ? "[" + from + "]  " : juce::String())
                     + juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
     const auto lines = aiPending.describeSteps();
@@ -662,7 +676,7 @@ void AppController::showAiPreview (const juce::String& from)
 
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.showPreview (preview);
-    panel.showMessage (juce::String::fromUTF8 ("先看看步骤，没问题再按「确认执行」。"), false);
+    panel.showMessage (juce::String::fromUTF8 ("先看看步骤，没问题再按「套用」。"), false);
 }
 
 core::Result AppController::previewAiRequest (const juce::String& request)
@@ -906,14 +920,16 @@ void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange 
 
     const auto client = juce::String::fromUTF8 (clientName.c_str());
     showAiPreview (client);
-    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
     if (playtestAutoApprove)
     {
         view.showStatusMessage (client + " proposes a change: applying automatically for playtest");
         (void) applyAiChange();   // follows the same validation, stale-project and CommandBus path as Apply
     }
     else
-        view.showStatusMessage (client + " proposes a change: check it in AI Studio and press Apply or Cancel");
+    {
+        view.showAssistantPopup (true);   // the question shows wherever the user is
+        view.showStatusMessage (client + " proposes a change: apply it or not, in the conversation");
+    }
 }
 
 void AppController::withdrawApproval (std::uint64_t ticket, const std::string& reason)
@@ -1136,6 +1152,7 @@ void AppController::refreshCloudState()
     view.getWorkspaces().getAssistantPanel().setCloudState (cloudSettings.enabled, ! cloudSettings.apiKey.empty(),
                                                              cloudSettings.monthlyRequestLimit, status,
                                                              juce::String::fromUTF8 (cloudSettings.model.c_str()));
+    refreshAgents();
 }
 
 //==============================================================================
@@ -1158,6 +1175,7 @@ namespace
     }
 
     constexpr const char* mcpEnabledKey = "mcpEnabled";
+    constexpr const char* planetsKey = "planets";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
@@ -1195,6 +1213,7 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
     {
         declineMcpRequest ("The user turned MCP off");
         mcpSocket->stop();
+        mcpServer->forgetClients();
     }
 
     if (remember && result.wasOk())
@@ -1215,6 +1234,7 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
 void AppController::restoreAssistantSettings()
 {
     juce::PropertiesFile settings (assistantSettingsOptions());
+    planets = PlanetList::fromJson (settings.getValue (planetsKey));
     if (settings.getBoolValue (mcpEnabledKey, false))
         (void) setMcpEnabled (true, false);
 
@@ -1240,6 +1260,7 @@ void AppController::refreshMcpState()
     view.getWorkspaces().getAssistantPanel().setMcpState (on,
         on ? "On: AI apps connect through aurora-mcp (local only). Every change still needs your Apply."
            : "Off: no AI app can reach AURORA.");
+    refreshAgents();
 }
 
 juce::String AppController::getMcpClientSetup() const
@@ -2767,6 +2788,7 @@ void AppController::timerCallback()
     {
         lastPluginWindowCheckMs = now;
         capturePluginWindowEdits();
+        refreshAgents();
     }
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
     {
@@ -2868,6 +2890,89 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // Audio device changed (Audio Settings, unplugged headphones, ...).
     view.setBuildStatus (describeStatus (session.getEngineHost()));
+}
+
+void AppController::refreshAgents()
+{
+    if (mcpServer == nullptr || bodyServer == nullptr)
+        return;   // still starting up
+
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    juce::StringArray connected;
+    if (bodyServer->isConnected())
+        connected.add ("brain");
+   #if AURORA_HAS_LOCAL_LLM
+    if (isLocalModelInstalled (agent::defaultLocalModel()))
+        connected.add ("local");
+   #endif
+    if (cloudSettings.enabled && ! cloudSettings.apiKey.empty())
+        connected.add ("cloud");
+    if (isMcpEnabled())
+        for (const auto& name : mcpServer->getConnectedClients())
+            connected.addIfNotAlreadyThere ("app:" + juce::String::fromUTF8 (name.c_str()).substring (0, 40));
+
+    if (planets.settle (connected))
+        savePlanets();
+
+    std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") }, { "brain", zh ("Aurora 大脑") } };
+   #if AURORA_HAS_LOCAL_LLM
+    choices.push_back ({ "local", zh ("本机模型") });
+   #endif
+    choices.push_back ({ "cloud", zh ("云端 Claude") });
+    choices.push_back ({ "apps", zh ("AI 应用（MCP）") });
+    const auto addApp = [&choices] (const juce::String& ai)
+    {
+        if (ai.startsWith ("app:") && std::none_of (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == ai; }))
+            choices.push_back ({ ai, ai.substring (4) });
+    };
+    for (const auto& ai : connected)
+        addApp (ai);
+    for (const auto& p : planets.get())
+        addApp (p.ai);
+
+    std::vector<AgentInfo> agents;
+    for (const auto& p : planets.get())
+    {
+        const bool on = p.ai.isNotEmpty() && connected.contains (p.ai);
+        const auto choice = std::find_if (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == p.ai; });
+        const auto aiName = p.ai.isEmpty() ? zh ("空星球") : choice != choices.end() ? choice->name : p.ai;
+        agents.push_back ({ p.id, p.ai, p.name.isNotEmpty() ? p.name : aiName,
+                            p.ai.isEmpty() ? zh ("还没有放 AI") : aiName + zh (on ? "，已接上" : "，还没接上"), on });
+    }
+    view.getHomeScreen().setAgents (agents);
+    view.getWorkspaces().getAIStudio().setAgents (std::move (agents), std::move (choices), [this] (const juce::String& id)
+    {
+        const auto* p = planets.find (id);
+        return p != nullptr ? p->name : juce::String();
+    });
+}
+
+void AppController::savePlanets()
+{
+    if (! cloudSettingsPersist)
+        return;
+    juce::PropertiesFile settings (assistantSettingsOptions());
+    settings.setValue (planetsKey, planets.toJson());
+    settings.saveIfNeeded();
+}
+
+void AppController::planetsChanged()
+{
+    savePlanets();
+    refreshAgents();
+}
+
+juce::String AppController::createPlanet()
+{
+    const auto id = planets.create();
+    if (id.isEmpty())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 ("星空放满了，先移除一颗星球。"), true);
+        return {};
+    }
+    planetsChanged();
+    view.getWorkspaces().getAIStudio().pickAgent (id);
+    return id;
 }
 
 void AppController::goHome()

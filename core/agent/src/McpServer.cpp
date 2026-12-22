@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/McpServer.h"
 
+#include <set>
 #include <algorithm>
 
 namespace aurora::agent
@@ -208,6 +209,9 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
         if (params.contains ("clientInfo") && params.at ("clientInfo").is_object()
             && params.at ("clientInfo").contains ("name") && params.at ("clientInfo").at ("name").is_string())
             clientName = params.at ("clientInfo").at ("name").get<std::string>();
+        else
+            clientName = "an MCP client";
+        clients[session] = clientName;
 
         reply (resultReply (id, {
             { "protocolVersion", chosen },
@@ -261,8 +265,18 @@ void McpServer::cancel (const Json& params, std::uint64_t session)
     }
 }
 
+std::vector<std::string> McpServer::getConnectedClients() const
+{
+    std::set<std::string> names;
+    for (const auto& [session, name] : clients)
+        names.insert (name);
+    return { names.begin(), names.end() };
+}
+
 void McpServer::closeSession (std::uint64_t session)
 {
+    clients.erase (session);
+
     std::vector<std::uint64_t> tickets;
     for (auto& [ticket, w] : *waiting)
     {

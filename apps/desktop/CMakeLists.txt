@@ -14,6 +14,10 @@ target_sources(AuroraDesktop PRIVATE
     Source/Theme.cpp
     Source/ParticleOrb.h
     Source/ParticleOrb.cpp
+    Source/PlanetList.h
+    Source/PlanetList.cpp
+    Source/AgentPlanets.h
+    Source/AgentPlanets.cpp
     Source/HomeScreen.h
     Source/HomeScreen.cpp
     Source/AssistantPopup.h

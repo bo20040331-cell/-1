@@ -3,6 +3,8 @@
 
 #include "Theme.h"
 
+#include <algorithm>
+
 namespace aurora::desktop
 {
 
@@ -234,16 +236,51 @@ void AnalysisPanel::resized()
 //==============================================================================
 AIStudioView::AIStudioView()
 {
+    addAndMakeVisible (sky);
     addAndMakeVisible (drummerStrip);
     addAndMakeVisible (analysisPanel);
+    sky.onSelected = [this] (const juce::String& id) { pickAgent (id == pickedAgent ? juce::String() : id); };
 }
 
-void AIStudioView::setAssistantPanel (std::unique_ptr<juce::Component> panel)
+void AIStudioView::setSettingsPanel (std::unique_ptr<AssistantPanel> panel)
 {
-    assistantPanel = std::move (panel);
-    if (assistantPanel != nullptr)
-        addAndMakeVisible (*assistantPanel);
+    settings = std::move (panel);
+    addChildComponent (*settings);
     resized();
+}
+
+void AIStudioView::setAgents (std::vector<AgentInfo> newAgents, std::vector<AssistantPanel::AiChoice> newChoices,
+                              std::function<juce::String (const juce::String&)> name)
+{
+    agents = std::move (newAgents);
+    choices = std::move (newChoices);
+    givenName = std::move (name);
+    sky.setAgents (agents);
+    showPicked();
+}
+
+void AIStudioView::pickAgent (const juce::String& id)
+{
+    pickedAgent = id;
+    showPicked();
+}
+
+void AIStudioView::showPicked()
+{
+    const auto it = std::find_if (agents.begin(), agents.end(), [this] (const AgentInfo& a) { return a.id == pickedAgent; });
+    if (it == agents.end())
+        pickedAgent = {};
+    sky.select (pickedAgent);
+    if (settings == nullptr)
+        return;
+    // Only when something changed: this runs every second, maybe with the list open.
+    if (it != agents.end() && (! settings->isVisible() || ! (settings->getShownPlanet() == *it)))
+        settings->showPlanet (*it, choices, givenName ? givenName (it->id) : juce::String());
+    if (settings->isVisible() != (it != agents.end()))
+    {
+        settings->setVisible (it != agents.end());
+        resized();
+    }
 }
 
 void AIStudioView::paint (juce::Graphics& g)
@@ -254,19 +291,17 @@ void AIStudioView::paint (juce::Graphics& g)
 void AIStudioView::resized()
 {
     auto area = getLocalBounds();
-    drummerStrip.setBounds (area.removeFromTop (DrummerStrip::height));
-    if (assistantPanel != nullptr)
-    {
-        // The assistant needs room for its input, preview and settings rows.
-        const auto analysisHeight = juce::jmax (120, juce::jmin (area.getHeight() * 2 / 5, area.getHeight() - 420));
-        analysisPanel.setBounds (area.removeFromTop (analysisHeight));
-        area.removeFromTop (2);
-        assistantPanel->setBounds (area);
-    }
-    else
-    {
-        analysisPanel.setBounds (area);
-    }
+    // With the mixer open there is little room: the sky and the settings come first.
+    const bool settingsOpen = settings != nullptr && settings->isVisible();
+    const auto analysisHeight = juce::jlimit (90, 260, area.getHeight() / 4);
+    analysisPanel.setVisible (area.getHeight() - DrummerStrip::height - analysisHeight
+                                >= 150 + (settingsOpen ? AssistantPanel::settingsHeight : 0));
+    if (analysisPanel.isVisible())
+        analysisPanel.setBounds (area.removeFromBottom (analysisHeight));
+    drummerStrip.setBounds (area.removeFromBottom (DrummerStrip::height));
+    if (settingsOpen)
+        settings->setBounds (area.removeFromBottom (AssistantPanel::settingsHeight));
+    sky.setBounds (area);
 }
 
 } // namespace aurora::desktop

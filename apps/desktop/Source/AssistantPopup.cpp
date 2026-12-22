@@ -33,6 +33,10 @@ AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
     applyButton.setColour (juce::TextButton::buttonColourId, theme::wine);
     applyButton.onClick = [this] { if (panel.onApply) panel.onApply(); };
     notNowButton.onClick = [this] { if (panel.onCancel) panel.onCancel(); };
+    doItButton.setButtonText (zh ("帮我做"));
+    doItButton.onClick = [this] { panel.triggerSuggestedCommand(); };
+    undoButton.setButtonText (zh ("撤销 AI 修改"));
+    undoButton.onClick = [this] { if (panel.onUndo) panel.onUndo(); };
     sendButton.setButtonText (zh ("发送"));
     sendButton.onClick = [this] { submit (input.getText()); };
     closeButton.setButtonText (zh ("×"));
@@ -43,6 +47,8 @@ AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
         addAndMakeVisible (c);
     addChildComponent (applyButton);
     addChildComponent (notNowButton);
+    addChildComponent (doItButton);
+    addChildComponent (undoButton);
     refresh();
 }
 
@@ -76,7 +82,8 @@ void AssistantPopup::refresh()
     }
     else if (panel.hasPreview())
     {
-        text = zh ("我打算这样做：");
+        const auto& from = panel.getPreview().from;
+        text = from.isNotEmpty() ? from + zh (" 想这样做：") : zh ("我打算这样做：");
         int number = 0;
         for (const auto& step : panel.getPreview().steps)
             text << "\n" << ++number << ". " << step.text;
@@ -95,6 +102,9 @@ void AssistantPopup::refresh()
     applyButton.setVisible (panel.hasPreview() && ! panel.isThinking());
     notNowButton.setVisible (panel.hasPreview() || panel.isThinking());
     notNowButton.setButtonText (zh (panel.isThinking() ? "停下" : "先不要"));
+    const bool idle = ! panel.hasPreview() && ! panel.isThinking();
+    doItButton.setVisible (idle && panel.hasSuggestedCommand());
+    undoButton.setVisible (idle && panel.isUndoEnabled());
     sendButton.setEnabled (! panel.isThinking());
     resized();
 }
@@ -133,7 +143,7 @@ void AssistantPopup::resized()
     input.setBounds (inputRow);
     area.removeFromBottom (8);
 
-    if (applyButton.isVisible() || notNowButton.isVisible())
+    if (applyButton.isVisible() || notNowButton.isVisible() || doItButton.isVisible() || undoButton.isVisible())
     {
         auto buttons = area.removeFromBottom (36);
         if (applyButton.isVisible())
@@ -141,7 +151,12 @@ void AssistantPopup::resized()
             applyButton.setBounds (buttons.removeFromLeft (100));
             buttons.removeFromLeft (8);
         }
-        notNowButton.setBounds (buttons.removeFromLeft (100));
+        if (notNowButton.isVisible())
+            notNowButton.setBounds (buttons.removeFromLeft (100));
+        if (doItButton.isVisible())
+            doItButton.setBounds (buttons.removeFromLeft (100));
+        if (undoButton.isVisible())
+            undoButton.setBounds (buttons.removeFromRight (120));
         area.removeFromBottom (8);
     }
     if (asked.isVisible())

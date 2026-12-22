@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "AgentPlanets.h"
+#include "AssistantPanel.h"
 #include "DrummerStrip.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 
@@ -72,8 +74,8 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AnalysisPanel)
 };
 
-/** The AI Studio workspace: the drummer and the analysis panel on top; below it a space for
-    the AI assistant (M6), which plugs in with setAssistantPanel. */
+/** The AI Studio workspace: a sky where every AI is a planet, the settings of
+    the planet the user picked, then the drummer and the analysis panel. */
 class AIStudioView final : public juce::Component
 {
 public:
@@ -82,8 +84,16 @@ public:
     AnalysisPanel& getAnalysisPanel() noexcept   { return analysisPanel; }
     DrummerStrip& getDrummerStrip() noexcept     { return drummerStrip; }
 
-    /** M6: the assistant's panel, shown below the analysis. */
-    void setAssistantPanel (std::unique_ptr<juce::Component>);
+    AgentSky& getSky() noexcept                  { return sky; }
+
+    /** The settings of the picked AI; hidden while none is picked. */
+    void setSettingsPanel (std::unique_ptr<AssistantPanel>);
+    /** Picks a planet by id and shows its settings; an empty id closes them. */
+    void pickAgent (const juce::String& id);
+
+    /** The planets, and which AIs can be put on one. `givenName` tells what the
+        user typed for a planet (empty: nothing). */
+    void setAgents (std::vector<AgentInfo>, std::vector<AssistantPanel::AiChoice>, std::function<juce::String (const juce::String& id)> givenName);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -91,7 +101,13 @@ public:
 private:
     DrummerStrip drummerStrip;
     AnalysisPanel analysisPanel;
-    std::unique_ptr<juce::Component> assistantPanel;
+    AgentSky sky;
+    std::unique_ptr<AssistantPanel> settings;
+    juce::String pickedAgent;
+    std::vector<AgentInfo> agents;
+    std::vector<AssistantPanel::AiChoice> choices;
+    std::function<juce::String (const juce::String&)> givenName;
+    void showPicked();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AIStudioView)
 };

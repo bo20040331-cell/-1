@@ -5,6 +5,8 @@
 
 #include "Theme.h"
 
+#include <utility>
+
 namespace aurora::desktop
 {
 
@@ -12,54 +14,35 @@ namespace
 {
     constexpr int margin = 24;
     constexpr int rowHeight = 32;
-    constexpr int stepHeight = 26;
 }
 
 AssistantPanel::AssistantPanel()
 {
-    title.setText (juce::String::fromUTF8 ("AI 助手"), juce::dontSendNotification);
-    title.setFont (juce::FontOptions (22.0f, juce::Font::bold));
-    title.setColour (juce::Label::textColourId, theme::text);
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    nameLabel.setText (zh ("名字"), juce::dontSendNotification);
+    aiLabel.setText (zh ("放上去的 AI"), juce::dontSendNotification);
+    for (auto* l : { &nameLabel, &aiLabel })
+        l->setColour (juce::Label::textColourId, theme::dimText);
+    nameBox.setFont (juce::FontOptions (15.0f));
+    nameBox.setIndents (8, 6);
+    nameBox.setInputRestrictions (24);
+    nameBox.setTitle (zh ("星球的名字"));
+    nameBox.onReturnKey = [this] { nameEdited(); };
+    nameBox.onFocusLost = [this] { nameEdited(); };
+    aiBox.setTitle (zh ("放上去的 AI"));
+    aiBox.onChange = [this]
+    {
+        const auto i = (size_t) juce::jmax (0, aiBox.getSelectedItemIndex());
+        if (i < choices.size() && choices[i].ai != shown.ai && onPlanetAiChosen)
+            onPlanetAiChosen (shown.id, juce::String (choices[i].ai));
+    };
+    removeButton.onClick = [this] { if (onPlanetRemoved) onPlanetRemoved (juce::String (shown.id)); };
 
-    hint.setText (juce::String::fromUTF8 ("输入要做的事或想问的问题，按 Enter。改动要你按「确认执行」才生效，可一键撤销。"),
-                  juce::dontSendNotification);
     hint.setFont (juce::FontOptions (14.0f));
     hint.setColour (juce::Label::textColourId, theme::dimText);
 
-    examples.setFont (juce::FontOptions (13.0f));
-    examples.setJustificationType (juce::Justification::topLeft);
-    examples.setColour (juce::Label::textColourId, theme::dimText);
-
     message.setFont (juce::FontOptions (14.0f));
     message.setJustificationType (juce::Justification::centredLeft);
-
-    input.setTextToShowWhenEmpty (juce::String::fromUTF8 ("e.g. 把第二轨静音，然后把速度设为 90  /  mute track 2 and set the tempo to 90"), theme::dimText);
-    input.setFont (juce::FontOptions (16.0f));
-    input.setIndents (8, 7);
-    input.onReturnKey = [this] { requestPreview(); };
-    input.setTitle ("Assistant request");
-    conversation.setMultiLine (true, true);
-    conversation.setReadOnly (true);
-    conversation.setScrollbarsShown (true);
-    conversation.setFont (juce::FontOptions (14.0f));
-    conversation.setColour (juce::TextEditor::backgroundColourId, theme::panel);
-    conversation.setColour (juce::TextEditor::textColourId, theme::text);
-    conversation.setText (juce::String::fromUTF8 ("助手：可以问我怎么使用 AURORA，也可以输入要执行的指令。"), juce::dontSendNotification);
-
-    previewButton.onClick = [this] { requestPreview(); };
-    applyButton.onClick = [this] { if (onApply) onApply(); };
-    cancelButton.onClick = [this] { if (onCancel) onCancel(); };
-    undoButton.onClick = [this] { if (onUndo) onUndo(); };
-    answerCommandButton.onClick = [this]
-    {
-        if (answerCommand.isNotEmpty())
-        {
-            input.setText (answerCommand, juce::dontSendNotification);
-            requestPreview();
-        }
-    };
-
-    applyButton.setColour (juce::TextButton::buttonColourId, theme::wine);
 
     mcpToggle.setColour (juce::ToggleButton::textColourId, theme::text);
     mcpToggle.setTooltip ("Lets AI apps that support MCP (Claude Desktop, OpenCode, ...) read this project and propose changes. "
@@ -105,19 +88,7 @@ AssistantPanel::AssistantPanel()
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
-    advancedButton.setButtonText (juce::String::fromUTF8 ("高级设置 \xe2\x96\xb8"));
-    advancedButton.setTooltip ("Local model, cloud model and AI apps (MCP)");
-    advancedButton.onClick = [this]
-    {
-        advancedOpen = ! advancedOpen;
-        advancedButton.setButtonText (juce::String::fromUTF8 (advancedOpen ? "高级设置 \xe2\x96\xbe" : "高级设置 \xe2\x96\xb8"));
-        updateVisibility();
-        resized();
-    };
-
-    for (auto* c : std::initializer_list<juce::Component*> { &title, &hint, &examples, &message, &input, &conversation, &advancedButton,
-                                                             &previewButton, &applyButton, &cancelButton, &undoButton, &answerCommandButton,
-                                                             &mcpToggle, &copySetupButton, &mcpStatus,
+    for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameBox, &aiLabel, &aiBox, &removeButton, &hint, &message, &mcpToggle, &copySetupButton, &mcpStatus,
                                                              &localModelStatus, &localModelButton,
                                                              &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         addAndMakeVisible (c);
@@ -127,48 +98,92 @@ AssistantPanel::AssistantPanel()
     updateVisibility();
 }
 
+void AssistantPanel::showPlanet (const AgentInfo& planet, const std::vector<AiChoice>& ais, const juce::String& givenName)
+{
+    const bool samePlanet = shown.id == planet.id;
+    if (! samePlanet)
+        message.setText ({}, juce::dontSendNotification);
+    shown = planet;
+    choices = ais;
+
+    if (! (samePlanet && nameBox.hasKeyboardFocus (true)))   // never under the user's fingers
+        nameBox.setText (givenName, juce::dontSendNotification);
+    nameBox.setTextToShowWhenEmpty (juce::String::fromUTF8 ("取个名字"), theme::dimText);
+
+    aiBox.clear (juce::dontSendNotification);
+    for (size_t i = 0; i < choices.size(); ++i)
+    {
+        aiBox.addItem (choices[i].name, (int) i + 1);
+        if (choices[i].ai == shown.ai)
+            aiBox.setSelectedItemIndex ((int) i, juce::dontSendNotification);
+    }
+
+    const auto* text = shown.ai.isEmpty() ? "先选一个 AI 放上去，再给它取名字。接上以后，它也会出现在首页。"
+                     : shown.ai == "brain" ? "大脑是你电脑上的另一个程序。先开 AURORA，再开大脑，它会自己接上。声音只在这台电脑里传。"
+                     : shown.ai == "local" ? "在这台电脑上跑，不用网络，也不花钱。"
+                     : shown.ai == "cloud" ? "用你自己的 API key，按用量付费。只送出文字和轨道资讯，不送声音。"
+                     : "支援 MCP 的 AI 都能接，例如 Claude Desktop、Codex、OpenCode。打开开关，复制设定，贴到那个 AI 的 MCP 设定里。";
+    hint.setText (juce::String::fromUTF8 (text), juce::dontSendNotification);
+    updateVisibility();
+    resized();
+}
+
+void AssistantPanel::nameEdited()
+{
+    if (onPlanetNamed && shown.id.isNotEmpty())
+        onPlanetNamed (juce::String (shown.id), nameBox.getText());
+}
+
+void AssistantPanel::enterName (const juce::String& name)
+{
+    nameBox.setText (name, juce::dontSendNotification);
+    nameEdited();
+}
+
+void AssistantPanel::chooseAi (const juce::String& ai)
+{
+    for (size_t i = 0; i < choices.size(); ++i)
+        if (choices[i].ai == ai)
+        {
+            aiBox.setSelectedItemIndex ((int) i, juce::sendNotificationSync);
+            return;
+        }
+}
+
 void AssistantPanel::updateVisibility()
 {
-    examples.setVisible (false);   // the conversation explains what to type
-    for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &copySetupButton, &mcpStatus,
-                                                             &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
-        c->setVisible (advancedOpen);
-    const auto localStatus = localModelStatus.getText().isNotEmpty();
-    localModelStatus.setVisible (advancedOpen && localStatus);
-    localModelButton.setVisible (advancedOpen && localStatus && localModelButton.getButtonText().isNotEmpty());
+    const bool local = shown.ai == "local", cloud = shown.ai == "cloud", apps = shown.ai.startsWith ("app");
+    for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &copySetupButton, &mcpStatus })
+        c->setVisible (apps);
+    for (auto* c : std::initializer_list<juce::Component*> { &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
+        c->setVisible (cloud);
+    localModelStatus.setVisible (local);
+    localModelButton.setVisible (local && localModelButton.getButtonText().isNotEmpty());
+}
 
-    // Buttons appear only when they do something.
-    applyButton.setVisible (applyButton.isEnabled());
-    cancelButton.setVisible (cancelButton.isEnabled());
-    undoButton.setVisible (undoButton.isEnabled());
+void AssistantPanel::triggerSuggestedCommand()
+{
+    if (hasSuggestedCommand())
+    {
+        requestText = answerCommand;
+        requestPreview();
+    }
 }
 
 void AssistantPanel::requestPreview()
 {
     answerCommand = {};
-    answerCommandButton.setVisible (false);
-    conversation.moveCaretToEnd();
-    conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n\n你：") + input.getText().trim(), juce::dontSendNotification);
-    conversation.moveCaretToEnd();
     lastAnswer.clear();
     if (onPreview)
-        onPreview (input.getText().trim());
+        onPreview (requestText.trim());
 }
 
 void AssistantPanel::showPreview (const AssistantPreview& p)
 {
     preview = p;
-    juce::String entry = juce::String::fromUTF8 ("助手：步骤预览 — ") + p.summary;
-    for (const auto& step : p.steps) entry += juce::String::fromUTF8 ("\n  • ") + step.text;
-    conversation.setText (conversation.getText() + "\n\n" + entry, juce::dontSendNotification);
-    conversation.moveCaretToEnd();
     thinking = false;
-    previewButton.setEnabled (true);
-    applyButton.setEnabled (hasPreview());
-    cancelButton.setEnabled (hasPreview());
     lastAnswer.clear();
-    updateVisibility();
-    repaint();
+    answerCommand = {};
     stateChanged();
 }
 
@@ -182,20 +197,12 @@ void AssistantPanel::showAnswer (const juce::String& question, const juce::Strin
     juce::ignoreUnused (question);
     answerCommand = suggestedCommand;
     lastAnswer = answer;
-    answerCommandButton.setVisible (answerCommand.isNotEmpty());
-    conversation.setText (conversation.getText() + juce::String::fromUTF8 ("\n助手：") + answer, juce::dontSendNotification);
-    conversation.moveCaretToEnd();
     showMessage (juce::String::fromUTF8 ("回答完成。"), false);
-    resized();
 }
 
 void AssistantPanel::clearPreview()
 {
     preview = {};
-    applyButton.setEnabled (false);
-    cancelButton.setEnabled (thinking);
-    updateVisibility();
-    repaint();
     stateChanged();
 }
 
@@ -254,145 +261,65 @@ void AssistantPanel::cloudEdited()
 void AssistantPanel::setThinking (bool isThinking)
 {
     thinking = isThinking;
-    previewButton.setEnabled (! thinking);
-    applyButton.setEnabled (! thinking && hasPreview());
-    cancelButton.setEnabled (thinking || hasPreview());
-    updateVisibility();
     stateChanged();
 }
 
 void AssistantPanel::setUndoEnabled (bool enabled)
 {
-    undoButton.setEnabled (enabled);
-    updateVisibility();
-}
-
-void AssistantPanel::setExamples (const juce::StringArray& lines)
-{
-    examples.setText (lines.joinIntoString ("\n"), juce::dontSendNotification);
+    if (std::exchange (undoEnabled, enabled) != enabled)
+        stateChanged();
 }
 
 void AssistantPanel::setRequestText (const juce::String& text)
 {
-    input.setText (text, juce::dontSendNotification);
+    requestText = text;
 }
 
 void AssistantPanel::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::background);
-
-    g.setColour (theme::panel);
-    g.fillRoundedRectangle (stepsArea.toFloat(), 6.0f);
-    g.setColour (theme::outline);
-    g.drawRoundedRectangle (stepsArea.toFloat().reduced (0.5f), 6.0f, 1.0f);
-
-    auto area = stepsArea.reduced (14, 10);
-
-    // The scrollable transcript is a child component over this conversation area.
-
-    g.setColour (theme::text);
-    g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
-    g.drawText ("Plan: " + preview.summary, area.removeFromTop (stepHeight), juce::Justification::centredLeft, true);
-
-    g.setFont (juce::FontOptions (15.0f));
-    int number = 0;
-
-    for (const auto& step : preview.steps)
-    {
-        if (area.getHeight() < stepHeight)
-        {
-            g.setColour (theme::dimText);
-            g.drawText ("...", area, juce::Justification::topLeft);
-            break;
-        }
-
-        auto row = area.removeFromTop (stepHeight);
-        g.setColour (theme::accent);
-        g.drawText (juce::String (++number) + ".", row.removeFromLeft (30), juce::Justification::centredLeft);
-        g.setColour (theme::text);
-
-        auto text = step.text;
-        if (step.checkedWhenRun)
-            text += "   (checked when it runs: it needs an earlier step)";
-
-        // The command always comes first; the plan's own words only after it.
-        const auto font = juce::Font (juce::FontOptions (15.0f));
-        const auto textWidth = juce::jmin (row.getWidth(), juce::roundToInt (juce::GlyphArrangement::getStringWidth (font, text)) + 4);
-        g.drawText (text, row.removeFromLeft (textWidth), juce::Justification::centredLeft, true);
-
-        if (step.explanation.isNotEmpty() && step.explanation != step.text && row.getWidth() > 40)
-        {
-            g.setColour (theme::dimText);
-            g.drawText ("  " + step.explanation, row, juce::Justification::centredLeft, true);
-        }
-    }
+    g.fillAll (theme::panel);
 }
 
 void AssistantPanel::resized()
 {
-    auto area = getLocalBounds().reduced (margin);
-    area = area.withSizeKeepingCentre (juce::jmin (area.getWidth(), 900), area.getHeight());
-
-    title.setBounds (area.removeFromTop (34));
-    hint.setBounds (area.removeFromTop (24));
-    area.removeFromTop (10);
-
-    auto inputRow = area.removeFromTop (rowHeight + 4);
-    previewButton.setBounds (inputRow.removeFromRight (110));
-    inputRow.removeFromRight (8);
-    input.setBounds (inputRow);
-
+    auto area = getLocalBounds().reduced (margin, 12);
+    auto top = area.removeFromTop (rowHeight);
+    nameLabel.setBounds (top.removeFromLeft (44));
+    nameBox.setBounds (top.removeFromLeft (180).reduced (0, 1));
+    top.removeFromLeft (16);
+    aiLabel.setBounds (top.removeFromLeft (90));
+    aiBox.setBounds (top.removeFromLeft (200).reduced (0, 1));
+    removeButton.setBounds (top.removeFromRight (90).reduced (0, 2));
     area.removeFromTop (4);
+    hint.setBounds (area.removeFromTop (24));
+    area.removeFromTop (6);
+    auto row = area.removeFromTop (rowHeight);
+    auto statusRow = area.removeFromTop (24);
+    message.setBounds (area.removeFromTop (24));
 
-    if (advancedOpen)
+    if (shown.ai == "local")
     {
-        if (localModelStatus.isVisible())
-        {
-            auto modelRow = area.removeFromBottom (rowHeight);
-            if (localModelButton.isVisible())
-            {
-                localModelButton.setBounds (modelRow.removeFromLeft (190).reduced (0, 3));
-                modelRow.removeFromLeft (12);
-            }
-            localModelStatus.setBounds (modelRow);
-            area.removeFromBottom (4);
-        }
-
-        auto cloudRow = area.removeFromBottom (rowHeight);
-        cloudToggle.setBounds (cloudRow.removeFromLeft (130));
-        cloudKey.setBounds (cloudRow.removeFromLeft (200).reduced (0, 3));
-        cloudRow.removeFromLeft (8);
-        cloudModel.setBounds (cloudRow.removeFromLeft (160).reduced (0, 3));
-        cloudRow.removeFromLeft (8);
-        cloudLimit.setBounds (cloudRow.removeFromLeft (60).reduced (0, 3));
-        cloudLimitLabel.setBounds (cloudRow.removeFromLeft (60));
-        cloudStatus.setBounds (cloudRow);
-        area.removeFromBottom (4);
-
-        auto mcpRow = area.removeFromBottom (rowHeight);
-        mcpToggle.setBounds (mcpRow.removeFromLeft (190));
-        copySetupButton.setBounds (mcpRow.removeFromLeft (110).reduced (0, 3));
-        mcpRow.removeFromLeft (12);
-        mcpStatus.setBounds (mcpRow);
-        area.removeFromBottom (6);
+        if (localModelButton.isVisible())
+            localModelButton.setBounds (row.removeFromLeft (190).reduced (0, 2));
+        localModelStatus.setBounds (statusRow);
     }
-
-    advancedButton.setBounds (area.removeFromBottom (rowHeight).removeFromLeft (140).reduced (0, 3));
-    area.removeFromBottom (8);
-
-    auto buttons = area.removeFromBottom (rowHeight);
-    answerCommandButton.setBounds (buttons.removeFromLeft (150));
-    buttons.removeFromLeft (8);
-    message.setBounds (area.removeFromBottom (30));
-    area.removeFromBottom (6);
-
-    applyButton.setBounds (buttons.removeFromLeft (110));
-    buttons.removeFromLeft (8);
-    cancelButton.setBounds (buttons.removeFromLeft (110));
-    undoButton.setBounds (buttons.removeFromRight (150));
-
-    stepsArea = area;
-    conversation.setBounds (stepsArea.reduced (2));
+    else if (shown.ai == "cloud")
+    {
+        cloudToggle.setBounds (row.removeFromLeft (130));
+        cloudKey.setBounds (row.removeFromLeft (200).reduced (0, 3));
+        row.removeFromLeft (8);
+        cloudModel.setBounds (row.removeFromLeft (160).reduced (0, 3));
+        row.removeFromLeft (8);
+        cloudLimit.setBounds (row.removeFromLeft (60).reduced (0, 3));
+        cloudLimitLabel.setBounds (row.removeFromLeft (60));
+        cloudStatus.setBounds (statusRow);
+    }
+    else
+    {
+        mcpToggle.setBounds (row.removeFromLeft (190));
+        copySetupButton.setBounds (row.removeFromLeft (110).reduced (0, 2));
+        mcpStatus.setBounds (statusRow);
+    }
 }
 
 } // namespace aurora::desktop

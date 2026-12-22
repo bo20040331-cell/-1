@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "AgentPlanets.h"
 #include "ParticleOrb.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -27,6 +28,11 @@ public:
     /** Offers the way back; not at launch, when there is nothing to go back to. */
     void setCanResume (bool can) { resumeButton.setVisible (can); }
     juce::Button& getResumeButton() noexcept { return resumeButton; }
+    /** Every connected AI is a small planet around the orb. */
+    void setAgents (const std::vector<AgentInfo>&);
+    const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
+    /** A small planet was clicked. */
+    std::function<void (const juce::String& id)> onAgent;
     juce::String getSpokenLine() const { return spokenLine.getText(); }
 
     void paint (juce::Graphics&) override;
@@ -47,6 +53,7 @@ private:
         Icon icon;
     };
 
+    void placePlanets();
     void timerCallback() override;
     void updateClock();
     void showRecentMenu();
@@ -57,6 +64,7 @@ private:
     juce::Label clock, greeting, spokenLine, brainLine;
     DockButton newButton, openButton, recentButton, settingsButton;
     juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
+    std::vector<std::unique_ptr<PlanetButton>> planets;
     juce::Rectangle<int> dock;
     juce::StringArray recentPaths;
     ParticleOrb::State state = ParticleOrb::State::rest;
