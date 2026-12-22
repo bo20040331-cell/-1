@@ -61,6 +61,13 @@ public:
         if (next == read.load(std::memory_order_acquire)) { dropped.fetch_add(1, std::memory_order_relaxed); return false; }
         data[w] = value; write.store(next, std::memory_order_release); return true;
     }
+    template <typename Writer>
+    bool tryWrite(Writer&& writer) noexcept
+    {
+        const auto w = write.load(std::memory_order_relaxed), next = (w + 1) % Capacity;
+        if (next == read.load(std::memory_order_acquire)) { dropped.fetch_add(1, std::memory_order_relaxed); return false; }
+        writer(data[w]); write.store(next, std::memory_order_release); return true;
+    }
     bool pop(T& value) noexcept
     {
         const auto r = read.load(std::memory_order_relaxed);
@@ -85,13 +92,18 @@ public:
     void transportChanged() noexcept;
     void disconnected() noexcept;
     bool popDue(double beat, ScheduledNote&) noexcept;
+    std::uint64_t pendingDroppedCount() const noexcept { return pendingDropped.load(std::memory_order_relaxed); }
+    std::uint64_t fifoDroppedCount() const noexcept { return notes.droppedCount(); }
+    void notePendingDrop() noexcept { pendingDropped.fetch_add(1, std::memory_order_relaxed); }
     bool voiceShouldFade() const noexcept { return fadeVoice.load(std::memory_order_acquire); }
     void voiceStarted() noexcept { fadeVoice.store(false, std::memory_order_release); }
 private:
     SpscFifo<ScheduledNote, capacity> notes;
     std::atomic<bool> fadeVoice { false };
-    ScheduledNote pending {};
-    bool hasPending = false;
+    std::array<ScheduledNote, capacity> pending {};
+    std::size_t pendingCount = 0;
+    std::atomic<bool> clearRequested { false };
+    std::atomic<std::uint64_t> pendingDropped { 0 };
 };
 
 /** Fixed-storage audio boundary. The callback only copies samples, updates atomics,
@@ -106,6 +118,7 @@ public:
     bool popMicrophone (AudioBlock& b) noexcept { return microphone.pop (b); }
     float inputRms() const noexcept { return inRms.load (std::memory_order_relaxed); }
     float outputRms() const noexcept { return outRms.load (std::memory_order_relaxed); }
+    std::uint64_t scheduledDroppedCount() const noexcept { return scheduler.pendingDroppedCount() + scheduler.fifoDroppedCount(); }
     void renderPreview (float* mono, std::size_t count, double sampleRate, double startBeat,
                         double bpm, bool playing) noexcept;
     void schedule (const ScheduledNote& n) noexcept { scheduler.schedule (n); }
@@ -116,6 +129,7 @@ private:
     NoteScheduler scheduler;
     std::atomic<float> inRms { 0.0f }, outRms { 0.0f };
     std::atomic<int> fadeRemaining { 0 };
+    int fadeTotal = 0;
     std::uint64_t renderSample = 0;
     double phase = 0.0;
     bool fadingOut = false;
@@ -123,5 +137,8 @@ private:
     double lastBpm = 0.0, expectedBeat = 0.0;
     int activePitch = -1;
     std::uint64_t noteOffSample = 0;
+    struct Voice { int pitch = -1; float velocity = 0.0f; double phase = 0.0; std::uint64_t start = 0, off = 0; };
+    std::array<Voice, 16> voices {};
+    int transitionFadeRemaining = 0;
 };
 } // namespace aurora::body

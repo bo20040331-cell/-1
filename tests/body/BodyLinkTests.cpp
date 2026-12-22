@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "aurora/body/BodyLink.h"
 #include "aurora/body/LatencyMeasurement.h"
+#include <thread>
 using namespace aurora::body;
 TEST_CASE("latency probe measures a simulated loop and reports no result without one")
 {
@@ -73,4 +74,40 @@ TEST_CASE("preview renders notes at beat sample and cancels on tempo change and 
     CHECK(std::any_of(out.begin(),out.end(),[](float x){return std::abs(x)>0.0f;}));
     for(int i=0;i<10;++i) bridge.renderPreview(out.data(),256,rate,0,120,true);
     CHECK(std::all_of(out.begin(),out.end(),[](float x){return x==0.0f;}));
+}
+TEST_CASE("preview plays notes queued while stopped and accepts out of order events")
+{
+    AudioBridge bridge; constexpr double rate = 48000.0; std::array<float, 512> out {};
+    bridge.schedule(ScheduledNote{0, 60, 100, .02, .2});
+    bridge.schedule(ScheduledNote{0, 72, 100, .01, .2});
+    bridge.renderPreview(out.data(), 512, rate, 0.0, 120.0, false);
+    out.fill(0.0f);
+    bridge.renderPreview(out.data(), 512, rate, 0.0, 120.0, true);
+    CHECK(std::any_of(out.begin() + 239, out.end(), [](float x) { return std::abs(x) > .001f; }));
+    CHECK(bridge.outputRms() > 0.0f);
+}
+TEST_CASE("preview plays a chord with independent voices")
+{
+    AudioBridge bridge; constexpr double rate = 48000.0; std::array<float, 512> out {};
+    bridge.schedule(ScheduledNote{0, 60, 100, 0, .2});
+    bridge.schedule(ScheduledNote{0, 64, 100, 0, .2});
+    bridge.schedule(ScheduledNote{0, 67, 100, 0, .2});
+    bridge.renderPreview(out.data(), out.size(), rate, 0, 120, true);
+    CHECK(std::count_if(out.begin(), out.end(), [](float x) { return std::abs(x) > .001f; }) > 100);
+}
+TEST_CASE("disconnect from another thread requests audio-thread cleanup and full queues count drops")
+{
+    NoteScheduler scheduler;
+    std::thread socketThread([&] { scheduler.disconnected(); });
+    socketThread.join();
+    CHECK(scheduler.voiceShouldFade());
+    ScheduledNote output;
+    CHECK_FALSE(scheduler.popDue(100.0, output));
+
+    AudioBridge bridge;
+    for (int i = 0; i < 300; ++i)
+        bridge.schedule(ScheduledNote{0, 60, 90, 1000.0 + i, 1.0});
+    std::array<float, 64> audio {};
+    bridge.renderPreview(audio.data(), audio.size(), 48000.0, 0.0, 120.0, true);
+    CHECK(bridge.scheduledDroppedCount() > 0);
 }

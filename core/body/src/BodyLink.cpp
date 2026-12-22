@@ -60,23 +60,32 @@ bool NoteScheduler::schedule(const ScheduledNote& n) noexcept
     if (!std::isfinite(n.beat) || !std::isfinite(n.length) || n.beat<0 || n.length<=0 || n.pitch>127 || n.velocity>127) return false;
     return notes.push(n);
 }
-void NoteScheduler::cancelFuture() noexcept { notes.clear(); }
-void NoteScheduler::transportChanged() noexcept { notes.clear(); hasPending=false; }
-void NoteScheduler::disconnected() noexcept { notes.clear(); hasPending=false; fadeVoice.store(true,std::memory_order_release); }
+void NoteScheduler::cancelFuture() noexcept { clearRequested.store(true, std::memory_order_release); }
+void NoteScheduler::transportChanged() noexcept { clearRequested.store(true, std::memory_order_release); }
+void NoteScheduler::disconnected() noexcept { clearRequested.store(true, std::memory_order_release); fadeVoice.store(true,std::memory_order_release); }
 bool NoteScheduler::popDue(double beat, ScheduledNote& out) noexcept
 {
-    if (!hasPending) hasPending=notes.pop(pending);
-    if (!hasPending || pending.beat>beat) return false;
-    out=pending; hasPending=false; return true;
+    if (clearRequested.exchange(false, std::memory_order_acq_rel)) { notes.clear(); pendingCount = 0; }
+    ScheduledNote incoming;
+    while (notes.pop(incoming))
+    {
+        if (pendingCount == pending.size()) { pendingDropped.fetch_add(1, std::memory_order_relaxed); continue; }
+        pending[pendingCount++] = incoming;
+    }
+    std::size_t due = pendingCount;
+    for (std::size_t i = 0; i < pendingCount; ++i)
+        if (pending[i].beat <= beat && (due == pendingCount || pending[i].beat < pending[due].beat)) due = i;
+    if (due == pendingCount) return false;
+    out = pending[due]; pending[due] = pending[--pendingCount]; return true;
 }
 
 bool AudioBridge::pushMicrophone (const float* samples, std::size_t count) noexcept
 {
     if (samples==nullptr || count==0 || count>maxBlockSamples) return false;
-    AudioBlock block; block.count=static_cast<std::uint32_t>(count); double sum=0.0;
-    for(std::size_t i=0;i<count;++i) { const float x=std::isfinite(samples[i])?samples[i]:0.0f; block.samples[i]=x; sum+=double(x)*x; }
+    double sum=0.0;
+    for(std::size_t i=0;i<count;++i) { const float x=std::isfinite(samples[i])?samples[i]:0.0f; sum+=double(x)*x; }
     inRms.store(static_cast<float>(std::sqrt(sum/double(count))),std::memory_order_relaxed);
-    return microphone.push(block);
+    return microphone.tryWrite([&](AudioBlock& block) noexcept { block.count=static_cast<std::uint32_t>(count); for(std::size_t i=0;i<count;++i) block.samples[i]=std::isfinite(samples[i])?samples[i]:0.0f; });
 }
 
 void AudioBridge::renderPreview (float* output, std::size_t count, double rate, double beat,
@@ -86,26 +95,41 @@ void AudioBridge::renderPreview (float* output, std::size_t count, double rate, 
     const auto begin=renderSample; const double samplesPerBeat=rate*60.0/bpm;
     const double tolerance=double(count)/samplesPerBeat+1.0e-6;
     if (haveTransport && playing && (std::abs(bpm-lastBpm)>1.0e-9 || std::abs(beat-expectedBeat)>tolerance))
-    { scheduler.transportChanged(); activePitch=-1; }
+    { scheduler.transportChanged(); fadeTotal = std::max(1, int(rate * .008)); fadeRemaining.store(fadeTotal, std::memory_order_relaxed); fadingOut = true; }
+    const bool wasPlaying = haveTransport;
     haveTransport=playing; lastBpm=bpm; expectedBeat=beat+double(count)/samplesPerBeat;
-    if (!playing) { scheduler.transportChanged(); if(activePitch>=0) { activePitch=-1; phase=0; } }
+    if (wasPlaying && !playing) { scheduler.transportChanged(); if (activePitch >= 0) { fadeTotal = std::max(1, int(rate * .008)); fadeRemaining.store(fadeTotal, std::memory_order_relaxed); fadingOut = true; } }
     double sum=0.0; int fade=fadeRemaining.load(std::memory_order_relaxed);
-    if(scheduler.voiceShouldFade()) { fade=static_cast<int>(rate*0.05); fadingOut=true; scheduler.voiceStarted(); }
+    if(scheduler.voiceShouldFade()) { fade=std::max(1, static_cast<int>(rate*0.05)); fadeTotal=fade; fadingOut=true; scheduler.voiceStarted(); }
     for(std::size_t i=0;i<count;++i)
     {
         const double sampleBeat=beat+double(i)/samplesPerBeat;
         ScheduledNote note;
-        if(playing && scheduler.popDue(sampleBeat,note))
-        { activePitch=note.pitch; phase=0.0; noteOffSample=begin+i+static_cast<std::uint64_t>(note.length*samplesPerBeat); }
+        while(playing && scheduler.popDue(sampleBeat,note))
+        {
+            auto slot = std::find_if(voices.begin(), voices.end(), [](const Voice& v) { return v.pitch < 0; });
+            if (slot == voices.end()) { scheduler.notePendingDrop(); continue; }
+            slot->pitch = note.pitch; slot->velocity = float(note.velocity) / 127.0f; slot->phase = 0.0;
+            slot->start = begin + i; slot->off = slot->start + static_cast<std::uint64_t>(note.length * samplesPerBeat);
+        }
         float value=0.0f;
-        if(activePitch>=0 && begin+i<noteOffSample)
-        { const double hz=440.0*std::pow(2.0,(activePitch-69)/12.0); value=static_cast<float>(std::sin(phase)*0.12); phase+=6.283185307179586*hz/rate; if(phase>6.283185307179586)phase-=6.283185307179586; }
-        else if(activePitch>=0) activePitch=-1;
-        if(fade>0) { value*=static_cast<float>(fade)/static_cast<float>(std::max(1,int(rate*0.05))); --fade; }
+        activePitch = -1;
+        for (auto& v : voices) if (v.pitch >= 0)
+        {
+            const auto sample = begin + i;
+            if (sample >= v.off + static_cast<std::uint64_t>(rate * .05)) { v.pitch = -1; continue; }
+            const double hz = 440.0 * std::pow(2.0, (v.pitch - 69) / 12.0);
+            const double attack = std::min(1.0, double(sample - v.start) / std::max(1.0, rate * .005));
+            const double release = sample < v.off ? 1.0 : std::max(0.0, 1.0 - double(sample - v.off) / (rate * .05));
+            value += static_cast<float>(std::sin(v.phase) * .04 * v.velocity * attack * release);
+            v.phase += 6.283185307179586 * hz / rate; if (v.phase > 6.283185307179586) v.phase -= 6.283185307179586;
+            activePitch = v.pitch;
+        }
+        if(fade>0) { value*=static_cast<float>(fade)/static_cast<float>(std::max(1,fadeTotal)); --fade; }
         output[i]=value; sum+=double(value)*value;
     }
     fadeRemaining.store(fade,std::memory_order_relaxed); renderSample+=count;
-    if (fadingOut && fade==0) { activePitch=-1; fadingOut=false; }
+    if (fadingOut && fade==0) { activePitch=-1; for (auto& voice : voices) voice.pitch=-1; fadingOut=false; }
     outRms.store(static_cast<float>(std::sqrt(sum/double(count))),std::memory_order_relaxed);
 }
 } // namespace aurora::body
