@@ -57,6 +57,7 @@ if(AURORA_BUILD_APP)
         engine/McpEndToEndTests.cpp
         engine/CloudModelClientTests.cpp
         engine/CloudUsageLedgerTests.cpp
+        body/BodyServerTests.cpp
         engine/LocalModelDownloadTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
@@ -73,6 +74,7 @@ if(AURORA_BUILD_APP)
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
         aurora::agent_daw
+        aurora::body
         aurora::mcp_bridge
         aurora::analysis
         Catch2::Catch2)
