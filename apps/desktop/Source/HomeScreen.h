@@ -31,6 +31,7 @@ public:
     /** Every connected AI is a small planet around the orb. */
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
+    void setReducedMotion (bool);
     /** A small planet was clicked. */
     std::function<void (const juce::String& id)> onAgent;
     juce::String getSpokenLine() const { return spokenLine.getText(); }
@@ -65,6 +66,7 @@ private:
     DockButton newButton, openButton, recentButton, settingsButton;
     juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
     std::vector<std::unique_ptr<PlanetButton>> planets;
+    bool reducedMotion = false;
     juce::Rectangle<int> dock;
     juce::StringArray recentPaths;
     ParticleOrb::State state = ParticleOrb::State::rest;

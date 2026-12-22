@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "ParticleOrb.h"
 #include <cmath>
+#include <iterator>
 
 namespace aurora::desktop
 {
 namespace
 {
-    constexpr int framesPerSecond = 30, idleChecksPerSecond = 2;
-    constexpr int ringSegments = 180, maxParticleStep = 4;
+    constexpr int idleChecksPerSecond = 2;
+    constexpr int maxParticleStep = 4;
     constexpr double slowFrameMs = 12.0, fastFrameMs = 4.0;
-
-    const juce::Colour wine { 0xff8e3b54 }, rose { 0xffc98a9e }, lavender { 0xffb9a3e3 },
-                       pale { 0xffe2d7f4 }, ringGrey { 0xffa9a2b6 };
 
     float glide (float from, float to, float amount) noexcept { return from + (to - from) * amount; }
 }
@@ -29,8 +27,59 @@ ParticleOrb::Look ParticleOrb::lookFor (State s) noexcept
     return { 0.62f, 0.16f, 0.12f, 0.12f };
 }
 
-ParticleOrb::ParticleOrb (bool isSmall) : small (isSmall)
+ParticleOrb::Style ParticleOrb::Style::planet (juce::int64 seed)
 {
+    struct Tones { juce::uint32 deep, middle, high, light, ring; };
+    // Not all of them colourful: silver and moonlight are as likely as any other.
+    static constexpr Tones tones[] {
+        { 0xff2f4f7f, 0xff6f9fd0, 0xffa9cdee, 0xffe6f2ff, 0xff8fa6bd },   // ice blue
+        { 0xff1f5f5c, 0xff5fae9f, 0xffa5dccb, 0xffe5faf2, 0xff8fb3aa },   // sea green
+        { 0xff8a5a22, 0xffd19a4e, 0xffefcf94, 0xfffff4dc, 0xffc2a67c },   // amber
+        { 0xff4c5058, 0xff8f949e, 0xffc4c8d0, 0xfff6f7fa, 0xff9a9ea8 },   // silver
+        { 0xff7d3a26, 0xffc7734f, 0xffebab8c, 0xffffe6da, 0xffb88f7e },   // copper
+        { 0xff3f6135, 0xff86ab6b, 0xffc2d9a6, 0xfff1f9e6, 0xffa0b08e },   // moss
+        { 0xff3f3a86, 0xff7d78cf, 0xffb5b1ee, 0xffebe9ff, 0xff9794bd },   // indigo
+        { 0xff6d6558, 0xffb3a894, 0xffdcd4c3, 0xfffffbf0, 0xffb5ac9b } }; // moonlight
+
+    juce::Random random (seed);
+    const auto& t = tones[random.nextInt ((int) std::size (tones))];
+    const auto hue = (random.nextFloat() - 0.5f) * 0.05f, bright = 0.92f + 0.16f * random.nextFloat();
+    const auto vary = [&] (juce::uint32 c) { return juce::Colour (c).withRotatedHue (hue).withMultipliedBrightness (bright); };
+
+    Style s;
+    s.deep = vary (t.deep);
+    s.middle = vary (t.middle);
+    s.high = vary (t.high);
+    s.light = vary (t.light);
+    s.ring = vary (t.ring);
+    s.startTime = random.nextDouble() * 600.0;
+
+    const auto between = [&] (float a, float b) { return a + (b - a) * random.nextFloat(); };
+    const Ring first { between (1.08f, 1.28f), between (0.14f, 0.5f), between (-0.7f, 0.7f), between (0.8f, 1.7f) };
+    s.rings.push_back (first);
+    switch (random.nextInt (4))
+    {
+        case 0:   // a second one close inside
+            s.rings.push_back ({ first.size - 0.13f, first.lean, first.roll, 0.7f });
+            break;
+        case 1:   // a second one that crosses it
+            s.rings.push_back ({ between (1.05f, 1.2f), between (0.14f, 0.4f), first.roll + between (0.8f, 1.5f), 0.8f });
+            break;
+        default:
+            break;
+    }
+    return s;
+}
+
+ParticleOrb::ParticleOrb (bool isSmall) : ParticleOrb (isSmall, false, {}) {}
+ParticleOrb::ParticleOrb (const Style& s) : ParticleOrb (true, true, s) {}
+
+ParticleOrb::ParticleOrb (bool isSmall, bool isPlanet, const Style& s) : small (isSmall), planet (isPlanet), style (s), rings (s.rings)
+{
+    if (rings.empty())
+        rings.push_back ({ small ? 0.92f : 1.12f, 0.30f, 0.22f, 1.0f });
+    time = style.startTime;
+
     juce::Random random (20261222);   // the same cloud every time
     const int count = small ? 700 : 4000;
     particles.reserve ((size_t) count);
@@ -42,9 +91,9 @@ ParticleOrb::ParticleOrb (bool isSmall) : small (isSmall)
         particles.push_back ({ (float) std::cos (a) * r, y, (float) std::sin (a) * r, random.nextFloat() });
     }
 
-    juce::ColourGradient ramp (wine, 0, 0, pale, 1, 0, false);
-    ramp.addColour (1.0 / 3.0, rose);
-    ramp.addColour (2.0 / 3.0, lavender);
+    juce::ColourGradient ramp (style.deep, 0, 0, style.light, 1, 0, false);
+    ramp.addColour (1.0 / 3.0, style.middle);
+    ramp.addColour (2.0 / 3.0, style.high);
     for (size_t i = 0; i < colours.size(); ++i)
     {
         const auto c = ramp.getColourAtPosition ((double) i / (double) (colours.size() - 1));
@@ -105,7 +154,7 @@ void ParticleOrb::resized()
 {
     const auto w = (float) getWidth(), h = (float) getHeight();
     // Room for the ring (sideways) and the shadow (below) of the large orb.
-    radius = juce::jmax (0.0f, small ? juce::jmin (w, h) * 0.42f : juce::jmin (w / 2.7f, h / 2.45f));
+    radius = juce::jmax (0.0f, planet ? juce::jmin (w, h) * 0.335f : small ? juce::jmin (w, h) * 0.42f : juce::jmin (w / 2.7f, h / 2.45f));
     centre = { w * 0.5f, small ? h * 0.5f : h * 0.47f };
     imageScale = 0.0f;
 }
@@ -125,7 +174,7 @@ void ParticleOrb::updateTimer()
     else if (! isTimerRunning())
     {
         lastTick = 0.0;
-        startTimerHz (framesPerSecond);
+        startTimerHz (activeFramesPerSecond());
     }
 }
 
@@ -138,8 +187,8 @@ void ParticleOrb::timerCallback()
         startTimerHz (idleChecksPerSecond);   // nothing to draw: only look again now and then
         return;
     }
-    if (getTimerInterval() > 1000 / framesPerSecond + 1)
-        startTimerHz (framesPerSecond);
+    if (getTimerInterval() > 1000 / activeFramesPerSecond() + 1)
+        startTimerHz (activeFramesPerSecond());
 
     const auto now = juce::Time::getMillisecondCounterHiRes();
     advance (lastTick > 0.0 ? juce::jlimit (0.0, 0.1, (now - lastTick) / 1000.0) : 0.0);
@@ -232,8 +281,8 @@ void ParticleOrb::rebuildImages (float scale)
         g.setGradientFill (body);
         g.fillEllipse (ball);
 
-        juce::ColourGradient glow (rose.withAlpha (0.36f), centre.x, centre.y, wine.withAlpha (0.0f), centre.x + radius * 0.62f, centre.y, true);
-        glow.addColour (0.4, wine.withAlpha (0.26f));
+        juce::ColourGradient glow (style.middle.withAlpha (0.36f), centre.x, centre.y, style.deep.withAlpha (0.0f), centre.x + radius * 0.62f, centre.y, true);
+        glow.addColour (0.4, style.deep.withAlpha (0.26f));
         g.setGradientFill (glow);
         g.fillEllipse (ball);
     }
@@ -241,9 +290,9 @@ void ParticleOrb::rebuildImages (float scale)
     juce::Graphics g (shineImage);
     g.addTransform (scaled);
 
-    juce::ColourGradient rim (lavender.withAlpha (0.0f), centre.x, centre.y, lavender.withAlpha (0.36f), centre.x + radius, centre.y, true);
-    rim.addColour (0.82, lavender.withAlpha (0.0f));
-    rim.addColour (0.96, lavender.withAlpha (0.12f));
+    juce::ColourGradient rim (style.high.withAlpha (0.0f), centre.x, centre.y, style.high.withAlpha (0.36f), centre.x + radius, centre.y, true);
+    rim.addColour (0.82, style.high.withAlpha (0.0f));
+    rim.addColour (0.96, style.high.withAlpha (0.12f));
     g.setGradientFill (rim);
     g.fillEllipse (ball);
 
@@ -258,7 +307,7 @@ void ParticleOrb::rebuildImages (float scale)
 
     juce::Path bounce;
     bounce.addCentredArc (centre.x, centre.y, radius * 0.965f, radius * 0.965f, 0.0f, 1.65f, 2.65f, true);
-    g.setColour (rose.withAlpha (0.42f));
+    g.setColour (style.middle.withAlpha (0.42f));
     g.strokePath (bounce, juce::PathStrokeType (small ? 1.0f : 1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -327,11 +376,12 @@ void ParticleOrb::drawParticles()
     }
 }
 
-void ParticleOrb::drawRing (juce::Graphics& g, bool behind) const
+void ParticleOrb::drawRing (juce::Graphics& g, const Style::Ring& ring, bool behind) const
 {
+    const int ringSegments = planet ? 90 : 180;
     const auto t = (float) std::fmod (time, 7200.0);
-    const auto lean = 0.30f + pitch * 0.6f + 0.05f * std::sin (t * 0.4f);
-    const auto size = radius * (small ? 0.92f : 1.12f), roll = 0.22f;
+    const auto lean = ring.lean + pitch * 0.6f + 0.05f * std::sin (t * 0.4f);
+    const auto size = radius * ring.size, roll = ring.roll;
     const auto step = juce::MathConstants<float>::twoPi / (float) ringSegments;
 
     const auto project = [&] (float angle, float& z)
@@ -354,11 +404,11 @@ void ParticleOrb::drawRing (juce::Graphics& g, bool behind) const
         {
             const auto light = std::pow (0.5f + 0.5f * std::cos (angle - t * 0.7f), 6.0f);
             const auto near = 2.13f / (2.13f - z);
-            g.setColour (ringGrey.interpolatedWith (pale, light)
+            g.setColour (style.ring.interpolatedWith (style.light, light)
                              .withAlpha (behind ? 0.14f + 0.30f * light : 0.34f + 0.66f * light));
             // A little longer than its share, so that no gap shows between two pieces.
             const juce::Line<float> piece (from, to);
-            g.drawLine (piece.withLengthenedEnd (0.35f), (small ? 0.8f : 1.0f) * near * near * (0.6f + 0.7f * light));
+            g.drawLine (piece.withLengthenedEnd (0.35f), ring.width * (small ? 0.8f : 1.0f) * near * near * (0.6f + 0.7f * light));
         }
         from = to;
         z = nextZ;
@@ -379,11 +429,13 @@ void ParticleOrb::paint (juce::Graphics& g)
     drawParticles();
     g.setOpacity (1.0f);
     g.drawImageTransformed (glassImage, toComponent);
-    drawRing (g, true);
+    for (const auto& ring : rings)
+        drawRing (g, ring, true);
     g.setOpacity (1.0f);   // images take the opacity of the last colour, which was the ring's
     g.drawImageTransformed (particleImage, toComponent);
     g.drawImageTransformed (shineImage, toComponent);
-    drawRing (g, false);
+    for (const auto& ring : rings)
+        drawRing (g, ring, false);
 
     // A slow machine draws fewer particles before it drops frames.
     averageMs += (juce::Time::getMillisecondCounterHiRes() - start - averageMs) * 0.05;

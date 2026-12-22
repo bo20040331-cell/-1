@@ -61,7 +61,8 @@ void MainComponent::setOrbPreferences (bool hidden, bool reduced)
     orbHidden = hidden;
     reducedMotion = reduced;
     orb.setReducedMotion (reduced);
-    home.getOrb().setReducedMotion (reduced);
+    home.setReducedMotion (reduced);
+    workspaces.getAIStudio().getSky().setReducedMotion (reduced);
     if (hidden)
         popup.setVisible (false);
     resized();

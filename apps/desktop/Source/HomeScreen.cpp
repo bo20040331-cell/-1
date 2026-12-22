@@ -150,11 +150,20 @@ void HomeScreen::setAgents (const std::vector<AgentInfo>& agents)
     for (const auto& a : connectedOnes)
     {
         auto p = std::make_unique<PlanetButton> (a);
+        p->setReducedMotion (reducedMotion);
         p->onClick = [this, id = a.id] { if (onAgent) onAgent (id); };
         addAndMakeVisible (*p);
         planets.push_back (std::move (p));
     }
     placePlanets();
+}
+
+void HomeScreen::setReducedMotion (bool reduced)
+{
+    reducedMotion = reduced;
+    orb.setReducedMotion (reduced);
+    for (auto& p : planets)
+        p->setReducedMotion (reduced);
 }
 
 /** Beside the orb, left and right in turn, at a height and distance of its own. */
@@ -168,10 +177,10 @@ void HomeScreen::placePlanets()
         juce::Random random (PlanetButton::seedFor (planets[i]->getInfo().id));
         const auto side = i % 2 == 0 ? 1.0f : -1.0f;
         const auto column = (float) (i / 8);
-        const auto size = 58 + random.nextInt (26);
+        const auto size = 84 + random.nextInt (30);
         const auto x = centre.x + side * (radius * (1.62f + 0.18f * random.nextFloat()) + 110.0f * column);
         const auto y = centre.y + radius * (heights[(i / 2) % 4] + (side < 0.0f ? 0.12f : 0.0f));
-        planets[i]->setBounds (juce::Rectangle<float> (110.0f, (float) (size + PlanetButton::labelHeight))
+        planets[i]->setBounds (juce::Rectangle<float> (118.0f, (float) (size + PlanetButton::labelHeight))
                                    .withCentre ({ x, y }).toNearestInt().constrainedWithin (getLocalBounds()));
     }
 }

@@ -4,6 +4,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
+
 using namespace aurora::desktop;
 
 TEST_CASE ("Planets: create, put an AI on it, name it, save and load", "[ui][planets]")
@@ -59,16 +61,19 @@ TEST_CASE ("Planets: a connected AI gets a planet, unless the user removed it", 
 
 TEST_CASE ("Planets: random looks that stay the same, scattered without overlap", "[ui][planets]")
 {
-    const auto same = [] (const juce::Image& x, const juce::Image& y)
+    const auto look = [] (juce::int64 seed) { return ParticleOrb::Style::planet (seed); };
+    std::set<juce::uint32> colours;
+    for (int i = 0; i < 40; ++i)
     {
-        for (int i = 0; i < x.getWidth(); ++i)
-            for (int j = 0; j < x.getHeight(); ++j)
-                if (x.getPixelAt (i, j) != y.getPixelAt (i, j))
-                    return false;
-        return true;
-    };
-    CHECK (same (PlanetButton::makePlanet ("one", 64), PlanetButton::makePlanet ("one", 64)));
-    CHECK_FALSE (same (PlanetButton::makePlanet ("one", 64), PlanetButton::makePlanet ("two", 64)));
+        const auto s = look (i), again = look (i);
+        CHECK (s.deep == again.deep);
+        REQUIRE (s.rings.size() == again.rings.size());
+        CHECK (juce::exactlyEqual (s.rings[0].roll, again.rings[0].roll));
+        for (const auto& r : s.rings)
+            CHECK ((r.size > 0.9f && r.size < 1.3f));   // fits the picture
+        colours.insert (s.middle.getARGB());
+    }
+    CHECK (colours.size() > 20);
 
     const juce::ScopedJuceInitialiser_GUI gui;
     for (const auto size : { juce::Point<int> (1240, 420), juce::Point<int> (800, 170) })

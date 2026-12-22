@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "ParticleOrb.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
@@ -21,8 +23,9 @@ struct AgentInfo
     bool operator== (const AgentInfo& o) const { return id == o.id && ai == o.ai && name == o.name && status == o.status && connected == o.connected; }
 };
 
-/** An AI as a small planet. The look is generated from the id: random, but the
-    same AI always gets the same planet. Not connected: a dark, empty globe. */
+/** An AI as a small planet: the same glass sphere as AURORA's orb, in its own
+    colours and rings. The look comes from the planet's id: random, but it stays.
+    Not connected: dim, and it does not move. */
 class PlanetButton final : public juce::Button
 {
 public:
@@ -31,9 +34,8 @@ public:
     void setInfo (const AgentInfo&);
     const AgentInfo& getInfo() const noexcept { return info; }
     void setSelected (bool);
+    void setReducedMotion (bool);
 
-    /** The planet alone, for tests: a square picture with a transparent background. */
-    static juce::Image makePlanet (const juce::String& id, int size);
     static juce::int64 seedFor (const juce::String& id) { return id.hashCode64(); }
 
     static constexpr int labelHeight = 40;
@@ -43,8 +45,9 @@ public:
 
 private:
     AgentInfo info;
-    juce::Image planet;
-    bool selected = false;
+    void updateOrb();
+    ParticleOrb orb;
+    bool selected = false, reducedMotion = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PlanetButton)
 };
@@ -58,6 +61,7 @@ public:
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
     void select (const juce::String& id);
+    void setReducedMotion (bool);
 
     /** A planet was clicked. */
     std::function<void (const juce::String& id)> onSelected;
@@ -70,6 +74,7 @@ public:
 private:
     std::vector<std::unique_ptr<PlanetButton>> planets;
     juce::String selectedId;
+    bool reducedMotion = false;
     juce::TextButton createButton { juce::String::fromUTF8 ("＋ 生出星球") };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AgentSky)
