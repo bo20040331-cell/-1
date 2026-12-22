@@ -99,3 +99,15 @@ TEST_CASE ("Planets: random looks that stay the same, scattered without overlap"
             CHECK (overlaps == 0);
         }
 }
+
+TEST_CASE ("Planets: a click on the globe reaches the planet, not its picture", "[ui][planets]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    AgentSky sky;
+    sky.setVisible (true);
+    sky.setSize (900, 400);
+    sky.setAgents ({ { "one", "brain", "One", {}, true } });
+    auto& planet = *sky.getPlanets().front();
+    const auto globe = planet.getBounds().withTrimmedBottom (PlanetButton::labelHeight).getCentre();
+    CHECK (sky.getComponentAt (globe) == &planet);
+}

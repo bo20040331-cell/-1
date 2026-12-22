@@ -161,6 +161,8 @@ void ParticleOrb::resized()
 
 bool ParticleOrb::hitTest (int x, int y)
 {
+    if (planet)
+        return false;   // the PlanetButton around it takes the click
     return centre.getDistanceFrom ({ (float) x, (float) y }) <= radius * 1.05f;
 }
 
