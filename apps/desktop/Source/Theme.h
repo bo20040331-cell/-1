@@ -47,6 +47,7 @@ namespace aurora::desktop::theme
     inline const juce::Colour recordActive { 0xff9d3037 };
     inline const juce::Colour playing { 0xff5cc08a };
     inline const juce::Colour playingActive { 0xff3f8f64 };
+    inline const juce::Colour playingOn { 0xff35704f };
     inline const juce::Colour stopped { 0xff8a8494 };
     inline const juce::Colour error { 0xffe0565b };
     inline const juce::Colour banner { 0xffa83d18 };

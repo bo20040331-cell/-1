@@ -112,7 +112,7 @@ TEST_CASE ("Button on-state labels meet their contrast targets", "[ui][theme]")
     CHECK (contrast (theme::background, theme::soloActive) >= 4.5);
     CHECK (contrast (theme::background, theme::accent) >= 4.5);
     CHECK (contrast (theme::text, theme::recordActive) >= 4.5);
-    CHECK (contrast (theme::text, theme::playing.darker (0.5f)) >= 4.5);
+    CHECK (contrast (theme::text, theme::playingOn) >= 4.5);
 }
 
 TEST_CASE ("Theme uses approved base and wine colours", "[ui][theme]")

@@ -393,7 +393,7 @@ public:
         note.setColour (juce::Label::textColourId, theme::dimText);
         addChildComponent (note);
         onButton.setClickingTogglesState (false);
-        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.5f));
+        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playingOn);
         onButton.setColour (juce::TextButton::textColourOnId, theme::text);
         onButton.setTooltip ("Effect on (click to bypass)");
         onButton.onClick = [this]
