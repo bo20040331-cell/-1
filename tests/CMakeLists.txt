@@ -14,7 +14,8 @@ add_executable(aurora_tests
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
-    analysis/ClipAnalysisStoreTests.cpp)
+    analysis/ClipAnalysisStoreTests.cpp
+    theory/TheoryTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
@@ -23,6 +24,7 @@ target_link_libraries(aurora_tests PRIVATE
     aurora::agent
     aurora::mcp_bridge
     aurora::analysis
+    aurora::theory
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
