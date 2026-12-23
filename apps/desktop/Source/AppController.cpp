@@ -203,6 +203,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onNew = [this] { createNewProject(); };
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
+    home.onClaude = [this] { commandManager.invokeDirectly (letAiAct, true); };
     home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
@@ -351,6 +352,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
     if (auto r = agent::registerDawTools (aiTools, session, document, std::move (projectActions)); r.failed())
         jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
+    registerBodyTools();
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
@@ -358,6 +360,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         juce::MessageManager::callAsync (std::move (f));
     });
     mcpConnectionFile = agent::McpSocketServer::connectionFile();
+    feedbackFile = mcpConnectionFile.getSiblingFile ("Feedback.txt");
     {
         auto& panel = view.getWorkspaces().getAssistantPanel();
         // Deferred: the change refreshes the panel whose control is still busy with this click.
@@ -382,6 +385,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
+        panel.onAutoApplyToggled = [this] (bool on) { setAiActsUnasked (on, true); };
         panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
         refreshLocalModelState();
         panel.onCloudChanged = [this] (bool enabled, const juce::String& key, int limit, const juce::String& model)
@@ -930,7 +934,17 @@ void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange 
 
     const auto client = juce::String::fromUTF8 (clientName.c_str());
     showAiPreview (client);
-    if (playtestAutoApprove)
+    if (aiActsUnasked && ! playtestAutoApprove && agent::mayRunUnasked (aiPending.getPlan(), aiTools))
+    {
+        // The same path as Apply; the status bar says what was done.
+        if (auto r = applyAiChange(); r.failed() && mcpAnswer)
+        {
+            aiPending = {};
+            view.getWorkspaces().getAssistantPanel().clearPreview();
+            declineMcpRequest (r.getError());   // e.g. recording: it must not wait for a press nobody was asked for
+        }
+    }
+    else if (playtestAutoApprove)
     {
         view.showStatusMessage (client + " proposes a change: applying automatically for playtest");
         (void) applyAiChange();   // follows the same validation, stale-project and CommandBus path as Apply
@@ -1185,6 +1199,7 @@ namespace
     }
 
     constexpr const char* mcpEnabledKey = "mcpEnabled";
+    constexpr const char* aiActsKey = "mcpActsUnasked";
     constexpr const char* planetsKey = "planets";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
@@ -1241,12 +1256,170 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
     return result;
 }
 
+void AppController::setAiActsUnasked (bool on, bool remember)
+{
+    aiActsUnasked = on;
+    if (remember)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (aiActsKey, on);
+        settings.saveIfNeeded();
+    }
+    view.getWorkspaces().getAssistantPanel().setAutoApplyState (on);
+    refreshMcpState();
+    commandManager.commandStatusChanged();
+}
+
+void AppController::registerBodyTools()
+{
+    const auto add = [this] (std::string name, std::string description, std::vector<agent::ToolParameter> parameters,
+                             std::function<core::Result (const agent::Json&, std::string&)> act)
+    {
+        agent::Tool t;
+        t.spec.name = std::move (name);
+        t.spec.description = std::move (description);
+        t.spec.parameters = std::move (parameters);
+        t.spec.modifiesProject = false;
+        t.spec.requiresApproval = true;
+        t.act = std::move (act);
+        if (aiTools.add (std::move (t)).failed())
+            jassertfalse;
+    };
+    using Type = agent::ParameterType;
+
+    add ("transport", "Play or stop the project, or move the playhead.",
+         { { "action", Type::string, "play, stop, or locate (only move)", true, std::nullopt, std::nullopt, { "play", "stop", "locate" } },
+           { "beat", Type::number, "Move the playhead to this project beat first, 0 = the beginning", false, 0.0, 1000000.0, {} } },
+         [this] (const agent::Json& args, std::string& result)
+         {
+             if (session.isRecording())
+                 return core::Result::fail ("Recording: only the user stops a recording");
+             const auto action = args.at ("action").get<std::string>();
+             if (action == "locate" && ! args.contains ("beat"))
+                 return core::Result::fail ("locate needs a beat");
+             if (action == "stop" && session.isPlaying())
+                 togglePlayPause();
+             if (args.contains ("beat"))
+             {
+                 session.setPositionSeconds (session.beatsToSeconds (args.at ("beat").get<double>()));
+                 refreshPosition();
+             }
+             if (action == "play")
+             {
+                 view.showLightView (false);
+                 view.showHomeScreen (false);
+                 if (! session.isPlaying())
+                     togglePlayPause();
+             }
+             result = action == "play" ? "Playing" : action == "stop" ? "Stopped" : "Moved the playhead";
+             return core::Result::ok();
+         });
+
+    using Player = jam::Player;
+    std::vector<agent::ToolParameter> light {
+        { "open", Type::boolean, "Show the light instrument, or close it", false, std::nullopt, std::nullopt, {} },
+        { "band", Type::string, "start or stop the four players", false, std::nullopt, std::nullopt, { "start", "stop" } },
+        { "key", Type::string, "Tonic: C, C#, D, ... B", false, std::nullopt, std::nullopt, { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" } },
+        { "minor", Type::boolean, "Minor instead of major", false, std::nullopt, std::nullopt, {} },
+        { "energy", Type::integer, "How hard the players play, 0-100; 50 = their own way", false, 0.0, 100.0, {} },
+        { "chords", Type::string, "One degree 1-7 per bar, up to 8, round and round, e.g. \"1 5 6 4\"; \"listen\" = they follow the user", false, std::nullopt, std::nullopt, {} } };
+    constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
+    for (const auto* n : playerNames)
+        light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
+    add ("light_instrument", "The light instrument: the user plays in the air and four players listen and answer. Direct the players: who plays, key, chords, energy.",
+         std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
+         {
+             auto& instrument = view.getLightInstrument();
+             std::uint32_t chords = 0;
+             if (args.contains ("chords") && args.at ("chords").get<std::string>() != "listen")
+             {
+                 int bar = 0;
+                 for (const auto c : args.at ("chords").get<std::string>())
+                 {
+                     if (c == ' ' || c == ',' || c == '-')
+                         continue;
+                     if (c < '1' || c > '7' || bar == 8)
+                         return core::Result::fail ("chords takes one to eight degrees from 1 to 7, or \"listen\"");
+                     chords |= (std::uint32_t) (c - '0') << (4 * bar++);
+                 }
+                 if (bar == 0)
+                     return core::Result::fail ("chords is empty");
+             }
+             if (args.contains ("open") || args.contains ("band"))
+             {
+                 const bool open = args.value ("open", true);
+                 if (open && session.isRecording())
+                     return core::Result::fail ("Recording: not now");
+                 if (open && session.isPlaying())
+                     togglePlayPause();
+                 view.showLightView (open);
+             }
+             if (args.contains ("key") || args.contains ("minor"))
+             {
+                 auto key = instrument.getKey();
+                 if (args.contains ("key"))
+                 {
+                     const juce::StringArray names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+                     key.tonic = juce::jmax (0, names.indexOf (juce::String (args.at ("key").get<std::string>())));
+                 }
+                 key.minor = args.value ("minor", key.minor);
+                 instrument.setKey (key);
+             }
+             if (args.contains ("chords"))
+                 instrument.setChords (chords);
+             if (args.contains ("energy"))
+                 instrument.setMood ((float) args.at ("energy").get<int>() / 100.0f);
+             for (std::size_t i = 0; i < jam::numPlayers; ++i)
+                 if (args.contains (playerNames[i]))
+                     instrument.setPlayer ((Player) i, args.at (playerNames[i]).get<bool>());
+             if (args.contains ("band"))
+                 args.at ("band").get<std::string>() == "start" ? instrument.startBand() : instrument.stopBand();
+             view.getLightView().settingsChanged();
+             commandManager.commandStatusChanged();
+             result = "The light instrument is " + std::string (instrument.isOpen() ? "open" : "closed");
+             return core::Result::ok();
+         });
+
+    // What the user wants changed in AURORA itself. Stays on this computer.
+    add ("write_down_feedback", "Write down what the user finds hard, wrong or missing in AURORA itself, in their words, for the developer to read later.",
+         { { "text", Type::string, "One wish or complaint", true, std::nullopt, std::nullopt, {} } },
+         [this] (const agent::Json& args, std::string& result)
+         {
+             const auto text = juce::String::fromUTF8 (args.at ("text").get<std::string>().c_str()).replaceCharacters ("\r\n", "  ").trim().substring (0, 1000);
+             if (text.isEmpty())
+                 return core::Result::fail ("Nothing to write down");
+             if (feedbackFile.getParentDirectory().createDirectory().failed()
+                 || ! feedbackFile.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M  ") + text + "\n", false, false, "\n"))
+                 return core::Result::fail ("Could not write " + feedbackFile.getFullPathName().toStdString());
+             result = "Written down";
+             return core::Result::ok();
+         });
+    agent::Tool read;
+    read.spec.name = "get_feedback";
+    read.spec.description = "Read the wishes and complaints about AURORA written down so far, oldest first.";
+    read.spec.modifiesProject = false;
+    read.read = [this] (const agent::Json&, agent::Json& answer)
+    {
+        juce::StringArray lines;
+        if (feedbackFile.existsAsFile())
+            lines.addLines (feedbackFile.loadFileAsString().trim());
+        answer = agent::Json::array();
+        for (int i = juce::jmax (0, lines.size() - 200); i < lines.size(); ++i)
+            if (lines[i].isNotEmpty())
+                answer.push_back (lines[i].toStdString());
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (read)).failed())
+        jassertfalse;
+}
+
 void AppController::restoreAssistantSettings()
 {
     juce::PropertiesFile settings (assistantSettingsOptions());
     planets = PlanetList::fromJson (settings.getValue (planetsKey));
     if (settings.getBoolValue (mcpEnabledKey, false))
         (void) setMcpEnabled (true, false);
+    setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
     cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
@@ -1268,8 +1441,10 @@ void AppController::refreshMcpState()
 {
     const bool on = isMcpEnabled();
     view.getWorkspaces().getAssistantPanel().setMcpState (on,
-        on ? "On: AI apps connect through aurora-mcp (local only). Every change still needs your Apply."
+        on && aiActsUnasked ? "On: AI apps connect through aurora-mcp (local only) and act by themselves. Ctrl+Z undoes any step."
+        : on ? "On: AI apps connect through aurora-mcp (local only). Every change needs your Apply."
            : "Off: no AI app can reach AURORA.");
+    view.getHomeScreen().setClaudeActing (on && aiActsUnasked);
     refreshAgents();
 }
 
@@ -3267,7 +3442,7 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
                          pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
                          importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand, showHome, handControl, lightInstrument });
+                         analyseClipsCommand, showHome, handControl, lightInstrument, letAiAct });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -3444,6 +3619,10 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.setTicked (view.getLightView().isOpen());
             info.addDefaultKeypress ('l', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
             break;
+        case letAiAct:
+            info.setInfo ("Let Claude Act", "AI apps (Claude Desktop, ...) may change this project, play and stop by themselves; every step can be undone", "View", 0);
+            info.setTicked (aiActsUnasked && isMcpEnabled());
+            break;
         case showHome:
             info.setInfo ("Home", "Back to the start screen; the project stays open", "View", 0);
             info.setActive (! view.isHomeScreenVisible());
@@ -3485,6 +3664,17 @@ bool AppController::perform (const InvocationInfo& info)
     {
         view.showLightView (! view.getLightView().isOpen());
         commandManager.commandStatusChanged();
+        return true;
+    }
+    if (info.commandID == letAiAct)
+    {
+        const bool on = ! (aiActsUnasked && isMcpEnabled());
+        const auto result = setMcpEnabled (on, true);
+        setAiActsUnasked (on && result.wasOk(), true);
+        if (result.failed())
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        else
+            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了，AI 应用现在连不进来。"));
         return true;
     }
     if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
@@ -3648,6 +3838,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, showHome);
             menu.addCommandItem (&commandManager, handControl);
             menu.addCommandItem (&commandManager, lightInstrument);
+            menu.addCommandItem (&commandManager, letAiAct);
             menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);

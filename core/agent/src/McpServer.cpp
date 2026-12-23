@@ -69,7 +69,7 @@ namespace
             return "Not applied: " + (report.error.empty() ? std::string ("unknown reason") : report.error)
                  + ". The project is unchanged.";
 
-        std::string text = "Applied by the user as one undo step (\"" + report.undoDescription + "\"):";
+        std::string text = "Applied as one undo step (\"" + report.undoDescription + "\"):";
         for (const auto& s : summary.steps)
             text += "\n- " + s;
         return text;
@@ -96,14 +96,14 @@ Json McpServer::listTools() const
     {
         auto description = spec->description;
         if (spec->modifiesProject || spec->requiresApproval)
-            description += " Proposes a change: the user must press Apply in AURORA before anything changes; the answer comes after that.";
+            description += " Unless the user lets AI apps act by themselves, AURORA asks them first (Apply or Cancel); the answer comes after that.";
 
         tools.push_back ({ { "name", spec->name }, { "description", description }, { "inputSchema", spec->inputSchema() } });
     }
 
     tools.push_back ({ { "name", proposeChangeTool },
-                       { "description", "Propose several changes at once (the modifying tools above as steps). The user sees all steps "
-                                        "and presses Apply or Cancel in AURORA; the whole change is one undo step. The answer comes after the user decided." },
+                       { "description", "Several changes at once (the modifying tools above as steps), run in order as one undo step. Unless the user lets AI apps "
+                                        "act by themselves, they see all steps and press Apply or Cancel in AURORA; the answer comes after that." },
                        { "inputSchema", proposeChangeSchema() } });
     return tools;
 }
@@ -218,8 +218,11 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
             { "capabilities", { { "tools", { { "listChanged", false } } } } },
             { "serverInfo", { { "name", "AURORA" }, { "version", version } } },
             { "instructions", "AURORA is a digital audio workstation. Call get_project first to see the tracks "
-                              "(track numbers start at 1 at the top). Every change you propose is shown to the user, "
-                              "who must press Apply in AURORA; the tool answer arrives after that. One proposal = one undo step." } }));
+                              "(track numbers start at 1 at the top). To write music: add_track (instrument), set_instrument, write_midi_clip, then transport to play it. "
+                              "light_instrument directs the four players who jam with the user. When the user says what should be better in AURORA itself, "
+                              "keep it with write_down_feedback; do not claim it is fixed. "
+                              "The user can let AI apps act by themselves; otherwise each change waits until they press Apply, and the tool answer arrives after that. "
+                              "One call = one undo step." } }));
         return;
     }
 

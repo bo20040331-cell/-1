@@ -25,6 +25,8 @@
 
 點星球可以讓那位先休息。
 
+AI 應用程式可以用 `light_instrument` 指揮他們（見 AI_AGENT.md）：誰彈、調、力度（`Players::setMood`），以及每小節的和弦級數（`Players::setChords`，沒給就照上面第 1 條自己選）。
+
 ## 程式
 
 | 部分 | 內容 |

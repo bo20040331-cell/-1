@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/agent/Plan.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/ProjectDocument.h"
@@ -29,7 +30,8 @@ struct ProjectActions
       get_project (read only), set_tempo, set_time_signature, rename_project,
       set_master_volume, add_track, delete_track, set_track_mute, set_track_solo,
       set_track_volume, set_track_pan, import_audio,
-      add_midi_clip, add_notes, remove_notes, get_clip_notes.
+      add_midi_clip, add_notes, remove_notes, get_clip_notes,
+      write_midi_clip, split_clip, move_clip, delete_clip.
     undo, redo, export_wav, new_project, open_project and save_project are
     approval-gated actions and do not create undoable Commands.
 
@@ -41,6 +43,12 @@ core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::Pro
 
 /** The track a tool's arguments name, or a user-readable error. */
 core::Result resolveTrack (const engine::EditSession&, const Json& arguments, engine::TrackId& out);
+
+/** True if every step of a change may run without a question once the user has
+    let AI apps act by themselves: undoable commands and harmless actions. False
+    if it leaves the project or writes files (new, open, save, export): those
+    are always asked. */
+bool mayRunUnasked (const Plan&, const ToolRegistry&);
 
 /** True when candidate is lexically within directory, including directory itself. */
 bool isInsideDirectory (const std::filesystem::path& candidate, const std::filesystem::path& directory);

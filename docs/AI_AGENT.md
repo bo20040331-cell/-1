@@ -162,7 +162,22 @@ AI 應用程式 ──stdin/stdout（MCP, JSON-RPC 一行一則）──▶ auro
 - **版本**：支援 MCP 協定 2025-06-18、2025-03-26、2024-11-05（用戶端要求的版本不支援時回最新版）。`initialize` 必須帶字串 `protocolVersion`。
 - **防護**：欄位型別不對的訊息一律回錯誤，不會讓 AURORA 出例外。單行超過 1 MB（aurora-mcp 與 AURORA 都檢查）、一個用戶端有超過 64 則訊息排隊等訊息執行緒、未讀回覆超過 8 MB，或有回覆要寫但用戶端 3 秒都不讀：該用戶端被斷開。
 
+### 讓 AI 直接動手（使用者自己打開）
+
+開始畫面的「交给 Claude」、View 選單的 **Let Claude Act**，或 AI Studio 裡的「让它直接动手」。預設關閉，只有使用者能打開，設定記在這台電腦（`mcpActsUnasked`）。
+
+- 打開後，`agent::mayRunUnasked` 准許的步驟不用按 Apply 就執行：可撤銷的 Command，以及 `undo`、`redo`、`transport`、`light_instrument`、`write_down_feedback`。走的仍是 `Agent::approve` 同一條路，每次呼叫一個 Undo 步驟。
+- `new_project`、`open_project`、`save_project`、`export_wav` 永遠要問。
+- 正在錄音等不能改的時候，直接回錯誤，不會讓 AI 一直等。
+- 對所有連進來的 AI 應用程式都有效，不只 Claude。
+
+這條路多了幾個工具：`write_midi_clip`（一次寫完一段，`notes` 是 `音高:開始:長度[:力度]`，以空格分開）、`split_clip`、`move_clip`、`delete_clip`、`transport`（播放、停止、移動播放線）、`light_instrument`（指揮光琴的四個樂手）、`write_down_feedback` 與 `get_feedback`（使用者對 AURORA 的意見，存在 `<使用者應用程式資料>/AURORA/Feedback.txt`，不上傳）。
+
+還沒有的：效果器、自動化、總線、修剪、量化、開始錄音；AI 也讀不到播放線、選取、音量與實際聲音。
+
 ### 設定 AI 應用程式
+
+Claude Desktop 可以直接安裝 `Aurora.mcpb`（`apps/mcp-bridge/claude-extension/manifest.json` 加上 `server/aurora-mcp.exe`，用 `mcpb pack` 打包）。其他程式用下面的設定。
 
 按 AI Studio 的「Copy setup」會複製 Claude Desktop 等用的格式（`claude_desktop_config.json`）：
 

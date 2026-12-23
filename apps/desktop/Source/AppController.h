@@ -88,7 +88,8 @@ public:
         analyseClipsCommand,
         showHome,
         handControl,
-        lightInstrument
+        lightInstrument,
+        letAiAct
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
@@ -240,6 +241,13 @@ public:
         McpSocketServer::connectionFile() unless mcpConnectionFile is set first. */
     core::Result setMcpEnabled (bool enabled, bool remember);
     bool isMcpEnabled() const;
+    /** Lets AI apps change the project, play and stop without asking each time
+        (agent::mayRunUnasked); every change stays one undo step. Off until the
+        user switches it on. `remember` stores the choice. */
+    void setAiActsUnasked (bool, bool remember);
+    bool doesAiActUnasked() const noexcept { return aiActsUnasked; }
+    /** Where what the user wants changed in AURORA is written down, one line each. */
+    juce::File feedbackFile;
     /** Turns MCP on at start-up if the user left it on (not called by the smoke test). */
     void restoreAssistantSettings();
     juce::File mcpConnectionFile;
@@ -488,6 +496,9 @@ private:
     /** Tells a waiting MCP client that its change was not applied, and why. */
     void declineMcpRequest (const std::string& reason);
     void refreshMcpState();
+    /** Tools for what is not in the project: playing, the light instrument, the user's wishes. */
+    void registerBodyTools();
+    bool aiActsUnasked = false;
     void requestApproval (std::uint64_t ticket, agent::PendingChange, const std::string& clientName,
                           std::function<void (const agent::ExecutionReport&)> done) override;
     void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;

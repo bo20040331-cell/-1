@@ -46,8 +46,11 @@ AssistantPanel::AssistantPanel()
 
     mcpToggle.setColour (juce::ToggleButton::textColourId, theme::text);
     mcpToggle.setTooltip ("Lets AI apps that support MCP (Claude Desktop, OpenCode, ...) read this project and propose changes. "
-                          "Every change still waits for your Apply here.");
+                          "Every change waits for your Apply, unless you let them act by themselves.");
     mcpToggle.onClick = [this] { if (onMcpToggled) onMcpToggled (mcpToggle.getToggleState()); };
+    autoApplyToggle.setColour (juce::ToggleButton::textColourId, theme::text);
+    autoApplyToggle.setTooltip (zh ("AI 应用可以直接改这个专案、播放和停止，每一步都能撤销。开新档、开旧档、存档和汇出还是会先问你。"));
+    autoApplyToggle.onClick = [this] { if (onAutoApplyToggled) onAutoApplyToggled (autoApplyToggle.getToggleState()); };
     copySetupButton.setTooltip ("Copies the settings to paste into the AI app's MCP configuration");
     copySetupButton.onClick = [this] { if (onCopyMcpSetup) onCopyMcpSetup(); };
     localModelStatus.setFont (juce::FontOptions (13.0f));
@@ -88,7 +91,7 @@ AssistantPanel::AssistantPanel()
     mcpStatus.setFont (juce::FontOptions (13.0f));
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
-    for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameBox, &aiLabel, &aiBox, &removeButton, &hint, &message, &mcpToggle, &copySetupButton, &mcpStatus,
+    for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameBox, &aiLabel, &aiBox, &removeButton, &hint, &message, &mcpToggle, &autoApplyToggle, &copySetupButton, &mcpStatus,
                                                              &localModelStatus, &localModelButton,
                                                              &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         addAndMakeVisible (c);
@@ -153,7 +156,7 @@ void AssistantPanel::chooseAi (const juce::String& ai)
 void AssistantPanel::updateVisibility()
 {
     const bool local = shown.ai == "local", cloud = shown.ai == "cloud", apps = shown.ai.startsWith ("app");
-    for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &copySetupButton, &mcpStatus })
+    for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &autoApplyToggle, &copySetupButton, &mcpStatus })
         c->setVisible (apps);
     for (auto* c : std::initializer_list<juce::Component*> { &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         c->setVisible (cloud);
@@ -318,6 +321,8 @@ void AssistantPanel::resized()
     {
         mcpToggle.setBounds (row.removeFromLeft (190));
         copySetupButton.setBounds (row.removeFromLeft (110).reduced (0, 2));
+        row.removeFromLeft (12);
+        autoApplyToggle.setBounds (row.removeFromLeft (260));
         mcpStatus.setBounds (statusRow);
     }
 }

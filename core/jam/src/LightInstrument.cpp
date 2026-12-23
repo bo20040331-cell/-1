@@ -106,6 +106,8 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     theirs.fill (0.0f);
 
     band.setKey (getKey());
+    band.setChords (chords.load (std::memory_order_relaxed));
+    band.setMood (mood.load (std::memory_order_relaxed));
     for (std::size_t i = 0; i < numPlayers; ++i)
         band.setPresent ((Player) i, players[i].load (std::memory_order_relaxed));
 

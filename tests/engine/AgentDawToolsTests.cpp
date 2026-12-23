@@ -80,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 24);
+    CHECK (specs.size() == 28);
 
     for (const auto* spec : specs)
     {
@@ -581,4 +581,74 @@ TEST_CASE ("DAW tools: a failing step rolls back the earlier ones", "[engine][ag
     CHECK (p.document.getSettings().tempoBpm == Approx (120.0));
     CHECK (p.session.getAudioTracks().size() == 1);
     CHECK (p.document.getCommandBus().getNumUndoSteps() == 1);   // only "add a track"
+}
+
+TEST_CASE ("DAW tools: a whole part is written in one undoable step", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    const auto apply = [&p] (const std::string& tool, const Json& args)
+    {
+        agent::PendingChange change;
+        const auto prepared = p.agent.prepare (p.plan (tool, args), change);
+        INFO (prepared.getError());
+        return prepared.wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 4 }, { "length_beats", 8 }, { "name", "Hook" }, { "notes", "60:0:1 64:1.5:0.5:90  67:7:1" } }));
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].startBeat == Approx (4.0));
+    CHECK (clips[0].name == "Hook");
+    REQUIRE (clips[0].notes.size() == 3);
+    CHECK (clips[0].notes[1].pitch == 64);
+    CHECK (clips[0].notes[1].startBeat == Approx (1.5));
+    CHECK (clips[0].notes[1].velocity == 90);
+
+    auto& bus = p.document.getCommandBus();
+    REQUIRE (bus.undo().wasOk());
+    CHECK (p.session.getMidiClips().empty());
+    REQUIRE (bus.redo().wasOk());
+    REQUIRE (p.session.getMidiClips().size() == 1);
+    CHECK (p.session.getMidiClips()[0].notes.size() == 3);
+
+    // Nonsense changes nothing.
+    for (const auto* notes : { "", "60", "60:0", "60:0:1:90:1", "60:x:1", "128:0:1", "60:-1:1", "60:0:0", "60.5:0:1", "60:0:1:0", "60:7.5:1", "60:0:1 60:0:1", "60:0:1:" })
+    {
+        INFO (notes);
+        CHECK_FALSE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 0 }, { "length_beats", 8 }, { "notes", notes } }));
+        CHECK (p.session.getMidiClips().size() == 1);
+    }
+
+    // Cut, move, delete by the ID that get_project gives.
+    const auto id = p.readProject()["midi_clips"][0]["clip_id"];
+    CHECK_FALSE (apply ("split_clip", { { "clip_id", id }, { "beat", 2 } }));      // outside the clip
+    REQUIRE (apply ("split_clip", { { "clip_id", id }, { "beat", 6 } }));
+    clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 2);
+    REQUIRE (apply ("move_clip", { { "clip_id", id }, { "start_beat", 20 } }));
+    CHECK (p.session.findMidiClip (id.get<engine::ClipId>())->startBeat == Approx (20.0));
+    CHECK_FALSE (apply ("move_clip", { { "clip_id", id } }));
+    REQUIRE (apply ("delete_clip", { { "clip_id", id } }));
+    CHECK (p.session.getMidiClips().size() == 1);
+    CHECK_FALSE (apply ("delete_clip", { { "clip_id", id } }));
+    REQUIRE (bus.undo().wasOk());
+    CHECK (p.session.getMidiClips().size() == 2);
+}
+
+TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engine][agent]")
+{
+    Project p;
+    for (const auto* spec : p.tools.list())
+    {
+        INFO (spec->name);
+        const bool always = spec->name == "export_wav" || spec->name == "new_project" || spec->name == "open_project" || spec->name == "save_project"
+                            || spec->name == "get_project" || spec->name == "get_clip_notes";
+        CHECK (agent::mayRunUnasked (p.plan (spec->name, Json::object()), p.tools) == ! always);
+    }
+    CHECK_FALSE (agent::mayRunUnasked ({}, p.tools));
+    CHECK_FALSE (agent::mayRunUnasked (p.plan ("no_such_tool", Json::object()), p.tools));
+    auto mixed = p.plan ("set_tempo", { { "bpm", 90 } });
+    mixed.steps.push_back ({ "save_project", Json::object(), "" });
+    CHECK_FALSE (agent::mayRunUnasked (mixed, p.tools));
 }

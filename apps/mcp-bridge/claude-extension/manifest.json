@@ -1,0 +1,17 @@
+{
+  "manifest_version": "0.3",
+  "name": "aurora-daw",
+  "display_name": "Aurora",
+  "version": "0.1.0",
+  "description": "Lets Claude work in the AURORA music app that is open on this computer.",
+  "author": { "name": "bo20040331-cell" },
+  "repository": { "type": "git", "url": "https://github.com/bo20040331-cell/-1" },
+  "license": "AGPL-3.0-only",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/aurora-mcp.exe",
+    "mcp_config": { "command": "${__dirname}/server/aurora-mcp.exe", "args": [] }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["win32"] }
+}
