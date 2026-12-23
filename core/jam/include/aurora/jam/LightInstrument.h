@@ -49,6 +49,10 @@ public:
     void sing (std::size_t hand, PitchGuide::Result, float bright, float loud) noexcept;
     void setPlayer (Player p, bool plays) noexcept      { players[(std::size_t) p].store (plays, std::memory_order_relaxed); }
     bool getPlayer (Player p) const noexcept            { return players[(std::size_t) p].load (std::memory_order_relaxed); }
+    /** See Players::setChords and Players::setMood. */
+    void setChords (std::uint32_t packed) noexcept      { chords.store (packed, std::memory_order_relaxed); }
+    std::uint32_t getChords() const noexcept            { return chords.load (std::memory_order_relaxed); }
+    void setMood (float m) noexcept                     { mood.store (m, std::memory_order_relaxed); }
     /** The players begin by themselves when you do. After stopBand() they wait until startBand(). */
     void startBand() noexcept                           { bandWish.store (1, std::memory_order_release); }
     void stopBand() noexcept                            { bandWish.store (-1, std::memory_order_release); }
@@ -80,6 +84,8 @@ private:
     std::atomic<bool> open { false };
     std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
     std::atomic<bool> minor { false };
+    std::atomic<std::uint32_t> chords { 0 };
+    std::atomic<float> mood { 0.5f };
 
     std::atomic<bool> shownPlaying { false };
     std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };

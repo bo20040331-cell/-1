@@ -70,6 +70,12 @@ public:
     double getBpm() const noexcept                      { return bpm; }
     double sixteenth() const noexcept                   { return 15.0 / bpm; }
 
+    /** Chords for the bars to come, round and round: one degree 1..7 in each four bits,
+        the first bar lowest, up to eight. 0: they choose by what you play. */
+    void setChords (std::uint32_t packed) noexcept      { chords = packed; }
+    /** How hard they play while you leave it to them, 0..1. 0.5 is their own way. */
+    void setMood (float) noexcept;
+
     void start() noexcept;
     void stop() noexcept;
     bool isRunning() const noexcept                     { return running; }
@@ -126,6 +132,8 @@ private:
     double lastHeard = -100.0;
     float energy = 0.5f;
     int degree = 1;
+    std::uint32_t chords = 0;
+    float mood = 0.5f;
 
     // Their conversation.
     bool speaking = false, everSaid = false;

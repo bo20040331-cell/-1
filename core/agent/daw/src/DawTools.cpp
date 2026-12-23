@@ -8,8 +8,12 @@
 #include "aurora/project/ProjectCommands.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <locale>
+#include <sstream>
 #include <map>
+#include <set>
 #include <filesystem>
 #include <cstdlib>
 #include <optional>
@@ -59,6 +63,86 @@ namespace
         return std::clamp (current + args.at (changeKey).get<double>(), lo, hi);
     }
 
+    /** "60:0:1 64:1:0.5:90" - pitch:start:length[:velocity], beats counted from the clip's start. */
+    Result parseNotes (const std::string& text, std::vector<engine::MidiNoteInfo>& notes)
+    {
+        constexpr std::size_t maxNotes = 2000;
+        std::istringstream words (text);
+        std::string word;
+        while (words >> word)
+        {
+            if (notes.size() == maxNotes)
+                return Result::fail ("At most " + std::to_string (maxNotes) + " notes in one call");
+            std::array<double, 4> v { 0.0, 0.0, 0.0, 100.0 };
+            std::istringstream fields (word);
+            fields.imbue (std::locale::classic());
+            std::size_t n = 0;
+            bool good = true;
+            for (; n < v.size() && good; ++n)
+            {
+                good = static_cast<bool> (fields >> v[n]) && std::isfinite (v[n]);
+                if (good && fields.peek() == std::char_traits<char>::eof()) { ++n; break; }
+                good = good && fields.get() == ':';
+            }
+            if (! good || n < 3 || fields.peek() != std::char_traits<char>::eof())
+                return Result::fail ("Cannot read the note \"" + word + "\"; write pitch:start:length or pitch:start:length:velocity");
+            if (v[0] < 0.0 || v[0] > 127.0 || v[0] != std::floor (v[0]) || v[1] < 0.0 || v[2] < 0.001 || v[3] < 1.0 || v[3] > 127.0)
+                return Result::fail ("The note \"" + word + "\" is out of range (pitch 0-127, start from 0, length above 0, velocity 1-127)");
+            notes.push_back ({ static_cast<int> (v[0]), v[1], v[2], static_cast<int> (v[3]) });
+        }
+        return notes.empty() ? Result::fail ("No notes given") : Result::ok();
+    }
+
+    /** A MIDI clip together with its notes: one step, so a whole part is one tool call. */
+    class WriteMidiClipCommand final : public commands::Command
+    {
+    public:
+        WriteMidiClipCommand (engine::EditSession& s, engine::TrackId track, double start, double lengthInBeats, std::string name,
+                              std::vector<engine::MidiNoteInfo> n)
+            : session (s), clip (s, track, start, lengthInBeats, std::move (name)), length (lengthInBeats), notes (std::move (n)) {}
+
+        std::string getName() const override         { return "write_midi_clip"; }
+        std::string getDescription() const override  { return "Write MIDI Clip (" + std::to_string (notes.size()) + " notes)"; }
+        Result validate() const override
+        {
+            for (const auto& n : notes)
+                if (n.startBeat + n.lengthBeats > length + 1.0e-6)
+                    return Result::fail ("A note ends after the clip's length of " + std::to_string (length) + " beats");
+            return clip.validate();
+        }
+        Result apply() override
+        {
+            if (auto r = clip.apply(); r.failed())
+                return r;
+            engine::AddNotesCommand add (session, clip.getClipId(), notes);
+            auto r = add.validate();
+            if (r.wasOk())
+                r = add.apply();
+            if (r.failed())
+                clip.revert();
+            return r;
+        }
+        void revert() override                       { clip.revert(); }
+
+    private:
+        engine::EditSession& session;
+        engine::CreateMidiClipCommand clip;
+        double length;
+        std::vector<engine::MidiNoteInfo> notes;
+    };
+
+    /** Where an audio or MIDI clip is. */
+    struct ClipPlace { engine::TrackId track = 0; double startSeconds = 0.0; };
+
+    Result findClip (const engine::EditSession& session, const Json& args, engine::ClipId& id, ClipPlace& place)
+    {
+        id = static_cast<engine::ClipId> (args.at ("clip_id").get<std::uint64_t>());
+        if (const auto c = session.findMidiClip (id))        place = { c->trackId, c->startSeconds };
+        else if (const auto a = session.findAudioClip (id))  place = { a->trackId, a->startSeconds };
+        else return Result::fail ("There is no clip with that ID");
+        return Result::ok();
+    }
+
     Result validateExportWavPath (const Json& args)
     {
         namespace fs = std::filesystem;
@@ -99,6 +183,16 @@ bool isInsideDirectory (const std::filesystem::path& candidate, const std::files
     if (candidate.root_name() != directory.root_name()) return false;
     const auto relative = candidate.lexically_relative (directory);
     return ! relative.empty() && *relative.begin() != "..";
+}
+
+bool mayRunUnasked (const Plan& plan, const ToolRegistry& tools)
+{
+    static const std::set<std::string> harmlessActions { "undo", "redo", "transport", "light_instrument", "write_down_feedback" };
+    return ! plan.steps.empty() && std::all_of (plan.steps.begin(), plan.steps.end(), [&tools] (const PlanStep& step)
+    {
+        const auto* tool = tools.find (step.tool);
+        return tool != nullptr && (tool->spec.modifiesProject || harmlessActions.count (step.tool) > 0);
+    });
 }
 
 Result resolveTrack (const engine::EditSession& session, const Json& args, engine::TrackId& out)
@@ -306,12 +400,20 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                           { "start_beat", clip.startBeat }, { "length_beats", clip.lengthBeats },
                                           { "name", clip.name } });
 
+            Json audioClipList = Json::array();
+            for (const auto& clip : session.getAudioClips())
+                audioClipList.push_back ({ { "clip_id", clip.clipId }, { "track", clip.trackIndex + 1 },
+                                           { "start_beat", roundToHundredths (session.secondsToBeats (clip.startSeconds)) },
+                                           { "end_beat", roundToHundredths (session.secondsToBeats (clip.startSeconds + clip.lengthSeconds)) },
+                                           { "name", clip.name } });
+
             answer = { { "name", settings.name },
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
-                       { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) } };
+                       { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) },
+                       { "audio_clips", std::move (audioClipList) } };
             return Result::ok();
         };
         tools.push_back (std::move (t));
@@ -653,6 +755,83 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
             answer = Json::array();
             for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", n.startBeat }, { "length_beats", n.lengthBeats }, { "velocity", n.velocity } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    // Arranging, for AI clients that write music: a whole part in one call, and clips by ID.
+    {
+        Tool t;
+        t.spec.name = "write_midi_clip";
+        t.spec.description = "Write a part: a new MIDI clip with all its notes on an instrument track. For a drum_kit track use General MIDI drum "
+                             "pitches (36 kick, 38 snare, 42 closed hat, 46 open hat).";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { "start_beat", ParameterType::number, "Project beat where the clip starts, 0 = the beginning", true, 0.0, 1000000.0, {} },
+                              { "length_beats", ParameterType::number, "Clip length in beats", true, 0.0625, 1000000.0, {} },
+                              { "notes", ParameterType::string, "Notes separated by spaces, each pitch:start:length or pitch:start:length:velocity; "
+                                                                "start and length in beats from the clip's start, e.g. \"60:0:1 64:1:0.5:90\"", true, std::nullopt, std::nullopt, {} },
+                              { "name", ParameterType::string, "Clip name", false, std::nullopt, std::nullopt, {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            std::vector<engine::MidiNoteInfo> notes;
+            if (auto r = parseNotes (args.at ("notes").get<std::string>(), notes); r.failed()) return r;
+            command = std::make_unique<WriteMidiClipCommand> (session, track, args.at ("start_beat").get<double>(),
+                                                              args.at ("length_beats").get<double>(), args.value ("name", std::string ("MIDI")), std::move (notes));
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    const ToolParameter clipParameter { "clip_id", ParameterType::integer, "Clip ID from get_project (audio or MIDI)", true, 1.0, std::nullopt, {} };
+    {
+        Tool t;
+        t.spec.name = "split_clip";
+        t.spec.description = "Cut a clip in two at a project beat.";
+        t.spec.parameters = { clipParameter, { "beat", ParameterType::number, "Project beat of the cut, inside the clip", true, 0.0, 1000000.0, {} } };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::ClipId id = 0; ClipPlace place;
+            if (auto r = findClip (session, args, id, place); r.failed()) return r;
+            command = std::make_unique<engine::SplitClipCommand> (session, id, session.beatsToSeconds (args.at ("beat").get<double>()));
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "move_clip";
+        t.spec.description = "Move a clip to another beat, another track, or both.";
+        t.spec.parameters = { clipParameter, { "start_beat", ParameterType::number, "New project beat where it starts (default: unchanged)", false, 0.0, 1000000.0, {} },
+                              trackNumberParameter(), trackNameParameter() };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::ClipId id = 0; ClipPlace place;
+            if (auto r = findClip (session, args, id, place); r.failed()) return r;
+            const bool toTrack = args.contains ("track") || args.contains ("track_name"), toBeat = args.contains ("start_beat");
+            if (! toTrack && ! toBeat) return Result::fail ("Give start_beat, a track, or both");
+            if (toTrack)
+                if (auto r = resolveTrack (session, args, place.track); r.failed()) return r;
+            command = std::make_unique<engine::MoveClipCommand> (session, id, place.track,
+                toBeat ? session.beatsToSeconds (args.at ("start_beat").get<double>()) : place.startSeconds);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+    {
+        Tool t;
+        t.spec.name = "delete_clip";
+        t.spec.description = "Delete one clip; the track stays.";
+        t.spec.parameters = { clipParameter };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::ClipId id = 0; ClipPlace place;
+            if (auto r = findClip (session, args, id, place); r.failed()) return r;
+            command = std::make_unique<engine::DeleteClipCommand> (session, id);
             return Result::ok();
         };
         tools.push_back (std::move (t));

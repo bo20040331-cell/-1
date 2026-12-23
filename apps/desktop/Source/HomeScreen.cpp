@@ -68,8 +68,19 @@ void HomeScreen::DockButton::paintButton (juce::Graphics& g, bool highlighted, b
                 p.addEllipse (q.x - 2, q.y - 2, 4, 4);
             }
             break;
+        case Icon::spark:
+            p.startNewSubPath (12, 3);
+            p.quadraticTo (12, 12, 21, 12);  p.quadraticTo (12, 12, 12, 21);
+            p.quadraticTo (12, 12, 3, 12);   p.quadraticTo (12, 12, 12, 3);
+            p.closeSubPath();
+            break;
     }
     p.applyTransform (juce::AffineTransform::scale (box.getWidth() / 24.0f).translated (box.getX(), box.getY()));
+    if (getToggleState())
+    {
+        g.setColour (theme::accent.withAlpha (0.45f));
+        g.fillPath (p);
+    }
     g.setColour (icon == Icon::add ? theme::wineSoft : theme::accent);
     g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
@@ -88,7 +99,7 @@ juce::String HomeScreen::greetingFor (int hour)
 HomeScreen::HomeScreen()
     : newButton (zh ("新建"), DockButton::Icon::add), openButton (zh ("打开"), DockButton::Icon::folder),
       recentButton (zh ("接着做"), DockButton::Icon::clock), lightButton (zh ("光琴"), DockButton::Icon::note),
-      settingsButton (zh ("设置"), DockButton::Icon::sliders)
+      claudeButton (zh ("交给 Claude"), DockButton::Icon::spark), settingsButton (zh ("设置"), DockButton::Icon::sliders)
 {
     setOpaque (true);
 
@@ -110,8 +121,9 @@ HomeScreen::HomeScreen()
     openButton.onClick = [this] { if (onOpen) onOpen(); };
     recentButton.onClick = [this] { showRecentMenu(); };
     lightButton.onClick = [this] { if (onLight) onLight(); };
+    claudeButton.onClick = [this] { if (onClaude) onClaude(); };
     settingsButton.onClick = [this] { if (onSettings) onSettings(); };
-    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &settingsButton })
+    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &claudeButton, &settingsButton })
         addAndMakeVisible (b);
 
     resumeButton.setColour (juce::TextButton::buttonColourId, theme::button);
@@ -223,6 +235,12 @@ void HomeScreen::visibilityChanged()
 
 void HomeScreen::timerCallback() { updateClock(); }
 
+void HomeScreen::setClaudeActing (bool acting)
+{
+    claudeButton.setToggleState (acting, juce::dontSendNotification);
+    claudeButton.setButtonText (zh (acting ? "Claude 能动手" : "交给 Claude"));
+}
+
 void HomeScreen::updateClock()
 {
     const auto now = juce::Time::getCurrentTime();
@@ -249,9 +267,9 @@ void HomeScreen::resized()
     resumeButton.setBounds (16, 44, 120, 36);
 
     dock = juce::Rectangle<int> (juce::jmin (720, w), 88).withPosition ((w - juce::jmin (720, w)) / 2, h - 88);
-    const auto each = juce::jmin (110, dock.getWidth() / 5);
-    auto row = dock.withSizeKeepingCentre (each * 5, 76);
-    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &settingsButton })
+    const auto each = juce::jmin (110, dock.getWidth() / 6);
+    auto row = dock.withSizeKeepingCentre (each * 6, 76);
+    for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &claudeButton, &settingsButton })
         b->setBounds (row.removeFromLeft (each));
 
     placePlanets();

@@ -113,6 +113,42 @@ TEST_CASE ("Jam: they make way at once when you play", "[jam]")
     CHECK (s.band.getSpeaker() == nobody);
 }
 
+TEST_CASE ("Jam: they play the chords they are given, round and round", "[jam]")
+{
+    Players band;
+    band.setChords (0x4152);                      // 2 5 1 4, the first bar lowest
+    band.start();
+    std::vector<int> bars;
+    for (int step = 0; step < 16 * 6; ++step)
+    {
+        band.hear (61, 0.5f, step * 0.16);        // what you play does not lead them away
+        (void) band.step (step * 0.16);
+        if (step % 16 == 0)
+            bars.push_back (band.getDegree());
+    }
+    CHECK (bars == std::vector<int> { 2, 5, 1, 4, 2, 5 });
+    band.setChords (0x000f);                      // not a degree: kept in range
+    for (int step = 0; step < 32; ++step)
+        (void) band.step (20.0 + step * 0.16);
+    CHECK (band.getDegree() == 7);
+}
+
+TEST_CASE ("Jam: the mood sets how hard they play", "[jam]")
+{
+    Players soft, hard;
+    soft.setMood (0.1f);
+    hard.setMood (1.0f);
+    soft.start();
+    hard.start();
+    for (int step = 0; step < 200; ++step)
+    {
+        (void) soft.step (step * 0.16);
+        (void) hard.step (step * 0.16);
+    }
+    CHECK (soft.getEnergy() < 0.2f);
+    CHECK (hard.getEnergy() > 0.9f);
+}
+
 TEST_CASE ("Jam: a player who rests is never asked", "[jam]")
 {
     Session s;

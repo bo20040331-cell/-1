@@ -83,6 +83,11 @@ void Players::hear (int note, float loudness, double now) noexcept
     speaking = false;   // you play: they make way
 }
 
+void Players::setMood (float m) noexcept
+{
+    mood = std::isfinite (m) ? std::clamp (m, 0.05f, 1.0f) : 0.5f;
+}
+
 int Players::chooseChord (int bar) noexcept
 {
     float total = 0.0f;
@@ -90,7 +95,15 @@ int Players::chooseChord (int bar) noexcept
         total += w;
     const auto expected = key.loopDegree (bar);
     auto best = expected;
-    if (total > 0.3f)
+    if (chords != 0)
+    {
+        int count = 0;
+        while (count < 8 && ((chords >> (4 * count)) & 0xfu) != 0)
+            ++count;
+        if (count > 0)
+            best = std::clamp ((int) ((chords >> (4 * (bar % count))) & 0xfu), 1, 7);
+    }
+    else if (total > 0.3f)
     {
         auto top = -1.0f;
         for (const auto d : { 1, 4, 5, 6, 2, 3 })
@@ -263,7 +276,7 @@ SoundList Players::step (double now) noexcept
     if (! running)
         return out;
     if (! singing)
-        energy += (0.5f - energy) * 0.004f;
+        energy += (mood - energy) * (mood == 0.5f ? 0.004f : 0.02f);
 
     const auto six = (float) sixteenth(), e = energy;
     const auto behind = (singing ? 0.34f : 0.44f) + 0.4f * e;   // quieter while you play

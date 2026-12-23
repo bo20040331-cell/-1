@@ -52,6 +52,9 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
+    /** Somebody else (an AI app) changed the key or the players: show it. */
+    void settingsChanged();
+
     /** Brings the picture up to date; the timer does it, tests do it themselves. */
     void refresh();
 

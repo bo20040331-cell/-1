@@ -18,7 +18,7 @@ class HomeScreen final : public juce::Component,
 public:
     HomeScreen();
 
-    std::function<void()> onNew, onOpen, onLight, onSettings, onResume;
+    std::function<void()> onNew, onOpen, onLight, onClaude, onSettings, onResume;
     std::function<void (const juce::File&)> onRecent;
 
     ParticleOrb& getOrb() noexcept { return orb; }
@@ -29,6 +29,9 @@ public:
     void setCanResume (bool can) { resumeButton.setVisible (can); }
     juce::Button& getResumeButton() noexcept { return resumeButton; }
     juce::Button& getLightButton() noexcept { return lightButton; }
+    juce::Button& getClaudeButton() noexcept { return claudeButton; }
+    /** AI apps may act by themselves: the button says so. */
+    void setClaudeActing (bool);
     /** Every connected AI is a small planet around the orb. */
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
@@ -48,7 +51,7 @@ private:
     class DockButton final : public juce::Button
     {
     public:
-        enum class Icon { add, folder, clock, note, sliders };
+        enum class Icon { add, folder, clock, note, sliders, spark };
         DockButton (const juce::String& text, Icon);
         void paintButton (juce::Graphics&, bool highlighted, bool down) override;
     private:
@@ -64,7 +67,7 @@ private:
     juce::Image background;
     ParticleOrb orb { false };
     juce::Label clock, greeting, spokenLine, brainLine;
-    DockButton newButton, openButton, recentButton, lightButton, settingsButton;
+    DockButton newButton, openButton, recentButton, lightButton, claudeButton, settingsButton;
     juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
     std::vector<std::unique_ptr<PlanetButton>> planets;
     bool reducedMotion = false;

@@ -119,6 +119,13 @@ void LightView::showSettings()
     voiceButton.setButtonText (zh (voiceNames[(int) instrument.getVoice()]));
 }
 
+void LightView::settingsChanged()
+{
+    showSettings();
+    for (size_t p = 0; p < planets.size(); ++p)
+        planets[p]->setInfo (playerInfo (p, instrument.getPlayer ((jam::Player) p)));
+}
+
 void LightView::setCameraOn (bool on)
 {
     cameraButton.setButtonText (zh (on ? "关掉相机" : "开相机，用手弹"));

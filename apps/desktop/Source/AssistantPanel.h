@@ -44,6 +44,10 @@ public:
     std::function<void()> onStateChanged;
     /** "Allow AI apps (MCP)" was switched (by the user). */
     std::function<void (bool)> onMcpToggled;
+    /** "Act by themselves" was switched (by the user). */
+    std::function<void (bool)> onAutoApplyToggled;
+    void setAutoApplyState (bool on)                       { autoApplyToggle.setToggleState (on, juce::dontSendNotification); }
+    bool isAutoApplyOn() const                             { return autoApplyToggle.getToggleState(); }
     /** "Copy setup" was pressed. */
     std::function<void()> onCopyMcpSetup;
 
@@ -130,6 +134,7 @@ private:
     bool undoEnabled = false;
     juce::Label nameLabel, aiLabel, hint, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
+    juce::ToggleButton autoApplyToggle { juce::String::fromUTF8 ("让它直接动手，不用每次问我") };
     juce::TextButton copySetupButton { "Copy setup" };
     void cloudEdited();
     juce::ToggleButton cloudToggle { "Cloud model" };
