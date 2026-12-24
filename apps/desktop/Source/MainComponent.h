@@ -75,6 +75,8 @@ private:
     bool playtestAutoApproveBannerVisible = false;
     juce::Rectangle<int> statusBarArea;
     jam::LightInstrument lightInstrument;
+    jam::MidiTap midiTap;
+    MidiBandOutput midiOutput { midiTap };      // after the tap: closes before it goes
     LightView lightView { lightInstrument };
     HandControl handControl { *this };
 

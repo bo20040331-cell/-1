@@ -95,6 +95,8 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
             instrument.startBand();
     };
     cameraButton.onClick = [this] { if (onCamera) onCamera(); };
+    midiButton.setTooltip (zh ("把团员弹的音送到别的乐器，例如 iPad 上的 GarageBand"));
+    midiButton.onClick = [this] { showMidiMenu(); };
     closeButton.setButtonText (zh ("收起"));
     closeButton.setColour (juce::TextButton::buttonColourId, theme::wine);
     closeButton.onClick = [this] { if (onClose) onClose(); };
@@ -103,6 +105,8 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
         b->setWantsKeyboardFocus (true);
         addAndMakeVisible (b);
     }
+    midiButton.setWantsKeyboardFocus (true);
+    addChildComponent (midiButton);
     addAndMakeVisible (light);
     setCameraOn (false);
     showSettings();
@@ -117,6 +121,57 @@ void LightView::showSettings()
 {
     keyButton.setButtonText (keyName (instrument.getKey()));
     voiceButton.setButtonText (zh (voiceNames[(int) instrument.getVoice()]));
+    if (midiOutput != nullptr)
+        midiButton.setButtonText (midiOutput->isOpen() ? "MIDI: " + midiOutput->getName() : zh ("MIDI 输出"));
+}
+
+void LightView::setMidiOutput (MidiBandOutput* out, jam::MidiTap* tap)
+{
+    midiOutput = out;
+    midiTap = tap;
+    midiButton.setVisible (out != nullptr && tap != nullptr);
+    showSettings();
+}
+
+void LightView::showMidiMenu()
+{
+    if (midiOutput == nullptr || midiTap == nullptr)
+        return;
+
+    juce::PopupMenu menu;
+    const auto ports = MidiBandOutput::devices();
+    menu.addSectionHeader (zh ("送到哪里"));
+    menu.addItem (zh ("不送（只在 AURORA 里响）"), true, ! midiOutput->isOpen(), [this]
+    {
+        midiOutput->close();
+        showSettings();
+    });
+    for (const auto& port : ports)
+        menu.addItem (port.name, true, midiOutput->getIdentifier() == port.identifier, [this, id = port.identifier, name = port.name]
+        {
+            if (! midiOutput->open (id))
+                showMessage (zh ("打不开 ") + name + zh ("，换一个试试"));
+            showSettings();
+        });
+    if (ports.isEmpty())
+        menu.addItem (zh ("找不到 MIDI 输出。要连 iPad，先在电脑装网络 MIDI（见说明）"), false, false, [] {});
+
+    menu.addSectionHeader (zh ("谁的音送出去"));
+    for (size_t i = 0; i < jam::numPlayers; ++i)
+    {
+        const auto bit = 1u << i;
+        menu.addItem (zh (playerNames[i]), true, (midiTap->getSent() & bit) != 0, [this, bit]
+        {
+            midiTap->setSent (midiTap->getSent() ^ bit);
+        });
+    }
+    menu.addSeparator();
+    menu.addItem (zh ("送出去的，AURORA 自己就不出声"), true, midiTap->replaces(), [this]
+    {
+        midiTap->setReplace (! midiTap->replaces());
+    });
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton));
 }
 
 void LightView::settingsChanged()
@@ -358,7 +413,13 @@ void LightView::resized()
     cameraButton.setBounds (row.removeFromRight (150));
     row.removeFromRight (8);
     bandButton.setBounds (row.removeFromRight (100));
-    row.removeFromRight (16);
+    row.removeFromRight (8);
+    if (midiButton.isVisible())
+    {
+        midiButton.setBounds (row.removeFromRight (150));
+        row.removeFromRight (8);
+    }
+    row.removeFromRight (8);
     voiceButton.setBounds (row.removeFromRight (84));
     row.removeFromRight (8);
     higherButton.setBounds (row.removeFromRight (44));

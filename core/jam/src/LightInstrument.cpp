@@ -157,9 +157,17 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         {
             if (untilStep < 1.0)
             {
-                const auto list = band.step (seconds + (double) done / sampleRate);
+                const auto now = seconds + (double) done / sampleRate;
+                const auto list = band.step (now);
+                auto* const out = tap.load (std::memory_order_acquire);
                 for (const auto& s : list.view())
-                    sounds.play (s, rate);
+                {
+                    const bool sent = out != nullptr && out->sends (playerOf (s.kind));
+                    if (sent)
+                        out->push (s, now);
+                    if (! (sent && out->replaces()))
+                        sounds.play (s, rate);
+                }
                 untilStep += band.sixteenth() * sampleRate;
             }
             until = std::min (until, (std::size_t) std::max (1.0, untilStep));
