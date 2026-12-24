@@ -429,3 +429,84 @@ TEST_CASE ("aurora-mcp answers with a clear error when AURORA is not running", "
     CHECK (Json::parse (first)["error"]["message"].get<std::string>().find ("not running") != std::string::npos);
     CHECK (Json::parse (second)["id"] == "b");
 }
+
+TEST_CASE ("MCP: the user and several AI apps talk in the studio, each heard at once", "[agent][mcp][studio]")
+{
+    Fixture f;
+    f.server.getRoom().onMessage = [&f] (const agent::StudioRoom::Message&) { f.server.answerListeners(); };
+    const auto join = [&f] (const char* name, std::uint64_t session)
+    {
+        f.send ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "initialize" },
+                  { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", name } } } } } }, session);
+    };
+    join ("codex", 1);
+    join ("gemini", 2);
+    f.replies.clear();
+    const auto last = [&f] { return Json::parse (f.lastText()); };
+
+    // Both wait; the user speaks; both hear it at once.
+    f.send (f.call (10, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    f.send (f.call (10, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    REQUIRE (f.replies.empty());
+    REQUIRE (f.server.getRoom().sayAsUser ("  hello\nthere "));
+    REQUIRE (f.replies.size() == 2);
+    REQUIRE (last().size() == 1);
+    CHECK (last()[0]["from_user"] == true);
+    CHECK (last()[0]["text"] == "hello there");
+
+    // One answers and is told only what others said; the other, waiting, hears it under its name.
+    f.send (f.call (11, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    f.replies.clear();
+    f.send (f.call (12, "studio_talk", { { "say", "hi from codex" } }), 1);
+    REQUIRE (f.replies.size() == 2);
+    CHECK (f.replies[0]["id"] == 11);
+    CHECK (Json::parse (f.replies[0]["result"]["content"][0]["text"].get<std::string>())[0]["from"] == "codex");
+    CHECK (last().empty());
+
+    // Nobody speaks: the wait ends by itself, on time.
+    f.replies.clear();
+    f.server.tick (100.0);
+    f.send (f.call (13, "studio_talk", { { "wait_seconds", 5 } }), 1);
+    f.server.tick (104.0);
+    CHECK (f.replies.empty());
+    f.server.tick (105.5);
+    REQUIRE (f.replies.size() == 1);
+    CHECK (last().empty());
+
+    // Cancelled or gone: no answer any more.
+    f.replies.clear();
+    f.send (f.call (14, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    f.send ({ { "jsonrpc", "2.0" }, { "method", "notifications/cancelled" }, { "params", { { "requestId", 14 } } } }, 1);
+    f.send (f.call (15, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    f.server.closeSession (2);
+    CHECK (f.server.getRoom().sayAsUser ("anyone?"));
+    CHECK (f.replies.empty());
+
+    // It is talk only: nothing in the project changes and nobody is asked.
+    CHECK (f.approvals.requests == 0);
+    CHECK (f.value == 0);
+}
+
+TEST_CASE ("MCP: AIs in the studio cannot go on for ever without the user", "[agent][mcp][studio]")
+{
+    Fixture f;
+    for (int i = 0; i < agent::StudioRoom::maxWithoutUser; ++i)
+        f.send (f.call (i, "studio_talk", { { "say", "bla" } }));
+    CHECK_FALSE (f.lastIsError());
+    f.send (f.call (90, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastIsError());
+    CHECK (f.server.getRoom().sayAsUser ("go on"));
+    f.send (f.call (91, "studio_talk", { { "say", "bla" } }));
+    CHECK_FALSE (f.lastIsError());
+
+    f.send (f.call (92, "studio_talk", { { "say", 7 } }));
+    CHECK (f.lastIsError());
+    f.send (f.call (93, "studio_talk", { { "say", " \n " } }));
+    CHECK (f.lastIsError());
+    f.send (f.call (94, "studio_talk", { { "say", std::string (3000, 'x') } }));
+    CHECK (f.lastIsError());
+    CHECK_FALSE (f.server.getRoom().sayAsUser (""));
+    for (int i = 0; i < 500; ++i)
+        CHECK (f.server.getRoom().sayAsUser ("x"));
+    CHECK (f.server.getRoom().getMessages().size() == agent::StudioRoom::maxMessages);
+}

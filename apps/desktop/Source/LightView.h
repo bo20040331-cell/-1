@@ -46,10 +46,16 @@ public:
     void setReducedMotion (bool);
     /** The same AIs as on the start screen; those not connected are left out. */
     void setAgents (const std::vector<AgentInfo>&);
+    /** Something was said in the room (agent::StudioRoom). */
+    void addMessage (const juce::String& from, const juce::String& text, bool byUser);
+    juce::String getConversation() const        { return conversation.getText(); }
+    juce::TextEditor& getSayBox() noexcept      { return sayBox; }
     /** Whether Aurora's brain is connected: its planet is bright or dim. */
     void setBrainConnected (bool);
 
     std::function<void()> onClose, onCamera;
+    /** The user says something to everybody; returns whether it was said. */
+    std::function<bool (const juce::String&)> onSay;
 
     juce::String getCaption() const             { return caption.getText(); }
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
@@ -101,6 +107,9 @@ private:
     juce::Label caption, tempo, brainLine, youLine;
     bool brainConnected = false, reducedMotion = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
+    juce::TextEditor conversation, sayBox;
+    juce::String speaking;                              ///< the planet (AI key) that has just said something
+    double speakingUntil = 0.0;
     Light light { *this };
     MidiBandOutput* midiOutput = nullptr;
     jam::MidiTap* midiTap = nullptr;

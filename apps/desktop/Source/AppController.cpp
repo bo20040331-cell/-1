@@ -355,6 +355,12 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     registerBodyTools();
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
+    mcpServer->getRoom().onMessage = [this] (const agent::StudioRoom::Message& m)
+    {
+        view.getLightView().addMessage (juce::String::fromUTF8 (m.from.c_str()), juce::String::fromUTF8 (m.text.c_str()), m.byUser);
+        mcpServer->answerListeners();
+    };
+    view.getLightView().onSay = [this] (const juce::String& text) { return mcpServer->getRoom().sayAsUser (text.toStdString()); };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
     {
         juce::MessageManager::callAsync (std::move (f));
@@ -3088,6 +3094,7 @@ void AppController::refreshAgents()
 {
     if (mcpServer == nullptr || bodyServer == nullptr)
         return;   // still starting up
+    mcpServer->tick (juce::Time::getMillisecondCounterHiRes() * 0.001);
 
     const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     juce::StringArray connected;

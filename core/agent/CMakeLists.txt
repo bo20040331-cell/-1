@@ -9,6 +9,7 @@ add_library(aurora_agent STATIC
     include/aurora/agent/Agent.h
     include/aurora/agent/RuleBasedIntentParser.h
     include/aurora/agent/McpServer.h
+    include/aurora/agent/StudioRoom.h
     include/aurora/agent/Sha256.h
     include/aurora/agent/LlmPlanPrompt.h
     include/aurora/agent/CloudModel.h
@@ -18,6 +19,7 @@ add_library(aurora_agent STATIC
     src/Agent.cpp
     src/RuleBasedIntentParser.cpp
     src/McpServer.cpp
+    src/StudioRoom.cpp
     src/Sha256.cpp
     src/LlmPlanPrompt.cpp
     src/CloudModel.cpp

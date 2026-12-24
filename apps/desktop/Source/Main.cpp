@@ -1455,6 +1455,18 @@ private:
                         check (page.getPlanets().size() == home.getPlanets().size() && ! page.getPlanets().empty(),
                                "the improvisation studio has the same planets as the start screen");
                         check (! view.getLightInstrument().getShown().playing, "no accompaniment until the user asks");
+                        {
+                            const auto before = mcpReplies.size();
+                            mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 70 }, { "method", "tools/call" },
+                                          { "params", { { "name", "studio_talk" }, { "arguments", { { "wait_seconds", 30 } } } } } }, collect);
+                            check (mcpReplies.size() == before, "an AI waits in the studio");
+                            check (page.onSay (juce::String::fromUTF8 ("大家好，今天弹什么？")) && mcpReplies.size() == before + 1
+                                     && mcpReplies.back().dump().find ("from_user") != std::string::npos, "it hears the user at once");
+                            mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 71 }, { "method", "tools/call" },
+                                          { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
+                            check (page.getConversation().contains ("E minor, 90 BPM?") && page.getConversation().contains (juce::String::fromUTF8 ("小夜")),
+                                   "the user sees what it says, under the name of its planet");
+                        }
                         const auto sing = [&] (float left, float right)
                         {
                             const std::array both { hand::samplePose (hand::SampleShape::open, 0.3f, left, seconds),

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/StudioRoom.h"
 
 #include <cstdint>
 #include <functional>
@@ -51,6 +52,9 @@ public:
     - every modifying tool, each call proposing a one-step change;
     - propose_change {summary, steps: [{tool, arguments, explanation}]}, a
       multi-step change that becomes one undo step.
+    - studio_talk {say, wait_seconds}: the conversation in the improvisation
+      studio, with the user and the other connected AI apps. With wait_seconds
+      the answer comes as soon as somebody else says something (see tick).
     A change is never applied by the client: it is prepared (checked) and
     then shown to the user through the ApprovalHandler; the tools/call
     answer comes when the user has decided. Tool problems are reported as
@@ -81,14 +85,21 @@ public:
     /** Number of changes waiting for the user's decision (all sessions). */
     std::size_t getNumWaiting() const noexcept   { return waiting->size(); }
 
-    /** The client's name from initialize ("an MCP client" before that). */
-    const std::string& getClientName() const noexcept   { return clientName; }
+    /** The name of the client of a session, from initialize ("an MCP client" before that). */
+    std::string getClientName (std::uint64_t session = 0) const;
+
+    StudioRoom& getRoom() noexcept   { return room; }
+    /** The room has a new message: whoever waits for one gets it. Call it from StudioRoom::onMessage. */
+    void answerListeners();
+    /** Call it about once a second: answers clients that have waited long enough. @param now seconds, rising */
+    void tick (double now);
+    static constexpr int maxWaitSeconds = 45;   ///< AI apps give up on a tool after about a minute
 
     /** Names of the clients that have introduced themselves and are still there, each once, sorted. */
     std::vector<std::string> getConnectedClients() const;
 
     /** The connection was switched off as a whole: nobody is connected any more. */
-    void forgetClients()   { clients.clear(); }
+    void forgetClients()   { clients.clear(); listeners.clear(); heard.clear(); }
 
     /** The MCP tool list (name, description, inputSchema), as tools/list answers. */
     Json listTools() const;
@@ -103,6 +114,8 @@ private:
     using WaitingMap = std::map<std::uint64_t, Waiting>;   ///< by ticket
 
     void handleChecked (const Json& message, const Reply&, std::uint64_t session);
+    void talk (const Json& id, const Json& arguments, const Reply&, std::uint64_t session);
+    Json unheard (std::uint64_t session);
     void cancel (const Json& params, std::uint64_t session);
     void callTool (const Json& id, const Json& params, const Reply&, std::uint64_t session);
     void proposeChange (const Json& id, const Plan&, const Reply&, std::uint64_t session);
@@ -110,7 +123,11 @@ private:
     Agent& agent;
     ApprovalHandler& approvals;
     std::string version;
-    std::string clientName = "an MCP client";
+    StudioRoom room;
+    struct Listener { std::uint64_t session = 0; Json id; Reply reply; double until = 0.0; };
+    std::vector<Listener> listeners;                      ///< waiting for the next message, one per session
+    std::map<std::uint64_t, std::uint64_t> heard;         ///< last message number each session has got
+    double time = 0.0;
     std::map<std::uint64_t, std::string> clients;   ///< by session
     std::shared_ptr<WaitingMap> waiting = std::make_shared<WaitingMap>();   ///< weakly held by approval callbacks
     std::uint64_t nextTicket = 1;

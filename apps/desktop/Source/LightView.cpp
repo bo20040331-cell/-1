@@ -90,6 +90,25 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     }
     midiButton.setWantsKeyboardFocus (true);
     addChildComponent (midiButton);
+    conversation.setMultiLine (true);
+    conversation.setReadOnly (true);
+    conversation.setCaretVisible (false);
+    conversation.setTitle (zh ("大家说的话"));
+    conversation.setTextToShowWhenEmpty (zh ("这里说的话，接上的 AI 都看得到。"), theme::dimText);
+    sayBox.setTitle (zh ("跟大家说"));
+    sayBox.setTextToShowWhenEmpty (zh ("跟大家说……"), theme::dimText);
+    sayBox.setInputRestrictions (500);
+    sayBox.setIndents (10, 7);
+    sayBox.onReturnKey = [this] { if (onSay && onSay (sayBox.getText())) sayBox.clear(); };
+    sayBox.onEscapeKey = [this] { grabKeyboardFocus(); };
+    for (auto* e : { &conversation, &sayBox })
+    {
+        e->setFont (juce::FontOptions (15.0f));
+        e->setColour (juce::TextEditor::backgroundColourId, theme::button.withAlpha (e == &sayBox ? 0.75f : 0.0f));
+        e->setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+        e->setColour (juce::TextEditor::textColourId, theme::text);
+        addAndMakeVisible (e);
+    }
     addAndMakeVisible (light);
     setCameraOn (false);
     showSettings();
@@ -198,6 +217,32 @@ void LightView::setAgents (const std::vector<AgentInfo>& agents)
     light.toFront (false);
 }
 
+void LightView::addMessage (const juce::String& from, const juce::String& text, bool byUser)
+{
+    constexpr int maxCharacters = 12000;
+    if (conversation.getTotalNumChars() > maxCharacters)
+        conversation.setText (conversation.getText().fromLastOccurrenceOf ("\n", false, false), false);
+
+    auto name = byUser ? zh ("你") : from;
+    auto colour = theme::text;
+    if (! byUser)
+    {
+        speaking = "app:" + from.substring (0, 40);
+        speakingUntil = now() + 2.5;
+        for (const auto& p : planets)
+            if (p->getInfo().ai == speaking)
+            {
+                name = p->getInfo().name;   // what the user calls it
+                colour = ParticleOrb::Style::planet (PlanetButton::seedFor (p->getInfo().id)).high;
+            }
+    }
+    conversation.moveCaretToEnd();
+    conversation.setColour (juce::TextEditor::textColourId, colour);
+    conversation.insertTextAtCaret ((conversation.isEmpty() ? "" : "\n") + name + ": ");
+    conversation.setColour (juce::TextEditor::textColourId, theme::text);
+    conversation.insertTextAtCaret (text);
+}
+
 void LightView::setBrainConnected (bool connected)
 {
     if (brainConnected == connected && brainLine.getText().isNotEmpty())
@@ -268,7 +313,8 @@ void LightView::open (bool shouldBeOpen)
 
 bool LightView::isSkyAt (juce::Point<float> p) const
 {
-    return isVisible() && p.y > (float) sky.getY() && p.y < (float) getHeight() && p.x > 0.0f && p.x < (float) getWidth();
+    return isVisible() && p.y > (float) sky.getY() && p.y < (float) sky.getBottom() && p.x > 0.0f && p.x < (float) getWidth()
+        && ! conversation.getBounds().toFloat().contains (p);
 }
 
 /** 0 at the lowest place a hand plays, 1 at the highest. */
@@ -364,6 +410,9 @@ void LightView::refresh()
         addDot (who, { placeOf (who).x, speakerY }, 0.6f, colours[(size_t) who]);
     }
     lastSpeaker = who;
+
+    for (const auto& p : planets)
+        p->setSounding (time < speakingUntil && p->getInfo().ai == speaking ? 1.0f : 0.0f);
 
     if (shown.exchange.count != exchanges)
     {
@@ -475,8 +524,11 @@ void LightView::resized()
     row.removeFromRight (4);
     lowerButton.setBounds (row.removeFromRight (44));
 
-    caption.setBounds (20, h - 56, w - 40, 30);
-    sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (64);
+    caption.setBounds (20, h - 82, w - 40, 26);
+    const auto sayWidth = juce::jmin (560, w - 40);
+    sayBox.setBounds ((w - sayWidth) / 2, h - 50, sayWidth, 36);
+    sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (86);
+    conversation.setBounds (16, sky.getBottom() - h / 4, juce::jmin (380, w / 3), h / 4);
 
     const auto big = juce::jlimit (90, 300, juce::jmin (w / 5, sky.getHeight() * 2 / 5));
     orb.setBounds (juce::Rectangle<int> (big * 6 / 5, big * 6 / 5).withCentre ({ w / 2, sky.getY() + sky.getHeight() * 42 / 100 }));
