@@ -20,6 +20,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/HandControl.cpp
     Source/LightView.h
     Source/LightView.cpp
+    Source/MidiBandOutput.h
+    Source/MidiBandOutput.cpp
     Source/PlanetList.h
     Source/PlanetList.cpp
     Source/AgentPlanets.h

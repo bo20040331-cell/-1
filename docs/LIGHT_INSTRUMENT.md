@@ -45,3 +45,28 @@ AI 應用程式可以用 `light_instrument` 指揮他們（見 AI_AGENT.md）：
 - 用手點星球（手在星空裡是在彈，目前用滑鼠點）。
 - 速度固定每分鐘 92 拍，還不會跟專案的速度。
 - 還沒在真的相機和 Windows 電腦上試過。
+
+## MIDI 輸出：讓團員彈別的樂器（例如 iPad 上的 GarageBand）
+
+光琴頁上方的「MIDI 输出」按鈕，可以把團員彈的音同時送到一個 MIDI 輸出埠，讓另一台樂器發聲。
+
+- **送到哪裡**：列出電腦上所有 MIDI 輸出埠，選一個就開始送；「不送」關掉。
+- **誰的音送出去**：鼓手、貝斯手、鋼琴手、弦樂手可各自勾選，預設只送鋼琴手。
+- **送出去的，AURORA 自己就不出聲**（預設開）：避免同一個音在電腦和外面各響一次。
+- 頻道與音符（General MIDI）：鋼琴 1、貝斯 2、弦樂與鋪底 3、鼓 10（大鼓 36、小鼓 38、閉合踩鈸 42）。力度來自團員的音量，長度照團員自己的音長，到時送 note-off。
+- GarageBand（iPad／iPhone）一個軟體樂器音軌會收所有頻道，所以通常一次只勾一位團員，讓那一軌換成你想要的樂器。
+
+### 結構
+
+- `core/jam/MidiTap`：音訊執行緒和送出端之間的單寫單讀環形佇列（512 筆，固定大小，不鎖、不配置記憶體；滿了丟最新的並計數）。`toMidi()` 把團員的聲音換成頻道、音符、力度、長度。
+- `LightInstrument::setMidiTap()`：每一步產生聲音時，被勾選的團員寫進佇列；「不出聲」開著時就不交給內建合成器。
+- `apps/desktop/Source/MidiBandOutput`：1 ms 的高精度計時器執行緒讀佇列，用 JUCE `MidiOutput` 立即送 note-on，到時送 note-off；同一個鍵重彈會先放開；關閉時放開所有音並送 All Notes Off。開關埠只在訊息執行緒。
+
+### 跟 iPad 連起來（使用者自己安裝，不隨 AURORA 散布）
+
+Windows 沒有內建網路 MIDI，要先裝一個網路 MIDI 驅動（例如免費的 rtpMIDI），建立一個網路工作階段，連到同一個 Wi‑Fi 下的 iPad；iPad 上開著 GarageBand，選一個軟體樂器音軌。之後 AURORA 的「MIDI 输出」選單就會出現那個工作階段的埠。也可以改用 USB MIDI 介面接線。
+
+### 測試現況
+
+- `tests/jam/MidiTapTests.cpp`：音色對應、佇列順序與滿載、只送勾選的團員、「不出聲」時 AURORA 內建聲音真的變成靜音。
+- 桌面程式在 Linux 雲端可以編譯；雲端沒有 MIDI 裝置，所以**實際送出 MIDI、以及和 iPad GarageBand 連線，都還沒有測過**，要在使用者的 Windows 和 iPad 上試。

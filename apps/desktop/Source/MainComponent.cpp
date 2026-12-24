@@ -15,6 +15,9 @@ MainComponent::MainComponent (juce::String status)
     addAndMakeVisible (orb);
     addChildComponent (popup);
     addChildComponent (lightView);
+    midiTap.setSent (1u << (int) jam::Player::piano);   // the piano player by default
+    lightInstrument.setMidiTap (&midiTap);
+    lightView.setMidiOutput (&midiOutput, &midiTap);
 
     handControl.isInstrumentAt = [this] (juce::Point<float> p) { return lightView.isOpen() && lightView.isSkyAt (lightView.getLocalPoint (this, p)); };
     handControl.onPlay = [this] (int hand, const HandControl::Playing& p) { lightView.play (hand, lightView.getLocalPoint (this, p.position), p.loudness); };

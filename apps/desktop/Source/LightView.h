@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AgentPlanets.h"
+#include "MidiBandOutput.h"
 #include "ParticleOrb.h"
 #include "aurora/jam/LightInstrument.h"
 
@@ -35,6 +36,9 @@ public:
     bool isSkyAt (juce::Point<float>) const;
 
     void setCameraOn (bool);
+    /** Lets the players go out as MIDI too; the button appears once this is set. */
+    void setMidiOutput (MidiBandOutput*, jam::MidiTap*);
+    juce::Button& getMidiButton() noexcept      { return midiButton; }
     void showMessage (const juce::String& m)    { if (isOpen()) caption.setText (m, juce::dontSendNotification); }
     void setReducedMotion (bool);
 
@@ -72,6 +76,7 @@ private:
 
     void timerCallback() override;
     void showSettings();
+    void showMidiMenu();
     void addDot (int source, juce::Point<float>, float loud, juce::Colour);
     float heightOf (float y) const;
     juce::Point<float> placeOf (int whom) const;
@@ -84,8 +89,10 @@ private:
     std::array<std::unique_ptr<PlanetButton>, jam::numPlayers> planets;
     std::array<juce::Colour, jam::numPlayers> colours;
     juce::Label caption, tempo;
-    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, closeButton;
+    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     Light light { *this };
+    MidiBandOutput* midiOutput = nullptr;
+    jam::MidiTap* midiTap = nullptr;
 
     std::array<Hand, jam::LightInstrument::numHands> hands;
     std::deque<Dot> ribbon;

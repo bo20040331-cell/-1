@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/jam/MidiTap.h"
 #include "aurora/jam/Players.h"
 #include "aurora/jam/Synth.h"
 
@@ -68,6 +69,10 @@ public:
     };
     Shown getShown() const noexcept;
 
+    /** Sends the players' sounds out as MIDI too (see MidiTap). Set before the
+        audio starts or while it runs; nullptr stops it. The tap must outlive its use. */
+    void setMidiTap (MidiTap* t) noexcept               { tap.store (t, std::memory_order_release); }
+
     /** Allocates: before the audio starts, never on the audio thread. */
     void prepare (double sampleRate);
 
@@ -86,6 +91,7 @@ private:
     std::atomic<bool> minor { false };
     std::atomic<std::uint32_t> chords { 0 };
     std::atomic<float> mood { 0.5f };
+    std::atomic<MidiTap*> tap { nullptr };
 
     std::atomic<bool> shownPlaying { false };
     std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };
