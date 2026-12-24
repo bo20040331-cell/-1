@@ -254,7 +254,7 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
         "propose_change", "redo", "remove_notes", "rename_project", "save_project",
         "set_instrument", "set_master_volume", "set_tempo", "set_time_signature",
         "set_track_mute", "set_track_pan", "set_track_solo", "set_track_volume",
-        "split_clip", "undo", "write_midi_clip"
+        "split_clip", "studio_talk", "undo", "write_midi_clip"
     };
     CHECK ((*list)["result"]["tools"].size() == expectedToolNames.size());
     std::vector<std::string> actualToolNames;
