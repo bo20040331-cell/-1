@@ -178,6 +178,25 @@ namespace
         return {};
     }
 
+    /** The bridge's own request, never an id of the client. */
+    constexpr const char* helloId = "aurora-mcp-hello";
+
+    /** An initialize request again, with the bridge's own id; empty for any other line. */
+    std::string helloAgain (const std::string& line)
+    {
+        try
+        {
+            auto j = Json::parse (line);
+            if (j.is_object() && j.contains ("method") && j.at ("method") == "initialize" && j.contains ("id"))
+            {
+                j["id"] = helloId;
+                return j.dump();
+            }
+        }
+        catch (const Json::exception&) {}
+        return {};
+    }
+
     //==============================================================================
     class Bridge
     {
@@ -188,8 +207,17 @@ namespace
 
         void forward (const std::string& line)
         {
+            // AURORA may have been started again since the client introduced itself:
+            // then the new one has to be told who is there.
+            const auto introduction = helloAgain (line);
             if (! connected())
+            {
                 connect();
+                if (introduction.empty() && ! hello.empty() && connected())
+                    (void) sendAll (socket, hello + "\n");
+            }
+            if (! introduction.empty())
+                hello = introduction;
 
             const auto id = requestId (line);
 
@@ -244,6 +272,7 @@ namespace
         std::mutex lock, outLock;
         std::condition_variable changed;
         std::set<std::string> owed;
+        std::string hello;   ///< what to tell an AURORA that was started later; reader thread never touches it
         SocketHandle socket = invalidSocket;
         std::thread reader;
         bool readerRunning = false;
@@ -318,9 +347,13 @@ namespace
                     if (line.empty())
                         continue;
 
+                    const auto id = responseId (line);
+                    if (id == Json (helloId).dump())
+                        continue;   // the client did not ask
+
                     writeOut (line);
 
-                    if (const auto id = responseId (line); ! id.empty())
+                    if (! id.empty())
                     {
                         const std::lock_guard<std::mutex> l (lock);
                         owed.erase (id);

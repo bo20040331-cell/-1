@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <string>
 #include <vector>
 #include <deque>
@@ -458,3 +459,82 @@ TEST_CASE ("MCP connection file is readable by this user only", "[engine][agent]
     CHECK (Json::parse (connection.file.loadFileAsString().toStdString())["token"] == f.socketServer->getToken());
 }
 #endif
+
+namespace
+{
+    /** What an AI app writes to aurora-mcp, a line whenever the test wants. */
+    struct LineFeed final : std::streambuf
+    {
+        std::mutex lock;
+        std::condition_variable changed;
+        std::string waiting, current;
+        bool ended = false;
+
+        void write (const std::string& line)   { { const std::lock_guard<std::mutex> l (lock); waiting += line + "\n"; } changed.notify_all(); }
+        void end()                             { { const std::lock_guard<std::mutex> l (lock); ended = true; } changed.notify_all(); }
+
+        int_type underflow() override
+        {
+            std::unique_lock<std::mutex> l (lock);
+            changed.wait (l, [this] { return ended || ! waiting.empty(); });
+            if (waiting.empty())
+                return traits_type::eof();
+            current = std::exchange (waiting, {});
+            setg (current.data(), current.data(), current.data() + current.size());
+            return traits_type::to_int_type (*gptr());
+        }
+    };
+}
+
+TEST_CASE ("aurora-mcp introduces the AI app again when AURORA was started again", "[agent][mcp][engine]")
+{
+    commands::CommandBus bus;
+    agent::ToolRegistry registry;
+    agent::Agent agentCore (registry, bus);
+    Approvals approvals;
+    TestDispatcher dispatcher;
+    TempFile connection;
+
+    LineFeed feed;
+    std::istream in (&feed);
+    std::ostringstream out, log;
+    mcpbridge::BridgeOptions options;
+    options.connectionFile = std::filesystem::path (connection.file.getFullPathName().toStdString());
+    options.drainSeconds = 5;
+    auto bridge = std::async (std::launch::async, [&] { return mcpbridge::runBridge (in, out, log, options); });
+
+    const auto runUntil = [&dispatcher] (const std::function<bool()>& done)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+        while (! done() && std::chrono::steady_clock::now() < deadline)
+        {
+            dispatcher.runPending();
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        }
+        return done();
+    };
+
+    for (int start = 0; start < 2; ++start)
+    {
+        agent::McpServer mcp (agentCore, approvals, "test");
+        agent::McpSocketServer server (mcp, [&dispatcher] (std::function<void()> f) { dispatcher.post (std::move (f)); });
+        REQUIRE (server.start (connection.file).wasOk());
+        feed.write (start == 0 ? R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"Claude"}}})"
+                               : R"({"jsonrpc":"2.0","id":2,"method":"ping"})");
+        CHECK (runUntil ([&mcp] { return mcp.getConnectedClients() == std::vector<std::string> { "Claude" }; }));
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));
+        dispatcher.runPending();
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));
+        server.stop();
+        dispatcher.runPending();
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));   // the bridge notices
+    }
+    feed.end();
+    CHECK (bridge.get() == 0);
+
+    const auto replies = parseLines (out.str());
+    INFO (out.str());
+    CHECK (replies.size() == 2);   // the second introduction is the bridge's own business
+    CHECK (findReply (replies, 1) != nullptr);
+    CHECK (findReply (replies, 2) != nullptr);
+}

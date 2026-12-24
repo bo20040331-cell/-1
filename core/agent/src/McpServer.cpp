@@ -253,6 +253,7 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
 
     if (method == "tools/call")
     {
+        clients.try_emplace (session, unnamedClient);   // it works here, so it is here, even if it never said its name
         callTool (id, params, reply, session);
         return;
     }

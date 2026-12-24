@@ -167,7 +167,8 @@ TEST_CASE ("MCP: tools/list offers every tool and propose_change", "[agent][mcp]
     Fixture f;
     f.send ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "tools/list" } });
     const auto tools = f.replies.back()["result"]["tools"];
-    REQUIRE (tools.size() == 3);
+    REQUIRE (tools.size() == 4);
+    CHECK (tools[3]["name"] == "studio_talk");
     CHECK (tools[0]["name"] == "set_value");
     CHECK (tools[0]["inputSchema"]["properties"]["value"]["type"] == "integer");
     CHECK (tools[0]["description"].get<std::string>().find ("Apply") != std::string::npos);   // says the user must approve
