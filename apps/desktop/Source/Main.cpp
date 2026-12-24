@@ -1338,7 +1338,7 @@ private:
                            "the AI moved to the new planet, and the start screen shows its name");
                     saveShot ("-ai-settings");
 
-                    const char* others[] { "brain", "cloud", "apps" };
+                    const char* others[] { "cloud", "apps" };
                     for (const auto* ai : others)
                     {
                         studio.getSky().onCreate();

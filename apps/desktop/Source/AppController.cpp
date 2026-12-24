@@ -3091,8 +3091,6 @@ void AppController::refreshAgents()
 
     const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     juce::StringArray connected;
-    if (bodyServer->isConnected())
-        connected.add ("brain");
    #if AURORA_HAS_LOCAL_LLM
     if (isLocalModelInstalled (agent::defaultLocalModel()))
         connected.add ("local");
@@ -3106,7 +3104,7 @@ void AppController::refreshAgents()
     if (planets.settle (connected))
         savePlanets();
 
-    std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") }, { "brain", zh ("Aurora 大脑") } };
+    std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") } };
    #if AURORA_HAS_LOCAL_LLM
     choices.push_back ({ "local", zh ("本机模型") });
    #endif

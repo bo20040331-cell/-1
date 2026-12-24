@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../apps/desktop/Source/AgentPlanets.h"
+#include "../../apps/desktop/Source/HomeScreen.h"
 #include "../../apps/desktop/Source/PlanetList.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -14,18 +15,18 @@ TEST_CASE ("Planets: create, put an AI on it, name it, save and load", "[ui][pla
     const auto a = list.create(), b = list.create();
     REQUIRE (a.isNotEmpty());
     REQUIRE (a != b);
-    list.putIn (a, "brain");
+    list.putIn (a, "cloud");
     list.rename (a, juce::String::fromUTF8 ("  小夜  "));
     CHECK (list.find (a)->name == juce::String::fromUTF8 ("小夜"));
 
-    list.putIn (b, "brain");   // one AI, one planet: it moves
+    list.putIn (b, "cloud");   // one AI, one planet: it moves
     CHECK (list.find (a)->ai.isEmpty());
-    CHECK (list.find (b)->ai == "brain");
+    CHECK (list.find (b)->ai == "cloud");
 
     const auto loaded = PlanetList::fromJson (list.toJson());
     REQUIRE (loaded.get().size() == 2);
     CHECK (loaded.find (a)->name == juce::String::fromUTF8 ("小夜"));
-    CHECK (loaded.find (b)->ai == "brain");
+    CHECK (loaded.find (b)->ai == "cloud");
     CHECK (PlanetList::fromJson ("not json").get().empty());
     CHECK (PlanetList::fromJson (R"({"planets":[{"ai":"x"},7,{"id":"1"},{"id":"1"}]})").get().size() == 1);
 }
@@ -57,6 +58,37 @@ TEST_CASE ("Planets: a connected AI gets a planet, unless the user removed it", 
     for (int i = 0; i < 100; ++i)
         (void) list.create();
     CHECK ((int) list.get().size() == PlanetList::maxPlanets);
+}
+
+TEST_CASE ("Planets: Aurora's brain is the big planet, never a small one", "[ui][planets]")
+{
+    PlanetList list;
+    CHECK_FALSE (list.settle ({ "brain" }));
+    CHECK (list.settle ({ "brain", "app:claude" }));
+    REQUIRE (list.get().size() == 1);
+    CHECK (list.get()[0].ai == "app:claude");
+    list.putIn (list.get()[0].id, "brain");
+    CHECK (list.get()[0].ai == "app:claude");
+
+    // Saved by a version that made it a small planet.
+    const auto old = PlanetList::fromJson (R"({"planets":[{"id":"1","ai":"brain"},{"id":"2","ai":"app:claude"}]})");
+    REQUIRE (old.get().size() == 1);
+    CHECK (old.get()[0].ai == "app:claude");
+}
+
+TEST_CASE ("Start screen: the big planet shows whether Aurora is connected", "[ui][planets]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    HomeScreen home;
+    for (const auto size : { juce::Point<int> (1400, 860), juce::Point<int> (800, 520) })
+        home.setSize (size.x, size.y);
+    CHECK (home.getBrainLine().contains (juce::String::fromUTF8 ("还没接上")));
+    const auto dim = home.getOrb().getAlpha();
+    home.setState (ParticleOrb::State::rest, true);
+    CHECK (home.getBrainLine().contains (juce::String::fromUTF8 ("已接上")));
+    CHECK (home.getOrb().getAlpha() > dim);
+    home.setState (ParticleOrb::State::rest, false);
+    CHECK (juce::exactlyEqual (home.getOrb().getAlpha(), dim));
 }
 
 TEST_CASE ("Planets: random looks that stay the same, scattered without overlap", "[ui][planets]")
@@ -106,7 +138,7 @@ TEST_CASE ("Planets: a click on the globe reaches the planet, not its picture", 
     AgentSky sky;
     sky.setVisible (true);
     sky.setSize (900, 400);
-    sky.setAgents ({ { "one", "brain", "One", {}, true } });
+    sky.setAgents ({ { "one", "cloud", "One", {}, true } });
     auto& planet = *sky.getPlanets().front();
     const auto globe = planet.getBounds().withTrimmedBottom (PlanetButton::labelHeight).getCentre();
     CHECK (sky.getComponentAt (globe) == &planet);

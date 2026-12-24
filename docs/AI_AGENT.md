@@ -136,7 +136,7 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 
 ## 助手面板（M6b）
 
-對話在右下角小球上方的 `AssistantPopup`；`AssistantPanel` 保存狀態。AI Studio 沒有聊天區，是一片星空：「生出星球」→ 選一個 AI 放上去 → 取名字。接上的 AI 會以小星球出現在首頁。新接上的 AI 若還沒有星球會自動得到一顆；使用者移除過的不會自己回來。名單存在 `Assistant.settings` 的 `planets`。移除星球不會切斷那個 AI 的連線。
+對話在右下角小球上方的 `AssistantPopup`；`AssistantPanel` 保存狀態。AI Studio 沒有聊天區，是一片星空：「生出星球」→ 選一個 AI 放上去 → 取名字。Aurora 自己的大腦（BodyLink）不在名單裡：它就是首頁最大那顆星球，接上會亮、下面寫「Aurora，已接上」，沒接上則變暗。其他接上的 AI 會以小星球出現在首頁。新接上的 AI 若還沒有星球會自動得到一顆；使用者移除過的不會自己回來。名單存在 `Assistant.settings` 的 `planets`。移除星球不會切斷那個 AI 的連線。
 
 - 輸入一句話，按 Enter 或 **Preview**：`AppController::previewAiRequest` 用規則解析並 `Agent::prepare`，面板列出步驟（要靠前面步驟的會註明「執行時再檢查」）。**專案不會改變。**
 - **Apply**：`applyAiChange` 先結束推桿拖動，錄音中則拒絕；再 `Agent::approve`。成功後顯示「Done」，整組是一個 Undo 步驟；失敗則顯示原因，專案不變。

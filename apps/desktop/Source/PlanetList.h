@@ -8,12 +8,15 @@
 namespace aurora::desktop
 {
 /** The user's planets: which AI lives on each, and what the user calls it.
-    An AI key is "brain", "local", "cloud", "apps" (any AI app that comes) or
-    "app:<name>"; an empty key is an empty planet. One AI lives on one planet. */
+    An AI key is "local", "cloud", "apps" (any AI app that comes) or "app:<name>";
+    an empty key is an empty planet. One AI lives on one planet.
+    Aurora's own brain ("brain") is not in this list: it is the big planet. */
 class PlanetList
 {
 public:
     struct Planet { juce::String id, ai, name; };
+    /** The AI that lives on the big planet and never gets a small one. */
+    static constexpr const char* mainAi = "brain";
     static constexpr int maxPlanets = 24, maxNameLength = 24;
 
     const std::vector<Planet>& get() const noexcept { return planets; }
@@ -32,7 +35,8 @@ public:
     bool settle (const juce::StringArray& connectedAis);
 
     juce::String toJson() const;
-    /** Unreadable text gives an empty list; bad entries are skipped. */
+    /** Unreadable text gives an empty list; bad entries are skipped, and so are
+        the small planets older versions gave Aurora's brain. */
     static PlanetList fromJson (const juce::String&);
 
 private:

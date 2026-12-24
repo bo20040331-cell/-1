@@ -23,7 +23,8 @@ public:
 
     ParticleOrb& getOrb() noexcept { return orb; }
     void setRecentProjects (const juce::StringArray& paths) { recentPaths = paths; }
-    /** The orb's state decides the line under it. */
+    /** The orb is Aurora's planet: bright while its brain is connected, dim while
+        it is not. Its state decides the line under it. */
     void setState (ParticleOrb::State, bool brainConnected);
     /** Offers the way back; not at launch, when there is nothing to go back to. */
     void setCanResume (bool can) { resumeButton.setVisible (can); }
@@ -32,13 +33,14 @@ public:
     juce::Button& getClaudeButton() noexcept { return claudeButton; }
     /** AI apps may act by themselves: the button says so. */
     void setClaudeActing (bool);
-    /** Every connected AI is a small planet around the orb. */
+    /** Every other connected AI is a small planet around the orb. */
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
     void setReducedMotion (bool);
     /** A small planet was clicked. */
     std::function<void (const juce::String& id)> onAgent;
     juce::String getSpokenLine() const { return spokenLine.getText(); }
+    juce::String getBrainLine() const { return brainLine.getText(); }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -59,6 +61,7 @@ private:
     };
 
     void placePlanets();
+    void showBrain();
     void timerCallback() override;
     void updateClock();
     void showRecentMenu();

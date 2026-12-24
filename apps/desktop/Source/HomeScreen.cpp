@@ -115,7 +115,7 @@ HomeScreen::HomeScreen()
     setUp (clock, 54.0f, theme::text, juce::Justification::centred);
     setUp (greeting, 17.0f, theme::dimText, juce::Justification::centred);
     setUp (spokenLine, 18.0f, theme::dimText, juce::Justification::centred);
-    setUp (brainLine, 14.0f, theme::dimText, juce::Justification::centredLeft);
+    setUp (brainLine, 15.0f, theme::dimText, juce::Justification::centred);
 
     newButton.onClick = [this] { if (onNew) onNew(); };
     openButton.onClick = [this] { if (onOpen) onOpen(); };
@@ -132,7 +132,7 @@ HomeScreen::HomeScreen()
     addChildComponent (resumeButton);
 
     spokenLine.setText (lineFor (state), juce::dontSendNotification);
-    brainLine.setText (zh ("大脑：未连接"), juce::dontSendNotification);
+    showBrain();
     updateClock();
 }
 
@@ -147,9 +147,15 @@ void HomeScreen::setState (ParticleOrb::State newState, bool brainConnected)
     if (connected != brainConnected)
     {
         connected = brainConnected;
-        brainLine.setText (zh (connected ? "大脑：已连接，正在听" : "大脑：未连接"), juce::dontSendNotification);
-        repaint (0, 0, 40, 50);
+        showBrain();
     }
+}
+
+void HomeScreen::showBrain()
+{
+    orb.setAlpha (connected ? 1.0f : 0.5f);
+    brainLine.setText (zh (connected ? "● Aurora，已接上" : "○ Aurora，还没接上"), juce::dontSendNotification);
+    brainLine.setColour (juce::Label::textColourId, connected ? theme::wineSoft : theme::dimText);
 }
 
 void HomeScreen::setAgents (const std::vector<AgentInfo>& agents)
@@ -263,10 +269,10 @@ void HomeScreen::resized()
     clock.setBounds (0, top, w, 56);
     greeting.setBounds (0, top + 54, w, 26);
     spokenLine.setBounds (0, juce::roundToInt ((float) h * 0.78f), w, 28);
-    brainLine.setBounds (32, 12, 260, 22);
     resumeButton.setBounds (16, 44, 120, 36);
 
     dock = juce::Rectangle<int> (juce::jmin (720, w), 88).withPosition ((w - juce::jmin (720, w)) / 2, h - 88);
+    brainLine.setBounds (0, juce::jmin (spokenLine.getBottom(), dock.getY() - 24), w, 24);
     const auto each = juce::jmin (110, dock.getWidth() / 6);
     auto row = dock.withSizeKeepingCentre (each * 6, 76);
     for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &claudeButton, &settingsButton })
@@ -306,7 +312,5 @@ void HomeScreen::drawBackground()
 void HomeScreen::paint (juce::Graphics& g)
 {
     g.drawImageAt (background, 0, 0);
-    g.setColour (connected ? theme::wineSoft : theme::disabledText);
-    g.fillEllipse (18.0f, 19.0f, 8.0f, 8.0f);
 }
 } // namespace aurora::desktop

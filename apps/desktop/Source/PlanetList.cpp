@@ -42,7 +42,7 @@ void PlanetList::remove (const juce::String& id)
 void PlanetList::putIn (const juce::String& id, const juce::String& ai)
 {
     auto* planet = findMutable (id);
-    if (planet == nullptr || planet->ai == ai)
+    if (planet == nullptr || planet->ai == ai || ai == mainAi)
         return;
     if (planet->ai.isNotEmpty())
         sentAway.addIfNotAlreadyThere (planet->ai);
@@ -67,7 +67,7 @@ bool PlanetList::settle (const juce::StringArray& connectedAis)
     bool changed = false;
     for (const auto& ai : connectedAis)
     {
-        if (ai.isEmpty() || isHome (ai))
+        if (ai.isEmpty() || ai == mainAi || isHome (ai))
             continue;
 
         const auto waiting = std::find_if (planets.begin(), planets.end(), [] (const Planet& p) { return p.ai == "apps"; });
@@ -116,7 +116,7 @@ PlanetList PlanetList::fromJson (const juce::String& text)
         for (const auto& v : *list)
         {
             Planet p { v["id"].toString(), v["ai"].toString(), v["name"].toString().substring (0, maxNameLength) };
-            if (p.id.isEmpty() || result.find (p.id) != nullptr || (int) result.planets.size() >= maxPlanets)
+            if (p.id.isEmpty() || p.ai == mainAi || result.find (p.id) != nullptr || (int) result.planets.size() >= maxPlanets)
                 continue;
             if (p.ai != "apps" && p.ai.isNotEmpty() && result.isHome (p.ai))
                 p.ai = {};

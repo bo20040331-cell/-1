@@ -122,7 +122,6 @@ void AssistantPanel::showPlanet (const AgentInfo& planet, const std::vector<AiCh
     }
 
     const auto* text = shown.ai.isEmpty() ? "先选一个 AI 放上去，再给它取名字。接上以后，它也会出现在首页。"
-                     : shown.ai == "brain" ? "大脑是你电脑上的另一个程序。先开 AURORA，再开大脑，它会自己接上。声音只在这台电脑里传。"
                      : shown.ai == "local" ? "在这台电脑上跑，不用网络，也不花钱。"
                      : shown.ai == "cloud" ? "用你自己的 API key，按用量付费。只送出文字和轨道资讯，不送声音。"
                      : "支援 MCP 的 AI 都能接，例如 Claude Desktop、Codex、OpenCode。打开开关，复制设定，贴到那个 AI 的 MCP 设定里。";
