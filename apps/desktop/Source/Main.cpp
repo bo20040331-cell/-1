@@ -1466,6 +1466,7 @@ private:
                                           { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
                             check (page.getConversation().contains ("E minor, 90 BPM?") && page.getConversation().contains (juce::String::fromUTF8 ("小夜")),
                                    "the user sees what it says, under the name of its planet");
+                            mcpReplies.resize (before);   // the checks after this count the answers about changes
                         }
                         const auto sing = [&] (float left, float right)
                         {
