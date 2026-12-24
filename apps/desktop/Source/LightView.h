@@ -15,10 +15,13 @@
 
 namespace aurora::desktop
 {
-/** The light instrument's own page: nothing but the sky. The higher the hand, the
-    higher the note; what is heard is a ribbon of light. Four planets are the
-    players who listen and answer; a thread of light runs to whoever takes up a
-    phrase. Works with the hands (HandControl) and with the mouse. */
+/** The improvisation studio: nothing but the sky. Who is here is who is on the start
+    screen: Aurora as the big planet, every other connected AI as a small one, and you.
+    The higher your hand, the higher the note; what is heard is a ribbon of light.
+    Works with the hands (HandControl) and with the mouse.
+
+    The accompaniment (jam::Players) follows rules. It is nobody, so it has no
+    planet, and it stays silent until the user asks for it. */
 class LightView final : public juce::Component,
                         private juce::Timer
 {
@@ -41,11 +44,16 @@ public:
     juce::Button& getMidiButton() noexcept      { return midiButton; }
     void showMessage (const juce::String& m)    { if (isOpen()) caption.setText (m, juce::dontSendNotification); }
     void setReducedMotion (bool);
+    /** The same AIs as on the start screen; those not connected are left out. */
+    void setAgents (const std::vector<AgentInfo>&);
+    /** Whether Aurora's brain is connected: its planet is bright or dim. */
+    void setBrainConnected (bool);
 
     std::function<void()> onClose, onCamera;
 
     juce::String getCaption() const             { return caption.getText(); }
-    PlanetButton& getPlanet (jam::Player p)     { return *planets[(size_t) p]; }
+    const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
+    ParticleOrb& getOrb() noexcept              { return orb; }
     juce::Button& getCloseButton() noexcept     { return closeButton; }
     juce::Button& getBandButton() noexcept      { return bandButton; }
 
@@ -77,6 +85,8 @@ private:
     void timerCallback() override;
     void showSettings();
     void showMidiMenu();
+    void showBandMenu();
+    void placePlanets();
     void addDot (int source, juce::Point<float>, float loud, juce::Colour);
     float heightOf (float y) const;
     juce::Point<float> placeOf (int whom) const;
@@ -86,9 +96,10 @@ private:
 
     jam::LightInstrument& instrument;
     ParticleOrb orb { true };
-    std::array<std::unique_ptr<PlanetButton>, jam::numPlayers> planets;
+    std::vector<std::unique_ptr<PlanetButton>> planets;
     std::array<juce::Colour, jam::numPlayers> colours;
-    juce::Label caption, tempo;
+    juce::Label caption, tempo, brainLine, youLine;
+    bool brainConnected = false, reducedMotion = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     Light light { *this };
     MidiBandOutput* midiOutput = nullptr;

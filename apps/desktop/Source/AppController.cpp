@@ -1326,7 +1326,7 @@ void AppController::registerBodyTools()
     constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
     for (const auto* n : playerNames)
         light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
-    add ("light_instrument", "The light instrument: the user plays in the air and four players listen and answer. Direct the players: who plays, key, chords, energy.",
+    add ("light_instrument", "The improvisation studio: the user plays in the air. An optional rule-based accompaniment of four parts listens and answers; it is off until started. Direct it: which parts play, key, chords, energy.",
          std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
          {
              auto& instrument = view.getLightInstrument();
@@ -3130,6 +3130,7 @@ void AppController::refreshAgents()
                             p.ai.isEmpty() ? zh ("还没有放 AI") : aiName + zh (on ? "，已接上" : "，还没接上"), on });
     }
     view.getHomeScreen().setAgents (agents);
+    view.getLightView().setAgents (agents);
     view.getWorkspaces().getAIStudio().setAgents (std::move (agents), std::move (choices), [this] (const juce::String& id)
     {
         const auto* p = planets.find (id);
@@ -3613,7 +3614,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             info.addDefaultKeypress ('h', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
             break;
         case lightInstrument:
-            info.setInfo ("Light Instrument", "Play in the air with your hands; four players listen and answer", "View", 0);
+            info.setInfo ("Improvisation Studio", "Play in the air, together with Aurora and the connected AIs", "View", 0);
             info.setTicked (view.getLightView().isOpen());
             info.addDefaultKeypress ('l', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
             break;

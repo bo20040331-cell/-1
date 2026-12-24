@@ -20,10 +20,6 @@ struct AgentInfo
     juce::String status;
     bool connected = false;
 
-    /** One of the light instrument's players: they follow rules, no AI lives there. */
-    static constexpr const char* player = "player";
-    bool isPlayer() const { return ai == player; }
-
     bool operator== (const AgentInfo& o) const { return id == o.id && ai == o.ai && name == o.name && status == o.status && connected == o.connected; }
 };
 

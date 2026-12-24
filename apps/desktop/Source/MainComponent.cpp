@@ -62,6 +62,7 @@ void MainComponent::showLightView (bool visible)
 void MainComponent::setBodyState (ParticleOrb::State state, float level, double beat, bool playing, bool connected)
 {
     home.setState (state, connected);
+    lightView.setBrainConnected (connected);
     orb.setState (state);
     for (auto* o : { &orb, &home.getOrb() })
     {

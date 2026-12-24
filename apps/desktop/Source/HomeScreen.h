@@ -10,7 +10,7 @@
 namespace aurora::desktop
 {
 /** The first thing AURORA shows: the time, the orb and a dock with New, Open,
-    Continue, the light instrument and Settings, and a way back to the project
+    Continue, the improvisation studio and Settings, and a way back to the project
     that is already open. Only shows things and reports clicks. */
 class HomeScreen final : public juce::Component,
                          private juce::Timer

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../apps/desktop/Source/AgentPlanets.h"
 #include "../../apps/desktop/Source/HomeScreen.h"
+#include "../../apps/desktop/Source/LightView.h"
 #include "../../apps/desktop/Source/PlanetList.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -142,4 +143,35 @@ TEST_CASE ("Planets: a click on the globe reaches the planet, not its picture", 
     auto& planet = *sky.getPlanets().front();
     const auto globe = planet.getBounds().withTrimmedBottom (PlanetButton::labelHeight).getCentre();
     CHECK (sky.getComponentAt (globe) == &planet);
+}
+
+TEST_CASE ("Improvisation studio: the same planets as the start screen, none on another", "[ui][planets]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    auto instrument = std::make_unique<aurora::jam::LightInstrument>();
+    LightView studio (*instrument);
+    HomeScreen home;
+    for (const auto size : { juce::Point<int> (1456, 820), juce::Point<int> (1000, 640) })
+        for (const int count : { 0, 1, 2, 3, 5, 8 })
+        {
+            home.setSize (size.x, size.y);
+            studio.setSize (size.x, size.y);
+            std::vector<AgentInfo> agents { { "off", "cloud", "off", {}, false } };
+            for (int i = 0; i < count; ++i)
+                agents.push_back ({ "p" + juce::String (i), "app:" + juce::String (i), "AI", {}, true });
+            home.setAgents (agents);
+            studio.setAgents (agents);
+            INFO (size.x << " x " << size.y << ", " << count << " planets");
+            REQUIRE ((int) studio.getPlanets().size() == count);
+            CHECK (home.getPlanets().size() == studio.getPlanets().size());
+            int overlaps = 0;
+            const auto globe = [] (const juce::Component& c) { return c.getBounds().withTrimmedBottom (PlanetButton::labelHeight).reduced (6); };
+            for (size_t i = 0; i < studio.getPlanets().size(); ++i)
+            {
+                overlaps += globe (*studio.getPlanets()[i]).intersects (studio.getOrb().getBounds().reduced (studio.getOrb().getWidth() / 6));
+                for (size_t j = 0; j < i; ++j)
+                    overlaps += globe (*studio.getPlanets()[i]).intersects (globe (*studio.getPlanets()[j]));
+            }
+            CHECK (overlaps == 0);
+        }
 }

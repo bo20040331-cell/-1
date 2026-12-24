@@ -10,7 +10,7 @@ namespace
 {
     juce::String zh (const char* utf8) { return juce::String::fromUTF8 (utf8); }
 
-    constexpr const char* playerNames[] { "鼓手", "贝斯手", "钢琴手", "弦乐手" };
+    constexpr const char* playerNames[] { "鼓", "贝斯", "钢琴", "弦乐" };
     constexpr const char* playerIds[] { "player-drums", "player-bass", "player-piano", "player-strings" };
     constexpr const char* voiceNames[] { "人声", "小提琴", "贝斯" };
 
@@ -23,33 +23,17 @@ namespace
                                     : (t == 1 || t == 3 || t == 5 || t == 8 || t == 10);
         return juce::String ((flat ? flats : sharps)[t]) + zh (key.minor ? " 小调" : " 大调");
     }
-
-    AgentInfo playerInfo (size_t i, bool plays)
-    {
-        return { playerIds[i], AgentInfo::player, zh (playerNames[i]), zh (plays ? "点一下，先休息" : "休息中，点一下回来"), plays };
-    }
 }
 
 LightView::LightView (jam::LightInstrument& i) : instrument (i)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
-    setTitle (zh ("光琴"));
+    setTitle (zh ("即兴工作室"));
     orb.setInterceptsMouseClicks (false, false);
     addAndMakeVisible (orb);
-    for (size_t p = 0; p < planets.size(); ++p)
-    {
-        planets[p] = std::make_unique<PlanetButton> (playerInfo (p, true));
-        planets[p]->onClick = [this, p]
-        {
-            const bool plays = ! instrument.getPlayer ((jam::Player) p);
-            instrument.setPlayer ((jam::Player) p, plays);
-            planets[p]->setInfo (playerInfo (p, plays));
-            caption.setText (zh (playerNames[p]) + zh (plays ? "回来了。" : "先休息。"), juce::dontSendNotification);
-        };
-        addAndMakeVisible (*planets[p]);
+    for (size_t p = 0; p < colours.size(); ++p)
         colours[p] = ParticleOrb::Style::planet (PlanetButton::seedFor (playerIds[p])).high;
-    }
 
     const auto setUp = [this] (juce::Label& label, float size, juce::Colour colour)
     {
@@ -61,6 +45,10 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     };
     setUp (caption, 17.0f, theme::text);
     setUp (tempo, 14.0f, theme::dimText);
+    setUp (brainLine, 15.0f, theme::dimText);
+    setUp (youLine, 15.0f, theme::text);
+    youLine.setText (zh ("● 你"), juce::dontSendNotification);
+    setBrainConnected (false);
 
     lowerButton.setTitle (zh ("降半音"));
     higherButton.setTitle (zh ("升半音"));
@@ -87,15 +75,10 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
             h.guide.reset();
         showSettings();
     };
-    bandButton.onClick = [this]
-    {
-        if (instrument.getShown().playing)
-            instrument.stopBand();
-        else
-            instrument.startBand();
-    };
+    bandButton.setTooltip (zh ("照规则跟着你弹的伴奏，不是 AI"));
+    bandButton.onClick = [this] { showBandMenu(); };
     cameraButton.onClick = [this] { if (onCamera) onCamera(); };
-    midiButton.setTooltip (zh ("把团员弹的音送到别的乐器，例如 iPad 上的 GarageBand"));
+    midiButton.setTooltip (zh ("把伴奏弹的音送到别的乐器，例如 iPad 上的 GarageBand"));
     midiButton.onClick = [this] { showMidiMenu(); };
     closeButton.setButtonText (zh ("收起"));
     closeButton.setColour (juce::TextButton::buttonColourId, theme::wine);
@@ -156,7 +139,7 @@ void LightView::showMidiMenu()
     if (ports.isEmpty())
         menu.addItem (zh ("找不到 MIDI 输出。要连 iPad，先在电脑装网络 MIDI（见说明）"), false, false, [] {});
 
-    menu.addSectionHeader (zh ("谁的音送出去"));
+    menu.addSectionHeader (zh ("哪些音送出去"));
     for (size_t i = 0; i < jam::numPlayers; ++i)
     {
         const auto bit = 1u << i;
@@ -174,11 +157,77 @@ void LightView::showMidiMenu()
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton));
 }
 
-void LightView::settingsChanged()
+void LightView::showBandMenu()
 {
-    showSettings();
-    for (size_t p = 0; p < planets.size(); ++p)
-        planets[p]->setInfo (playerInfo (p, instrument.getPlayer ((jam::Player) p)));
+    juce::PopupMenu menu;
+    const bool playing = instrument.getShown().playing;
+    menu.addItem (zh (playing ? "停止伴奏" : "开始伴奏"), [this, playing] { playing ? instrument.stopBand() : instrument.startBand(); });
+    menu.addSeparator();
+    for (size_t i = 0; i < jam::numPlayers; ++i)
+        menu.addItem (zh (playerNames[i]), true, instrument.getPlayer ((jam::Player) i), [this, i]
+        {
+            instrument.setPlayer ((jam::Player) i, ! instrument.getPlayer ((jam::Player) i));
+        });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bandButton));
+}
+
+void LightView::settingsChanged() { showSettings(); }
+
+void LightView::setAgents (const std::vector<AgentInfo>& agents)
+{
+    std::vector<AgentInfo> here;
+    for (const auto& a : agents)
+        if (a.connected)
+            here.push_back (a);
+
+    bool same = here.size() == planets.size();
+    for (size_t i = 0; same && i < here.size(); ++i)
+        same = planets[i]->getInfo() == here[i];
+    if (same)
+        return;
+
+    planets.clear();
+    for (const auto& a : here)
+    {
+        planets.push_back (std::make_unique<PlanetButton> (a));
+        planets.back()->setReducedMotion (reducedMotion);
+        planets.back()->setInterceptsMouseClicks (false, false);   // the sky is for playing
+        addAndMakeVisible (*planets.back());
+    }
+    placePlanets();
+    light.toFront (false);
+}
+
+void LightView::setBrainConnected (bool connected)
+{
+    if (brainConnected == connected && brainLine.getText().isNotEmpty())
+        return;
+    brainConnected = connected;
+    orb.setAlpha (connected ? 1.0f : 0.5f);
+    brainLine.setText (zh (connected ? "● Aurora，已接上" : "○ Aurora，还没接上"), juce::dontSendNotification);
+    brainLine.setColour (juce::Label::textColourId, connected ? theme::wineSoft : theme::dimText);
+}
+
+/** Around Aurora in a half circle, open towards you; further ones in a wider one. */
+void LightView::placePlanets()
+{
+    if (sky.isEmpty())
+        return;
+    constexpr size_t perArc = 8;
+    const auto centre = orb.getBounds().getCentre().toFloat();
+    for (size_t i = 0; i < planets.size(); ++i)
+    {
+        const auto arc = i / perArc, count = juce::jmin (perArc, planets.size() - arc * perArc);
+        // From left to right over the top; two and three sit beside Aurora, not above.
+        const auto u = ((float) (i % perArc) + 0.5f) / (float) count;
+        const auto angle = juce::MathConstants<float>::pi * (count == 1 ? 0.05f : 1.12f - 1.24f * u);
+        const auto size = juce::jlimit (56, 150, juce::jmin (getWidth() / (count > 4 ? 14 : 9), sky.getHeight() / 4));
+        const auto reach = 1.0f - 0.32f * (float) arc / 3.0f;
+        const juce::Point<float> at { centre.x + std::cos (angle) * (float) getWidth() * 0.38f * reach,
+                                      centre.y - std::sin (angle) * (float) sky.getHeight() * 0.30f * reach };
+        planets[i]->setBounds (juce::Rectangle<int> (juce::jmax (104, size), size + PlanetButton::labelHeight)
+                                   .withCentre (at.toInt()).constrainedWithin (sky));
+    }
 }
 
 void LightView::setCameraOn (bool on)
@@ -188,6 +237,7 @@ void LightView::setCameraOn (bool on)
 
 void LightView::setReducedMotion (bool reduced)
 {
+    reducedMotion = reduced;
     orb.setReducedMotion (reduced);
     for (auto& p : planets)
         p->setReducedMotion (reduced);
@@ -202,10 +252,11 @@ void LightView::open (bool shouldBeOpen)
     lastSpeaker = jam::nobody;
     exchanges = instrument.getShown().exchange.count;
     instrument.setOpen (shouldBeOpen);
+    instrument.stopBand();   // the accompaniment only comes when asked
     setVisible (shouldBeOpen);
     if (shouldBeOpen)
     {
-        caption.setText (zh ("手张开就出声，越高音越高。你停下来，他们就接你的话。没开相机，用滑鼠按住拖也行。"), juce::dontSendNotification);
+        caption.setText (zh ("手张开就出声，越高音越高。没开相机，用滑鼠按住拖也行。"), juce::dontSendNotification);
         lastRefresh = 0.0;
         startTimerHz (60);
         if (isShowing())
@@ -263,7 +314,7 @@ void LightView::timerCallback() { refresh(); }
 juce::Point<float> LightView::placeOf (int whom) const
 {
     return whom < 0 ? juce::Point<float> ((float) getWidth() * 0.5f, (float) sky.getBottom() - 10.0f)
-                    : planets[(size_t) whom]->getBounds().toFloat().getCentre().translated (0.0f, -(float) PlanetButton::labelHeight * 0.5f);
+                    : juce::Point<float> ((float) bandButton.getBounds().getCentreX(), (float) sky.getY());
 }
 
 void LightView::addDot (int source, juce::Point<float> at, float loud, juce::Colour colour)
@@ -310,13 +361,9 @@ void LightView::refresh()
         const auto u = juce::jlimit (0.0f, 1.0f, ((float) shown.spokenNote - low) / 28.0f);
         const auto y = (float) sky.getBottom() - 6.0f - u * ((float) sky.getHeight() * 0.88f);
         speakerY = who == lastSpeaker ? speakerY + (y - speakerY) * (1.0f - std::exp (-dt / 0.05f)) : y;
-        const auto planet = placeOf (who);
-        const auto reach = (float) planets[(size_t) who]->getWidth() * 0.42f;
-        addDot (who, { planet.x + (planet.x < (float) getWidth() * 0.5f ? reach : -reach), speakerY }, 0.6f, colours[(size_t) who]);
+        addDot (who, { placeOf (who).x, speakerY }, 0.6f, colours[(size_t) who]);
     }
     lastSpeaker = who;
-    for (size_t p = 0; p < planets.size(); ++p)
-        planets[p]->setSounding ((int) p == who ? 1.0f : 0.0f);
 
     if (shown.exchange.count != exchanges)
     {
@@ -324,13 +371,13 @@ void LightView::refresh()
         const auto from = shown.exchange.from, to = shown.exchange.to;
         threads.push_back ({ from, to, time });
         if (to >= 0)
-            caption.setText (zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
+            caption.setText (zh ("伴奏的") + zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
                              juce::dontSendNotification);
     }
 
     orb.setState (shown.playing ? ParticleOrb::State::play : ParticleOrb::State::rest);
     orb.setBeat (shown.step / 4.0, shown.playing);
-    bandButton.setButtonText (zh (shown.playing ? "他们先停" : "他们开始"));
+    bandButton.setButtonText (zh (shown.playing ? "伴奏：开" : "伴奏：关"));
     tempo.setText (shown.playing ? zh ("每分钟 92 拍") : juce::String(), juce::dontSendNotification);
     if (hadLight || ! ribbon.empty() || ! threads.empty())
         light.repaint();
@@ -431,15 +478,13 @@ void LightView::resized()
     caption.setBounds (20, h - 56, w - 40, 30);
     sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (64);
 
-    // Everybody in a half circle around you.
     const auto big = juce::jlimit (90, 300, juce::jmin (w / 5, sky.getHeight() * 2 / 5));
     orb.setBounds (juce::Rectangle<int> (big * 6 / 5, big * 6 / 5).withCentre ({ w / 2, sky.getY() + sky.getHeight() * 42 / 100 }));
     tempo.setBounds (orb.getBounds().withY (orb.getBottom() + 2).withHeight (22).expanded (40, 0));
-    static constexpr float seats[][2] { { 0.12f, 0.62f }, { 0.27f, 0.22f }, { 0.73f, 0.22f }, { 0.88f, 0.62f } };
-    const auto size = juce::jlimit (80, 190, juce::jmin (w / 8, sky.getHeight() / 3));
-    for (size_t i = 0; i < planets.size(); ++i)
-        planets[i]->setBounds (juce::Rectangle<int> (juce::jmax (110, size), size + PlanetButton::labelHeight)
-                                   .withCentre ({ juce::roundToInt (seats[i][0] * (float) w), sky.getY() + juce::roundToInt (seats[i][1] * (float) sky.getHeight()) }));
+    brainLine.setBounds (tempo.getBounds().withSizeKeepingCentre (260, 24));
+    tempo.setBounds (tempo.getBounds().translated (0, 24));
+    youLine.setBounds (juce::Rectangle<int> (80, 24).withCentre ({ w / 2, sky.getBottom() - 14 }));
+    placePlanets();
     light.setBounds (getLocalBounds());
     light.toFront (false);
 }

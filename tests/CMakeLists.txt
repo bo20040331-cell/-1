@@ -74,6 +74,9 @@ if(AURORA_BUILD_APP)
         engine/PlanetTests.cpp
         ../apps/desktop/Source/AgentPlanets.cpp
         ../apps/desktop/Source/PlanetList.cpp
+        ../apps/desktop/Source/HomeScreen.cpp
+        ../apps/desktop/Source/LightView.cpp
+        ../apps/desktop/Source/MidiBandOutput.cpp
         ../apps/desktop/Source/ParticleOrb.cpp
         engine/EngineTestUtils.h)
 
@@ -84,6 +87,7 @@ if(AURORA_BUILD_APP)
         aurora::body_server
         aurora::mcp_bridge
         aurora::analysis
+        aurora::jam
         Catch2::Catch2)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)

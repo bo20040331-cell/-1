@@ -1452,6 +1452,9 @@ private:
                         clickOn (view.getLocalPoint (&home, home.getLightButton().getBounds().toFloat().getCentre()));
                         check (page.isOpen(), "the hand opens the light instrument");
                         check (view.getLightInstrument().isOpen(), "the instrument may sound");
+                        check (page.getPlanets().size() == home.getPlanets().size() && ! page.getPlanets().empty(),
+                               "the improvisation studio has the same planets as the start screen");
+                        check (! view.getLightInstrument().getShown().playing, "no accompaniment until the user asks");
                         const auto sing = [&] (float left, float right)
                         {
                             const std::array both { hand::samplePose (hand::SampleShape::open, 0.3f, left, seconds),
