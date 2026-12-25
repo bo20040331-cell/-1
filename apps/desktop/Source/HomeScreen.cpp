@@ -99,7 +99,7 @@ juce::String HomeScreen::greetingFor (int hour)
 HomeScreen::HomeScreen()
     : newButton (zh ("新建"), DockButton::Icon::add), openButton (zh ("打开"), DockButton::Icon::folder),
       recentButton (zh ("接着做"), DockButton::Icon::clock), lightButton (zh ("即兴工作室"), DockButton::Icon::note),
-      claudeButton (zh ("交给 Claude"), DockButton::Icon::spark), settingsButton (zh ("设置"), DockButton::Icon::sliders)
+      claudeButton (zh ("交给 Claude"), DockButton::Icon::spark), settingsButton (zh ("音讯设置"), DockButton::Icon::sliders)
 {
     setOpaque (true);
 

@@ -400,13 +400,33 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             Json tracks = Json::array();
             int number = 0;
 
-            for (const auto& track : session.getAudioTracks())
+            const auto allTracks = session.getAudioTracks();
+            const auto outputName = [&allTracks] (engine::TrackId id)
+            {
+                for (const auto& t : allTracks)
+                    if (id != 0 && t.trackId == id)
+                        return t.name;
+                return std::string ("Master");
+            };
+            const auto effectsOf = [&session] (engine::TrackId id)
+            {
+                Json effects = Json::array();
+                for (const auto& fx : session.getTrackEffects (id))
+                    effects.push_back ({ { "name", fx.name }, { "enabled", fx.enabled } });
+                return effects;
+            };
+
+            for (const auto& track : allTracks)
                 tracks.push_back ({ { "track", ++number },
                                     { "name", track.name },
                                     { "kind", track.instrument ? "instrument" : "audio" },
                                     { "instrument", track.instrumentPreset },
                                     { "muted", track.muted },
                                     { "solo", track.solo },
+                                    { "volume_db", roundToHundredths (track.volumeDb) },
+                                    { "pan", roundToHundredths (track.pan) },
+                                    { "output", outputName (track.output) },
+                                    { "effects", effectsOf (track.trackId) },
                                     { "audio_clips", audioClips[track.trackId] },
                                     { "midi_clips", midiClips[track.trackId] },
                                     { "written_until_beat", roundBeats (writtenUntil[track.trackId]) } });
@@ -425,6 +445,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                            { "name", clip.name } });
 
             answer = { { "name", settings.name },
+                       { "unsaved_changes", document.hasUnsavedChanges() },
+                       { "saved_before", document.getFolder().has_value() },
                        { "tempo_bpm", settings.tempoBpm },
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
@@ -790,8 +812,61 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
             if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
             answer = Json::array();
-            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", roundBeats (n.startBeat) }, { "project_beat", roundBeats (it->startBeat + n.startBeat) },
+            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", roundBeats (n.startBeat) }, { "project_beat", roundBeats (it->startBeat + n.startBeat - it->contentStartBeat) },
                                                                          { "length_beats", roundBeats (n.lengthBeats) }, { "velocity", n.velocity } });
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    //==============================================================================
+    // The whole band's notes at once, so an AI does not ask clip by clip.
+    {
+        Tool t;
+        t.spec.name = "get_notes";
+        t.spec.description = "Read the notes of all tracks (or one) between two project beats in one call: what everybody plays there. "
+                             "Each note is [pitch, project_beat, length_beats, velocity].";
+        t.spec.modifiesProject = false;
+        t.spec.parameters = { { "from_beat", ParameterType::number, "Project beat to start at (default 0)", false, 0.0, 1000000.0, {} },
+                              { "to_beat", ParameterType::number, "Project beat to stop before (default: 64 beats later)", false, 0.0, 1000000.0, {} },
+                              trackNumberParameter() };
+        t.read = [&session] (const Json& args, Json& answer)
+        {
+            constexpr int maxNotes = 2000;
+            const auto from = args.value ("from_beat", 0.0);
+            const auto to = args.value ("to_beat", from + 64.0);
+            if (! (to > from)) return Result::fail ("to_beat must be after from_beat");
+            const auto only = args.contains ("track") && ! args.at ("track").is_null() ? args.at ("track").get<int>() : 0;
+
+            std::map<int, Json> notes;
+            int count = 0;
+            bool cut = false;
+            for (const auto& clip : session.getMidiClips())
+            {
+                if (only != 0 && clip.trackIndex + 1 != only) continue;
+                for (const auto& n : clip.notes)
+                {
+                    // Only what is heard: the part of the content the clip plays.
+                    if (n.startBeat < clip.contentStartBeat || n.startBeat >= clip.contentEndBeat) continue;
+                    const auto beat = clip.startBeat + n.startBeat - clip.contentStartBeat;
+                    if (beat < from || beat >= to) continue;
+                    if (++count > maxNotes) { cut = true; break; }
+                    notes[clip.trackIndex].push_back (Json::array ({ n.pitch, roundBeats (beat), roundBeats (n.lengthBeats), n.velocity }));
+                }
+            }
+
+            Json list = Json::array();
+            const auto tracks = session.getAudioTracks();
+            for (auto& [index, values] : notes)
+                if (index >= 0 && index < static_cast<int> (tracks.size()))
+                {
+                    const auto& track = tracks[static_cast<std::size_t> (index)];
+                    std::sort (values.begin(), values.end(), [] (const Json& a, const Json& b) { return a[1].get<double>() < b[1].get<double>(); });
+                    list.push_back ({ { "track", index + 1 }, { "name", track.name }, { "instrument", track.instrumentPreset },
+                                      { "muted", track.muted }, { "notes", std::move (values) } });
+                }
+            answer = { { "from_beat", from }, { "to_beat", to }, { "tracks", std::move (list) } };
+            if (cut) answer["note"] = "Too many notes: only the first " + std::to_string (maxNotes) + " are here; ask for a shorter range";
             return Result::ok();
         };
         tools.push_back (std::move (t));

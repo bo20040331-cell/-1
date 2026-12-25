@@ -52,6 +52,7 @@ bool PianoRollNote::operator== (const PianoRollNote& o) const
 bool PianoRollContent::operator== (const PianoRollContent& o) const
 {
     return clipId == o.clipId && title == o.title && std::abs (beatsPerBar - o.beatsPerBar) < tolerance
+        && std::abs (songStartBeat - o.songStartBeat) < tolerance
         && std::abs (contentStartBeat - o.contentStartBeat) < tolerance
         && std::abs (contentEndBeat - o.contentEndBeat) < tolerance
         && notes == o.notes;
@@ -80,6 +81,17 @@ public:
             g.setColour (theme::text);
             g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
             g.drawText (juce::String (bar + 1), (int) x + 3, 0, 60, getHeight() - 4, juce::Justification::bottomLeft, false);
+
+            // The same place in the song, when the clip does not start at bar 1.
+            const auto inSong = c.songStartBeat + bar * perBar - c.contentStartBeat;
+            if (std::abs (c.songStartBeat - c.contentStartBeat) > tolerance && inSong > -tolerance && perBar * owner.pixelsPerBeat > 60.0)
+            {
+                g.setColour (theme::dimText);
+                g.setFont (juce::FontOptions (10.0f));
+                g.drawText (juce::String::fromUTF8 ("歌 ") + juce::String ((int) std::floor (inSong / perBar + tolerance) + 1),
+                            (int) x + 22, 0, 60, getHeight() - 5, juce::Justification::bottomLeft, false);
+                g.setFont (juce::FontOptions (12.0f));
+            }
         }
         // Quarter-beat ticks inside each bar.
         for (auto beat = std::floor (firstBeat); beat <= lastBeat; beat += 1.0)

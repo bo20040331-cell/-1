@@ -497,9 +497,12 @@ public:
             owner.setSelectedClipId (hitClip.clipId);
         }
 
+        juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
+        if (! extend && owner.onClipClicked) owner.onClipClicked (hitClip.clipId);
+        if (safeOwner == nullptr) return;
+
         if (hitTrackId != 0)
         {
-            juce::Component::SafePointer<ArrangeView> safeOwner (&owner);
             owner.selectedTrackId = hitTrackId;
             if (owner.onTrackSelected) owner.onTrackSelected (hitTrackId);
             if (safeOwner == nullptr) return;
@@ -950,7 +953,7 @@ private:
 ArrangeView::ArrangeView()
     : ruler (std::make_unique<Ruler> (*this)), lanes (std::make_unique<Lanes> (*this))
 {
-    for (auto* b : { &addTrackButton, &addInstrumentButton, &zoomOutButton, &zoomInButton })
+    for (auto* b : { &addTrackButton, &addInstrumentButton, &zoomOutButton, &zoomInButton, &fitButton })
     {
         setupButton (*b);
         addAndMakeVisible (*b);
@@ -964,6 +967,9 @@ ArrangeView::ArrangeView()
     addTrackButton.onClick = [this] { if (onAddTrack) onAddTrack(); };
     zoomOutButton.onClick = [this] { zoomOut(); };
     zoomInButton.onClick = [this] { zoomIn(); };
+    fitButton.setButtonText (juce::String::fromUTF8 ("全"));
+    fitButton.setTooltip (juce::String::fromUTF8 ("选了片段就放大到选取，没选就看整首"));
+    fitButton.onClick = [this] { zoomToSelection(); };
 
     headerArea.setInterceptsMouseClicks (false, true);
     addAndMakeVisible (headerArea);
@@ -1210,6 +1216,24 @@ void ArrangeView::zoomBy (double factor, int anchorX)
     setViewStart (anchorSeconds - x / pixelsPerSecond);
 }
 
+void ArrangeView::zoomToSelection()
+{
+    double from = 1.0e12, to = 0.0;
+    for (const auto& c : content.clips)
+        if (std::find (selectedClipIds.begin(), selectedClipIds.end(), c.clipId) != selectedClipIds.end())
+        {
+            from = std::min (from, c.startSeconds);
+            to = std::max (to, c.startSeconds + c.lengthSeconds);
+        }
+
+    if (to <= from || getLaneWidth() <= 0)
+        return zoomToFit();
+
+    const auto length = to - from;
+    pixelsPerSecond = juce::jlimit (minPixelsPerSecond, maxPixelsPerSecond, getLaneWidth() * 0.9 / length);
+    setViewStart (std::max (0.0, from - length * 0.05));
+}
+
 void ArrangeView::zoomToFit()
 {
     double end = 0.0;
@@ -1290,12 +1314,14 @@ void ArrangeView::resized()
         automationLane->setBounds (area.removeFromBottom (AutomationLane::preferredHeight));
     auto top = area.removeFromTop (rulerHeight);
     auto corner = top.removeFromLeft (headerWidth).reduced (6, 3);
-    addTrackButton.setBounds (corner.removeFromLeft (58));
-    corner.removeFromLeft (4);
-    addInstrumentButton.setBounds (corner.removeFromLeft (62));
-    zoomInButton.setBounds (corner.removeFromRight (26));
-    corner.removeFromRight (4);
-    zoomOutButton.setBounds (corner.removeFromRight (26));
+    addTrackButton.setBounds (corner.removeFromLeft (55));
+    corner.removeFromLeft (3);
+    addInstrumentButton.setBounds (corner.removeFromLeft (57));
+    for (auto* b : { &zoomInButton, &fitButton, &zoomOutButton })
+    {
+        b->setBounds (corner.removeFromRight (22));
+        corner.removeFromRight (3);
+    }
     ruler->setBounds (top.withTrimmedRight (scrollBarSize));
 
     hScroll.setBounds (area.removeFromBottom (scrollBarSize).withTrimmedLeft (headerWidth).withTrimmedRight (scrollBarSize));

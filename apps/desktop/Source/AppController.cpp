@@ -261,6 +261,15 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
     arrange.onCreateMidiClip = [this] (juce::uint64 track, double seconds) { (void) createMidiClip (track, seconds); };
     arrange.onOpenMidiClip = [this] (juce::uint64 clip) { openMidiClip (clip); };
+    arrange.onClipClicked = [this] (juce::uint64 clip)
+    {
+        // The piano roll shows what is selected, so nobody edits another clip by mistake.
+        if (clip == openMidiClipId || ! session.findMidiClip (clip))
+            return;
+        openMidiClipId = clip;
+        view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    };
+    arrange.onTrackSelected = [this] (juce::uint64 track) { view.getWorkspaces().getMixView().setHighlightedTrack (track); };
 
     auto& pianoRoll = view.getWorkspaces().getPianoRoll();
     pianoRoll.onAddNote = [this] (juce::uint64 clip, PianoRollNote n) { (void) addNote (clip, n); };
@@ -587,6 +596,7 @@ PianoRollContent AppController::makePianoRollContent() const
     const auto tracks = session.getAudioTracks();
     const auto trackName = clip->trackIndex < (int) tracks.size() ? tracks[(size_t) clip->trackIndex].name : std::string();
     content.title = juce::String::fromUTF8 (trackName.c_str()) + " - " + juce::String::fromUTF8 (clip->name.c_str());
+    content.songStartBeat = clip->startBeat;
     content.contentStartBeat = clip->contentStartBeat;
     content.contentEndBeat = clip->contentEndBeat;
     for (const auto& n : clip->notes)
@@ -763,7 +773,7 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 bool AppController::isLocalModelAvailable() const
 {
    #if AURORA_HAS_LOCAL_LLM
-    return localModelAllowed && agent::isLocalModelInstalled (agent::defaultLocalModel());
+    return localModelAllowed && (agent::findAssistantBrain().isValid() || agent::isLocalModelInstalled (agent::defaultLocalModel()));
    #else
     return false;
    #endif
@@ -795,7 +805,18 @@ void AppController::askLocalModel (const juce::String& request)
                                                : "The built-in rules don't know this one; asking the local model...", false);
 
     const auto text = request.toStdString();
-    const auto modelFile = agent::localModelFile (agent::defaultLocalModel());
+    // The project's own assistant first, else the general model.
+    const auto brain = agent::findAssistantBrain();
+    const auto modelFile = brain.isValid() ? brain.base : agent::localModelFile (agent::defaultLocalModel());
+    agent::LocalLlmPlanner::Options options;
+    if (brain.isValid())
+    {
+        options.contextTokens = 1536;
+        options.maxOutputTokens = 160;
+        options.adapterFile = std::filesystem::path (brain.adapter.getFullPathName().toWideCharPointer());
+        options.adapterPrompt = brain.systemPrompt;
+    }
+    const auto who = brain.isValid() ? brain.name : juce::String ("Local model");
     std::weak_ptr<bool> alive = aliveToken;
     auto* tools = &aiTools;
     auto* plannerSlot = &localPlanner;
@@ -812,7 +833,7 @@ void AppController::askLocalModel (const juce::String& request)
         if (*plannerSlot == nullptr)
         {
             std::unique_ptr<agent::LocalLlmPlanner> loaded;
-            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded);
+            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded, options);
             if (result.wasOk())
             {
                 *plannerSlot = std::shared_ptr<agent::LocalLlmPlanner> (std::move (loaded));
@@ -827,12 +848,12 @@ void AppController::askLocalModel (const juce::String& request)
         if (result.wasOk() && ! *cancelFlag)
             result = std::static_pointer_cast<agent::LocalLlmPlanner> (*plannerSlot)->makePlan (text, *tools, project, plan, cancelFlag.get());
 
-        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile]
+        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile, who, own = brain.isValid()]
         {
             if (alive.expired())
                 return;
 
-            if (loadFailed)
+            if (loadFailed && ! own)
             {
                 // A file that does not load is offered for download again.
                 agent::forgetLocalModel (modelFile);
@@ -852,19 +873,19 @@ void AppController::askLocalModel (const juce::String& request)
 
             if (r.failed())
             {
-                if (cloudSettings.isUsable())
+                if (! own && cloudSettings.isUsable())   // its own questions are for the user
                 {
                     (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
                                    "The local model could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
                     return;
                 }
 
-                p.showMessage ("Local model: " + juce::String::fromUTF8 (r.getError().c_str())
-                                   + (loadFailed ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                p.showMessage (who + ": " + juce::String::fromUTF8 (r.getError().c_str())
+                                   + (loadFailed && ! own ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
                 return;
             }
 
-            showAiPreview ("Local model");
+            showAiPreview (who);
         });
     });
    #else
@@ -882,6 +903,8 @@ void AppController::refreshLocalModelState()
 
     if (modelDownload != nullptr && modelDownload->isRunning())
         panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
+    else if (const auto brain = agent::findAssistantBrain(); brain.isValid())
+        panel.setLocalModelState (brain.name + juce::String::fromUTF8 ("：在这台电脑上，内建规则听不懂的时候由它来听。"), {});
     else if (isLocalModelInstalled (info))
         panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
                                   + "): used, on this computer, when the built-in rules don't understand.", {});
@@ -2914,7 +2937,7 @@ bool AppController::setDrummerSource (bool external)
     bodyAudio->drummer.setSource (external && possible ? body::Drummer::Source::externalBrain : body::Drummer::Source::fakeBrain);
     updateDrummerStrip();
     if (! possible)
-        view.getWorkspaces().getAIStudio().getDrummerStrip().setNotice (juce::String::fromUTF8 ("外部大脑还没连上，先用假大脑"));
+        view.getWorkspaces().getAIStudio().getDrummerStrip().setNotice (juce::String::fromUTF8 ("外部大脑还没连上，先用内建鼓手"));
     return possible;
 }
 
@@ -2931,7 +2954,7 @@ void AppController::updateDrummerStrip()
     if (const auto failovers = drummer.failoverCount(); failovers != shownFailovers)
     {
         shownFailovers = failovers;
-        strip.setNotice (juce::String::fromUTF8 ("外部大脑断了，已换成假大脑，鼓没有停"));
+        strip.setNotice (juce::String::fromUTF8 ("外部大脑断了，已换成内建鼓手，鼓没有停"));
     }
 }
 

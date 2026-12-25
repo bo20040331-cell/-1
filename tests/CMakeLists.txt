@@ -11,6 +11,7 @@ add_executable(aurora_tests
     agent/IntentParserTests.cpp
     agent/McpServerTests.cpp
     agent/LlmPromptTests.cpp
+    agent/AdapterAgentTests.cpp
     agent/CloudModelTests.cpp
     agent/HelpKnowledgeTests.cpp
     analysis/TestSignals.h

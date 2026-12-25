@@ -214,6 +214,15 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 已測：llama.cpp 編譯與連結、文法能被 llama.cpp 接受、聊天模板（用 llama.cpp 附的只有詞表的 Qwen2 檔）、缺檔／壞檔的錯誤、提示與解析。
 真模型的測試（`[.model]`，需設環境變數 `AURORA_TEST_LLM_MODEL=<gguf 路徑>`）預設隱藏。小模型對複雜句子可能產生不理想的計畫，這正是要使用者先看步驟再按 Apply 的原因。
 
+### 自己的小助手（底模 + LoRA）
+
+`AdapterAgent`（`core/agent`，純 C++）接的是專案自己練的小模型：一個開放底模加一個 LoRA。它回一個扁平 JSON：`{"action","params"}`、`{"action":"refuse","reason"}` 或 `{"action":"ask","question"}`。
+
+- **放哪裡**：`%APPDATA%\AURORA\Models\aurora-agent\`，或 AURORA 資料夾旁邊的 `Aurora小助手腦\`。裡面要有 `aurora-agent.json`（`name`、`base`、`adapter`、`system_prompt`，提示詞裡的 `{tracks}`、`{tempo}` 會換成現在的專案）和兩個 GGUF。找到就優先用它，沒有才用上面的一般模型。
+- **權重不在這個 repo**，AURORA 也不會下載或上傳它。
+- **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
+- 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。
+
 ## 雲端模型（M6e）
 
 **何時用**：規則聽不懂、而且本機模型沒裝或也做不出可用的計畫時，**只有在使用者自己打開「Cloud model」並貼上 Anthropic API key** 才會問雲端。

@@ -32,6 +32,7 @@ struct PianoRollContent
     juce::String title;                     ///< e.g. "Track 2 - MIDI"
     double contentStartBeat = 0.0;          ///< the part of the content the clip plays
     double contentEndBeat = 4.0;
+    double songStartBeat = 0.0;             ///< where the clip starts in the song
     double beatsPerBar = 4.0;               ///< quarter-note beats per bar (numerator * 4 / denominator)
     std::vector<PianoRollNote> notes;
 

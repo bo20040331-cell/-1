@@ -232,7 +232,7 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
             { "serverInfo", { { "name", "AURORA" }, { "version", version } } },
             { "instructions", "AURORA is a digital audio workstation. Call get_project first to see the tracks "
                               "(track numbers start at 1 at the top). To write music: add_track (instrument), set_instrument, write_midi_clip, then transport to play it. Name the track you play on with rename_track, so that everybody sees who plays there. "
-                              "To improvise along, let it play and keep writing ahead of playhead_beat (get_project). "
+                              "To improvise along, let it play and keep writing ahead of playhead_beat (get_project); get_notes hears everybody's last bars in one call. "
                               "light_instrument opens the improvisation studio and directs its rule-based accompaniment; studio_talk is the conversation there, with the user and the other AI apps. When the user says what should be better in AURORA itself, "
                               "keep it with write_down_feedback; do not claim it is fixed. "
                               "The user can let AI apps act by themselves; otherwise each change waits until they press Apply, and the tool answer arrives after that. "

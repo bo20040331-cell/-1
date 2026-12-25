@@ -124,6 +124,8 @@ public:
     std::function<void (juce::uint64 trackId, const juce::String& preset)> onSetInstrument;
     /** The "A" button of a track header: open the automation editor for that track (M4c). */
     std::function<void (juce::uint64 trackId)> onShowAutomation;
+    /** One click on a clip (without Shift/Ctrl): it is now the only one meant. */
+    std::function<void (juce::uint64 clipId)> onClipClicked;
     /** The user clicked the ruler or an empty part of a lane at this time. */
     std::function<void (double seconds)> onPositionClicked;
     /** A clip was dragged to another time and/or track. */
@@ -216,6 +218,9 @@ public:
     void zoomOut()                               { zoomBy (1.0 / 1.5, -1); }
     /** Shows the whole project. */
     void zoomToFit();
+    /** Shows the selected clips as large as they fit; the whole song if none is selected. */
+    void zoomToSelection();
+    juce::Button& getFitButton() noexcept          { return fitButton; }
 
     /** Lane x <-> project time, for the current zoom and scroll. */
     double xToSeconds (float x) const;
@@ -261,7 +266,7 @@ private:
     std::vector<juce::uint64> selectedClipIds;
     std::optional<juce::Point<int>> dropPoint;   ///< lanes position of a file drag in progress
 
-    juce::TextButton addTrackButton { "+ Audio" }, addInstrumentButton { "+ Synth" }, zoomOutButton { "-" }, zoomInButton { "+" };
+    juce::TextButton addTrackButton { "+ Audio" }, addInstrumentButton { "+ Synth" }, zoomOutButton { "-" }, zoomInButton { "+" }, fitButton;
     std::unique_ptr<Ruler> ruler;
     std::unique_ptr<Lanes> lanes;
     juce::Component headerArea;   // clips the headers

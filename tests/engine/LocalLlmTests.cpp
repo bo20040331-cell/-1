@@ -8,6 +8,7 @@
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/LocalLlmPlanner.h"
+#include "aurora/agent/LocalModelStore.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/TrackCommands.h"
 #include "EngineTestHost.h"
@@ -91,4 +92,55 @@ TEST_CASE ("Local model: a real model turns a sentence into a valid plan (only w
     REQUIRE (agentCore.prepare (plan, change).wasOk());
     REQUIRE (agentCore.approve (std::move (change)).succeeded);
     CHECK (p.session.getAudioTracks()[1].muted);
+}
+
+TEST_CASE ("Own assistant: base model and adapter work together (only with AURORA_TEST_AGENT_BRAIN)", "[engine][agent][llm][.model]")
+{
+    const char* folder = std::getenv ("AURORA_TEST_AGENT_BRAIN");
+    if (folder == nullptr || *folder == 0)
+        SKIP ("Set AURORA_TEST_AGENT_BRAIN to a folder with aurora-agent.json to run this test");
+
+    const auto brain = agent::readAssistantBrain (juce::File (juce::String::fromUTF8 (folder)));
+    REQUIRE (brain.isValid());
+
+    Project p;
+    for (const char* name : { "Bass", "Drums", "Piano", "Guitar" })
+    {
+        REQUIRE (p.document.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+        REQUIRE (p.document.execute (std::make_unique<engine::RenameTrackCommand> (p.session, p.session.getAudioTracks().back().trackId, name)).wasOk());
+    }
+
+    agent::LocalLlmPlanner::Options options;
+    options.contextTokens = 1536;
+    options.maxOutputTokens = 160;
+    options.adapterFile = brain.adapter.getFullPathName().toStdString();
+    options.adapterPrompt = brain.systemPrompt;
+    std::unique_ptr<agent::LocalLlmPlanner> planner;
+    REQUIRE (agent::LocalLlmPlanner::load (brain.base.getFullPathName().toStdString(), planner, options).wasOk());
+
+    agent::Agent agentCore (p.tools, p.document.getCommandBus());
+    const auto say = [&] (const char* words)
+    {
+        Json project;
+        REQUIRE (agentCore.read ("get_project", Json::object(), project).wasOk());
+        agent::Plan plan;
+        auto r = planner->makePlan (words, p.tools, project, plan);
+        agent::PendingChange change;
+        if (r.wasOk()) r = agentCore.prepare (plan, change);
+        if (r.wasOk()) CHECK (agentCore.approve (std::move (change)).succeeded);
+        WARN (words << " -> " << (r.wasOk() ? plan.toJson().dump() : r.getError()));
+        return r;
+    };
+
+    CHECK (say ("把鋼琴關聲音").wasOk());
+    CHECK (p.session.getAudioTracks()[2].muted);
+    CHECK (say ("貝斯小聲一點").wasOk());
+    CHECK (say ("貝斯再小聲一點").wasOk());
+    CHECK (p.session.getAudioTracks()[0].volumeDb < -5.0f);
+    CHECK (say ("吉他往左一點").wasOk());
+    CHECK (p.session.getAudioTracks()[3].pan < 0.0f);
+    CHECK (say ("把那個刪掉").failed());
+    CHECK (say ("鼓加殘響").failed());
+    CHECK (say ("幫我唱一首歌").failed());
+    CHECK (p.session.getAudioTracks().size() == 4);
 }

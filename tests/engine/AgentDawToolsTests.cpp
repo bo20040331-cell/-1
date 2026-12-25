@@ -80,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 29);
+    CHECK (specs.size() == 30);
 
     for (const auto* spec : specs)
     {
@@ -643,7 +643,7 @@ TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engi
     {
         INFO (spec->name);
         const bool always = spec->name == "export_wav" || spec->name == "new_project" || spec->name == "open_project" || spec->name == "save_project"
-                            || spec->name == "get_project" || spec->name == "get_clip_notes";
+                            || spec->name == "get_project" || spec->name == "get_clip_notes" || spec->name == "get_notes";
         CHECK (agent::mayRunUnasked (p.plan (spec->name, Json::object()), p.tools) == ! always);
     }
     CHECK_FALSE (agent::mayRunUnasked ({}, p.tools));
@@ -651,6 +651,44 @@ TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engi
     auto mixed = p.plan ("set_tempo", { { "bpm", 90 } });
     mixed.steps.push_back ({ "save_project", Json::object(), "" });
     CHECK_FALSE (agent::mayRunUnasked (mixed, p.tools));
+}
+
+TEST_CASE ("DAW tools: one call reads the mix and everybody's notes", "[engine][agent]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 8 }, { "length_beats", 8 }, { "notes", "62:4:1 60:1.5:1" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 2 }, { "start_beat", 0 }, { "length_beats", 4 }, { "notes", "40:0:2:90" } }));
+    REQUIRE (apply ("set_track_volume", { { "track", 2 }, { "db", -7.5 } }));
+    REQUIRE (apply ("set_track_pan", { { "track", 2 }, { "pan", 0.25 } }));
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["unsaved_changes"] == true);
+    CHECK (project["saved_before"] == false);
+    CHECK (project["tracks"][1]["volume_db"] == -7.5);
+    CHECK (project["tracks"][1]["pan"] == 0.25);
+    CHECK (project["tracks"][1]["output"] == "Master");
+    CHECK (project["tracks"][1]["effects"] == Json::array());
+
+    Json notes;
+    REQUIRE (p.agent.read ("get_notes", Json::object(), notes).wasOk());
+    REQUIRE (notes["tracks"].size() == 2);
+    CHECK (notes["tracks"][0]["notes"][0] == Json::array ({ 60, 9.5, 1.0, 100 }));   // in time order
+    CHECK (notes["tracks"][0]["notes"][1][0] == 62);
+    CHECK (notes["tracks"][1]["notes"].size() == 1);
+
+    REQUIRE (p.agent.read ("get_notes", { { "from_beat", 0 }, { "to_beat", 8 } }, notes).wasOk());
+    CHECK (notes["tracks"].size() == 1);
+    REQUIRE (p.agent.read ("get_notes", { { "track", 1 } }, notes).wasOk());
+    CHECK (notes["tracks"].size() == 1);
+    CHECK (p.agent.read ("get_notes", { { "from_beat", 8 }, { "to_beat", 8 } }, notes).failed());
 }
 
 TEST_CASE ("DAW tools: AIs that play along see the playhead, how far each track is written, and can name their track", "[engine][agent]")

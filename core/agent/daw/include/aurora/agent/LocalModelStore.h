@@ -27,6 +27,26 @@ struct LocalModelInfo
 /** Qwen2.5-1.5B-Instruct, Q4_K_M GGUF (Apache-2.0), from Qwen's own Hugging Face repository. */
 const LocalModelInfo& defaultLocalModel();
 
+/** The project's own small assistant (AdapterAgent.h): a folder holding
+    aurora-agent.json {"name", "base", "adapter", "system_prompt"} and the two
+    GGUF files it names. The user puts it there; AURORA never downloads or
+    uploads it, and it is not part of this repository. */
+struct AssistantBrain
+{
+    juce::String name;
+    juce::File base, adapter;
+    std::string systemPrompt;
+
+    bool isValid() const { return base.existsAsFile() && adapter.existsAsFile() && ! systemPrompt.empty(); }
+};
+
+/** Reads one folder; invalid if the file or one of the models is missing. */
+AssistantBrain readAssistantBrain (const juce::File& folder);
+
+/** Looks in localModelFolder()/aurora-agent, then for "Aurora小助手腦" next to
+    the program's folder. */
+AssistantBrain findAssistantBrain();
+
 /** <user app data>/AURORA/Models */
 juce::File localModelFolder();
 

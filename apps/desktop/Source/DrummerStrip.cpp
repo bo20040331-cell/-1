@@ -22,7 +22,7 @@ DrummerStrip::DrummerStrip()
             onEnabled (toggle.getToggleState());
     };
 
-    source.addItem (text ("假大脑（内建）"), fakeId);
+    source.addItem (text ("内建鼓手"), fakeId);
     source.addItem (text ("外部大脑"), externalId);
     source.setSelectedId (fakeId, juce::dontSendNotification);
     source.onChange = [this]
@@ -32,7 +32,7 @@ DrummerStrip::DrummerStrip()
             onSourceChosen (source.getSelectedId() == externalId);
     };
 
-    backButton.setButtonText (text ("切回假大脑"));
+    backButton.setButtonText (text ("切回内建鼓手"));
     backButton.setColour (juce::TextButton::buttonColourId, theme::wine);
     backButton.onClick = [this]
     {

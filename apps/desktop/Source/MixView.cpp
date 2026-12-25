@@ -269,6 +269,15 @@ public:
             g.fillRect (getLocalBounds().removeFromBottom (4));
         }
 
+        // The track selected in the arrangement: same colour, so the eye finds it.
+        if (! master && owner.highlightedTrack == strip.trackId)
+        {
+            const auto colour = theme::trackColour (strip.trackId);
+            g.fillAll (colour.withAlpha (0.14f));
+            g.setColour (colour);
+            g.drawRect (getLocalBounds(), 2);
+        }
+
         g.setColour (strip.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText (strip.name, nameArea, juce::Justification::centred, true);
@@ -640,6 +649,24 @@ const MixContent::Strip::Effect* MixView::findSelectedEffect (juce::String* trac
                     return &fx;
                 }
     return nullptr;
+}
+
+void MixView::setHighlightedTrack (juce::uint64 trackId)
+{
+    if (highlightedTrack == trackId)
+        return;
+    highlightedTrack = trackId;
+    for (size_t i = 0; i < strips.size() && i < content.strips.size(); ++i)
+    {
+        strips[i]->repaint();
+        if (content.strips[i].trackId == trackId && trackId != 0)
+        {
+            const auto x = viewport.getViewPositionX();
+            const auto box = strips[i]->getBounds();
+            if (box.getX() < x || box.getRight() > x + viewport.getViewWidth())
+                viewport.setViewPosition (std::max (0, box.getCentreX() - viewport.getViewWidth() / 2), 0);
+        }
+    }
 }
 
 void MixView::selectEffect (juce::uint64 trackId, juce::uint64 effectId)

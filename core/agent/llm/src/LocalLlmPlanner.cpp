@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/LocalLlmPlanner.h"
 
+#include "aurora/agent/AdapterAgent.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 
 #include <llama.h>
@@ -39,6 +40,7 @@ struct LocalLlmPlanner::Impl
     Options options;
     std::unique_ptr<llama_model, ModelDeleter> model;
     const llama_vocab* vocab = nullptr;
+    llama_adapter_lora* adapter = nullptr;   // freed with the model
 
     Result tokenize (const std::string& text, std::vector<llama_token>& tokens) const
     {
@@ -81,6 +83,13 @@ Result LocalLlmPlanner::load (const std::filesystem::path& file, std::unique_ptr
         return Result::fail ("The local model file could not be loaded (damaged or not a GGUF model)");
 
     std::unique_ptr<LocalLlmPlanner> planner (new LocalLlmPlanner());
+    if (! options.adapterFile.empty())
+    {
+        const auto adapterPath = options.adapterFile.u8string();
+        planner->impl->adapter = llama_adapter_lora_init (model.get(), reinterpret_cast<const char*> (adapterPath.c_str()));
+        if (planner->impl->adapter == nullptr)
+            return Result::fail ("The assistant's adapter does not fit its model");
+    }
     planner->impl->options = options;
     planner->impl->vocab = llama_model_get_vocab (model.get());
     planner->impl->model = std::move (model);
@@ -129,8 +138,12 @@ Result LocalLlmPlanner::makePlan (const std::string& request, const ToolRegistry
     if (m.options.vocabOnly)
         return Result::fail ("This model was loaded without weights");
 
+    const bool adapted = m.adapter != nullptr;
     std::string prompt;
-    if (auto r = formatPrompt (request, tools, project, prompt); r.failed())
+    if (adapted)   // ChatML with the thinking part already closed, as it was trained
+        prompt = "<|im_start|>system\n" + adapter::fillSystemPrompt (m.options.adapterPrompt, project)
+               + "<|im_end|>\n<|im_start|>user\n" + request + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+    else if (auto r = formatPrompt (request, tools, project, prompt); r.failed())
         return r;
 
     std::vector<llama_token> tokens;
@@ -152,7 +165,14 @@ Result LocalLlmPlanner::makePlan (const std::string& request, const ToolRegistry
     if (context == nullptr)
         return Result::fail ("Not enough memory to run the local model");
 
-    const auto grammar = llm::buildPlanGrammar (tools);
+    if (adapted)
+    {
+        float scale = 1.0f;
+        if (llama_set_adapters_lora (context.get(), &m.adapter, 1, &scale) != 0)
+            return Result::fail ("The assistant's adapter could not be used");
+    }
+
+    const auto grammar = adapted ? adapter::buildGrammar() : llm::buildPlanGrammar (tools);
     std::unique_ptr<llama_sampler, SamplerDeleter> sampler (llama_sampler_chain_init (llama_sampler_chain_default_params()));
     auto* grammarSampler = llama_sampler_init_grammar (m.vocab, grammar.c_str(), "root");
     if (grammarSampler == nullptr)
@@ -195,7 +215,8 @@ Result LocalLlmPlanner::makePlan (const std::string& request, const ToolRegistry
         setTokens (&token, 1, position++);
     }
 
-    return llm::parsePlanOutput (answer, request, out);
+    return adapted ? adapter::toPlan (answer, request, tools, project, out)
+                   : llm::parsePlanOutput (answer, request, out);
 }
 
 } // namespace aurora::agent
