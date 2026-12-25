@@ -87,7 +87,7 @@ TEST_CASE ("Own assistant: the named track wins over the model's number", "[agen
     REQUIRE (ask (R"({"action": "set_track_pan", "params": {"track": 3, "pan": -20}})", "吉他往左一點", plan).wasOk());
     CHECK (plan.steps[0].arguments.at ("track") == 4);
     CHECK (std::abs (plan.steps[0].arguments.at ("pan").get<double>() + 0.2) < 1.0e-9);
-    CHECK (plan.steps[0].explanation.find ("第 4 轨") != std::string::npos);
+    CHECK (plan.steps[0].explanation == "第 4 轨 吉他，照你说的名字，pan -0.2");
 
     CHECK (arguments (R"({"action": "delete_track", "params": {"track": 1}})", "把第二軌刪掉").at ("track") == 2);
     CHECK (arguments (R"({"action": "delete_track", "params": {"track": 2}})", "delete track 2").at ("track") == 2);

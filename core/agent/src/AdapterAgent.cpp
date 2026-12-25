@@ -245,6 +245,7 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
 
     // Which track? The user's words decide, not the model's guess.
     int track = 0;
+    std::string corrected;
     if (takes ("track") && action != "move_clip")
     {
         const auto named = namedTracks (request, project);
@@ -255,7 +256,7 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
         track = named.front();
         args["track"] = track;
         if (const auto guessed = numberParam (params, { "track" }); guessed && static_cast<int> (*guessed) != track)
-            step.explanation = "照你说的名字，用第 " + std::to_string (track) + " 轨";
+            corrected = "，照你说的名字";
     }
 
     const bool exact = saysHowMuch (request);
@@ -316,6 +317,16 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
     for (const auto& p : spec->parameters)
         if (p.required && ! args.contains (p.name))
             return Result::fail ("这句还少了东西，我做不了。说得再清楚一点？");
+
+    // The preview says which track and what value, so a mistake can be seen before Apply.
+    if (track > 0)
+        step.explanation = "第 " + std::to_string (track) + " 轨 " + trackName (currentTrack (project, track)) + corrected;
+    for (const auto& [key, value] : args.items())
+        if (key != "track")
+        {
+            const auto text = value.is_string() ? value.get<std::string>() : value.is_number() ? number (value.get<double>()) : value.dump();
+            step.explanation += (step.explanation.empty() ? "" : "，") + key + " " + text;
+        }
 
     Plan plan;
     plan.request = request;

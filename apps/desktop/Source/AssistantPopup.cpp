@@ -86,7 +86,11 @@ void AssistantPopup::refresh()
         text = from.isNotEmpty() ? from + zh (" 想这样做：") : zh ("我打算这样做：");
         int number = 0;
         for (const auto& step : panel.getPreview().steps)
+        {
             text << "\n" << ++number << ". " << step.text;
+            if (step.explanation.isNotEmpty())
+                text << zh ("（") << step.explanation << zh ("）");
+        }
         text << zh ("\n要套用吗？");
     }
     else

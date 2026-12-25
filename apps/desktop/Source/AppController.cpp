@@ -533,6 +533,8 @@ void AppController::refreshViews()
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
     view.getWorkspaces().getArrangeView().setAutomationContent (makeAutomationContent());
+    if (! session.getAudioTracks().empty())
+        view.getHomeScreen().setCanResume (true);   // e.g. an AI wrote something while the start screen was open
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
