@@ -276,7 +276,9 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
     {
         const auto pan = numberParam (params, { "pan" });
         if (! pan) return Result::fail ("要往左还是往右？");
-        const auto wanted = *pan / 100.0;   // the model speaks -100..100
+        auto wanted = *pan / 100.0;   // the model speaks -100..100
+        if (has (request, "最") && wanted != 0.0)   // "all the way": it sometimes says only a bit
+            wanted = wanted < 0.0 ? -1.0 : 1.0;
         args["pan"] = std::clamp (exact ? wanted : currentTrack (project, track).value ("pan", 0.0) + wanted, -1.0, 1.0);
     }
     else if (action == "set_track_mute" || action == "set_track_solo")

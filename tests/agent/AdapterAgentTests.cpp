@@ -99,6 +99,7 @@ TEST_CASE ("Own assistant: a bit quieter starts from the level now", "[agent][ad
     CHECK (arguments (R"({"action": "set_track_volume", "params": {"track": 1, "volume_db": -3}})", "把貝斯小聲一點").at ("db") == -9.0);
     CHECK (arguments (R"({"action": "set_track_volume", "params": {"track": 1, "volume_db": -3}})", "貝斯調到 -3 dB").at ("db") == -3.0);
     CHECK (arguments (R"({"action": "set_track_pan", "params": {"track": 1, "pan": 100}})", "貝斯移到最右邊").at ("pan") == 1.0);
+    CHECK (arguments (R"({"action": "set_track_pan", "params": {"track": 1, "pan": 20}})", "把貝斯弄到最右邊去啦").at ("pan") == 1.0);
     CHECK (arguments (R"({"action": "set_master_volume", "params": {"volume_db": 3}})", "調大聲") == Json { { "change_db", 3 } });
     CHECK (arguments (R"({"action": "set_tempo", "params": {"bpm": 110}})", "速度快一點") == Json { { "change_bpm", 5 } });
     CHECK (arguments (R"({"action": "set_tempo", "params": {"bpm": 95}})", "速度改 95") == Json { { "bpm", 95 } });
