@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "BandCaller.h"
 
+#include <algorithm>
+#include <string>
+
 #if JUCE_WINDOWS
  #define WIN32_LEAN_AND_MEAN
  #define NOMINMAX
@@ -47,7 +50,7 @@ public:
         info.hStdInput = in;
         info.hStdOutput = info.hStdError = out;
         PROCESS_INFORMATION started {};
-        auto line = utf8 (agent::windowsCommandLine (file.getFullPathName().toStdString(), arguments)).toStdWString();
+        std::wstring line = utf8 (agent::windowsCommandLine (file.getFullPathName().toStdString(), arguments)).toWideCharPointer();
         // Suspended until it is in the job, so that nothing it starts can stay behind.
         const auto ok = CreateProcessW (file.getFullPathName().toWideCharPointer(), line.data(), nullptr, nullptr, TRUE,
                                         CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
