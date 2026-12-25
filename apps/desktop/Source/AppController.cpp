@@ -3222,6 +3222,8 @@ namespace
             return zh ("在听大家说");
         if (a.secondsAgo < 20.0)
             return zh (a.tool.empty() ? "刚进来" : a.tool.starts_with ("get_") ? "在看谱" : "在动手");
+        if (a.tool.empty())
+            return juce::String::fromUTF8 ("进来了，还没动");   // it never asked for anything: no time to show
         const auto minutes = static_cast<int> (a.secondsAgo / 60.0);
         return minutes < 1 ? zh ("在想") : zh ("闲着 ") + juce::String (minutes) + zh (" 分钟");
     }
