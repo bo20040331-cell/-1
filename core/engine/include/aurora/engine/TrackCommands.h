@@ -119,6 +119,24 @@ private:
     bool wasOn = false;
 };
 
+/** Gives a track another name. Command name: "rename_track". */
+class RenameTrackCommand final : public commands::Command
+{
+public:
+    RenameTrackCommand (EditSession&, TrackId, std::string name);
+
+    std::string getName() const override   { return "rename_track"; }
+    std::string getDescription() const override;
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    std::string name, before;
+};
+
 /** Changes a MIDI track's built-in instrument. Command name: "set_instrument".
     Undo restores the whole prior track snapshot, including the exact plug-in
     state, MIDI clips and track parameters. */

@@ -27,12 +27,15 @@ public:
     static constexpr std::size_t maxMessages = 200, maxBytes = 2000;
     /** AIs may answer each other this often before the user has to say something:
         otherwise two of them could go on for ever, at the user's expense. */
-    static constexpr int maxWithoutUser = 20;
+    static constexpr int maxWithoutUser = 40;
 
     /** @return false if the text is empty, or too long */
     bool sayAsUser (const std::string& text);
     /** @return an empty string, or why it was not said */
     std::string sayAsAi (const std::string& name, const std::string& text);
+
+    /** How often the AIs may still say something before the user has to. */
+    int getRemaining() const noexcept                           { return maxWithoutUser - sinceUser; }
 
     const std::deque<Message>& getMessages() const noexcept     { return messages; }
     std::uint64_t getLastNumber() const noexcept                { return last; }

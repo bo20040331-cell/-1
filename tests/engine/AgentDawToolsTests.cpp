@@ -80,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 28);
+    CHECK (specs.size() == 29);
 
     for (const auto* spec : specs)
     {
@@ -651,4 +651,38 @@ TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engi
     auto mixed = p.plan ("set_tempo", { { "bpm", 90 } });
     mixed.steps.push_back ({ "save_project", Json::object(), "" });
     CHECK_FALSE (agent::mayRunUnasked (mixed, p.tools));
+}
+
+TEST_CASE ("DAW tools: AIs that play along see the playhead, how far each track is written, and can name their track", "[engine][agent]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 224 }, { "length_beats", 32 }, { "notes", "60:1.5:1" } }));
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["playing"] == false);
+    CHECK (project["playhead_beat"] == 0.0);
+    CHECK (project["tracks"][0]["written_until_beat"] == 256.0);
+    CHECK (project["midi_clips"][0]["start_beat"] == 224.0);
+    CHECK (project["midi_clips"][0]["length_beats"] == 32.0);
+
+    Json notes;
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", project["midi_clips"][0]["clip_id"] } }, notes).wasOk());
+    CHECK (notes[0]["start_beat"] == 1.5);
+    CHECK (notes[0]["project_beat"] == 225.5);
+
+    const auto before = p.session.getAudioTracks()[0].name;
+    REQUIRE (apply ("rename_track", { { "track", 1 }, { "name", " GPT 貝斯 " } }));
+    CHECK (p.session.getAudioTracks()[0].name == "GPT 貝斯");
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].name == before);
+    CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", "  " } }));
+    CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", std::string (61, 'x') } }));
+    CHECK_FALSE (apply ("rename_track", { { "track", 9 }, { "name", "x" } }));
 }

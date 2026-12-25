@@ -511,3 +511,43 @@ TEST_CASE ("MCP: AIs in the studio cannot go on for ever without the user", "[ag
         CHECK (f.server.getRoom().sayAsUser ("x"));
     CHECK (f.server.getRoom().getMessages().size() == agent::StudioRoom::maxMessages);
 }
+
+TEST_CASE ("MCP: everybody can see what an AI app is doing", "[agent][mcp][studio]")
+{
+    Fixture f;
+    f.server.tick (100.0);
+    CHECK (f.server.getActivities().empty());
+
+    f.send (f.call (1, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    auto a = f.server.getActivities().begin()->second;
+    CHECK (a.listening);
+    CHECK (a.tool == "studio_talk");
+
+    // Numbers come from the client: only sensible ones count.
+    f.send (f.call (2, "write_midi_clip", { { "track", 3 }, { "start_beat", 96 }, { "length_beats", 32 } }), 2);
+    f.server.tick (107.0);
+    a = f.server.getActivities().begin()->second;
+    CHECK (a.tool == "write_midi_clip");
+    CHECK (a.track == 3);
+    CHECK (a.untilBeat == 128.0);
+    CHECK (a.secondsAgo == 7.0);
+    f.send (f.call (3, "write_midi_clip", { { "track", "x" }, { "start_beat", nullptr } }), 2);
+    CHECK (f.server.getActivities().begin()->second.track == 0);
+
+    f.server.closeSession (1);
+    f.server.closeSession (2);
+    CHECK (f.server.getActivities().empty());
+}
+
+TEST_CASE ("MCP: the AIs hear in time that the user has to speak", "[agent][mcp][studio]")
+{
+    Fixture f;
+    for (int i = 0; i < agent::StudioRoom::maxWithoutUser - 6; ++i)
+        f.send (f.call (i, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastText().find ("AURORA") == std::string::npos);
+    f.send (f.call (80, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastText().find ("5 more things") != std::string::npos);
+    CHECK (f.server.getRoom().getRemaining() == 5);
+    CHECK (f.server.getRoom().sayAsUser ("go on"));
+    CHECK (f.server.getRoom().getRemaining() == agent::StudioRoom::maxWithoutUser);
+}

@@ -231,7 +231,8 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
             { "capabilities", { { "tools", { { "listChanged", false } } } } },
             { "serverInfo", { { "name", "AURORA" }, { "version", version } } },
             { "instructions", "AURORA is a digital audio workstation. Call get_project first to see the tracks "
-                              "(track numbers start at 1 at the top). To write music: add_track (instrument), set_instrument, write_midi_clip, then transport to play it. "
+                              "(track numbers start at 1 at the top). To write music: add_track (instrument), set_instrument, write_midi_clip, then transport to play it. Name the track you play on with rename_track, so that everybody sees who plays there. "
+                              "To improvise along, let it play and keep writing ahead of playhead_beat (get_project). "
                               "light_instrument opens the improvisation studio and directs its rule-based accompaniment; studio_talk is the conversation there, with the user and the other AI apps. When the user says what should be better in AURORA itself, "
                               "keep it with write_down_feedback; do not claim it is fixed. "
                               "The user can let AI apps act by themselves; otherwise each change waits until they press Apply, and the tool answer arrives after that. "
@@ -295,6 +296,7 @@ void McpServer::closeSession (std::uint64_t session)
 {
     clients.erase (session);
     heard.erase (session);
+    lastCalls.erase (session);
     std::erase_if (listeners, [&] (const Listener& l) { return l.session == session; });
 
     std::vector<std::uint64_t> tickets;
@@ -326,6 +328,20 @@ void McpServer::callTool (const Json& id, const Json& params, const Reply& reply
     {
         reply (errorReply (id, errors::invalidParams, "arguments must be an object"));
         return;
+    }
+
+    {
+        LastCall call { name, 0, 0.0, time };
+        const auto number = [&arguments] (const char* key)
+        {
+            const auto it = arguments.find (key);
+            return it != arguments.end() && it->is_number() ? it->get<double>() : 0.0;
+        };
+        if (const auto track = number ("track"); track >= 1.0 && track <= 10000.0)
+            call.track = static_cast<int> (track);
+        if (name == "write_midi_clip")
+            call.untilBeat = number ("start_beat") + number ("length_beats");
+        lastCalls[session] = std::move (call);
     }
 
     if (name == talkTool)
@@ -403,6 +419,24 @@ std::string McpServer::getClientName (std::uint64_t session) const
     return it != clients.end() ? it->second : unnamedClient;
 }
 
+std::map<std::string, McpServer::Activity> McpServer::getActivities() const
+{
+    std::map<std::string, Activity> all;
+    for (const auto& [session, name] : clients)
+    {
+        Activity a;
+        a.secondsAgo = time;
+        if (const auto it = lastCalls.find (session); it != lastCalls.end())
+            a = { it->second.tool, it->second.track, it->second.untilBeat, std::max (0.0, time - it->second.at), false, false };
+        a.listening = std::any_of (listeners.begin(), listeners.end(), [s = session] (const Listener& l) { return l.session == s; });
+        a.waitsForUser = std::any_of (waiting->begin(), waiting->end(), [s = session] (const auto& w) { return w.second.session == s && ! w.second.cancelled; });
+
+        if (const auto known = all.find (name); known == all.end() || a.secondsAgo <= known->second.secondsAgo)
+            all[name] = std::move (a);
+    }
+    return all;
+}
+
 /** What the others said since this session last got something; it counts as heard now. */
 Json McpServer::unheard (std::uint64_t session)
 {
@@ -440,6 +474,10 @@ void McpServer::talk (const Json& id, const Json& arguments, const Reply& reply,
         }
         for (auto& m : unheard (session))   // somebody answered at once
             messages.push_back (m);
+        if (const auto left = room.getRemaining(); left <= 5)
+            messages.push_back ({ { "from", "AURORA" }, { "from_user", false },
+                                  { "text", left > 0 ? "The AIs can say " + std::to_string (left) + " more things, then the user has to speak"
+                                                     : "That was the last one until the user speaks" } });
     }
 
     if (messages.empty() && wait > 0)

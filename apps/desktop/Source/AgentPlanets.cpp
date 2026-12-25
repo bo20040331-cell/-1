@@ -71,9 +71,10 @@ void PlanetButton::paintButton (juce::Graphics& g, bool highlighted, bool)
     g.setFont (juce::FontOptions (14.0f));
     g.drawText (info.name, label.withHeight (20), juce::Justification::centred, true);
     g.setColour (theme::dimText);
-    g.setFont (juce::FontOptions (12.0f));
-    g.drawText (juce::String::fromUTF8 (info.connected ? "已接上" : info.ai.isEmpty() ? "空的，放一个 AI" : "还没接上"), label.withTrimmedTop (20).withHeight (16),
-                juce::Justification::centred, true);
+    g.setFont (juce::FontOptions (13.0f));
+    g.drawFittedText (info.doing.isNotEmpty() ? info.doing
+                                              : juce::String::fromUTF8 (info.connected ? "已接上" : info.ai.isEmpty() ? "空的，放一个 AI" : "还没接上"),
+                      label.withTrimmedTop (20).withHeight (16), juce::Justification::centred, 1, 0.7f);
 }
 
 //==============================================================================

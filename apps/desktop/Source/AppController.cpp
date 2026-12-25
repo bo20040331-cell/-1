@@ -359,6 +359,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     {
         view.getLightView().addMessage (juce::String::fromUTF8 (m.from.c_str()), juce::String::fromUTF8 (m.text.c_str()), m.byUser);
         mcpServer->answerListeners();
+        if (! m.byUser && mcpServer->getRoom().getRemaining() == 0)
+            view.showStatusMessage (juce::String::fromUTF8 ("AI 们聊很多了，先停一下：你说一句，他们就能继续"));
     };
     view.getLightView().onSay = [this] (const juce::String& text) { return mcpServer->getRoom().sayAsUser (text.toStdString()); };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
@@ -3072,8 +3074,45 @@ void AppController::offerRecovery()
     }));
 }
 
+/** The playhead only moves while the sound device asks for sound. If a device
+    hangs (a remote-desktop speaker whose connection went away), open it again
+    and go on; if that does not help, say so instead of standing still. */
+void AppController::watchSoundDevice()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto position = session.getPositionSeconds();
+    if (! session.isPlaying() || session.isRecording() || ! juce::approximatelyEqual (position, watchedPosition))
+    {
+        if (session.isPlaying() && ! juce::approximatelyEqual (position, watchedPosition))
+            soundRestarts = 0;
+        watchedPosition = position;
+        watchedSinceMs = now;
+        return;
+    }
+    if (now - watchedSinceMs < 2000)
+        return;
+    watchedSinceMs = now;
+
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    if (soundRestarts >= 1)
+    {
+        session.stop();
+        soundRestarts = 0;
+        view.showStatusMessage (zh ("声音设备没有反应，放不出来。请到 File → Audio Settings 换一个输出"), true);
+        return;
+    }
+    ++soundRestarts;
+    auto& devices = session.getEngineHost().getAudioDeviceManager();
+    devices.closeAudioDevice();
+    devices.restartLastAudioDevice();
+    if (! session.isPlaying())
+        session.play();
+    view.showStatusMessage (zh ("声音设备卡住了，已经重新打开"));
+}
+
 void AppController::updateTransport()
 {
+    watchSoundDevice();
     // Stop by itself at the end of the last clip, so playback does not run on in silence.
     if (session.stopIfPastEnd())
         view.showStatusMessage ("Reached the end");
@@ -3088,6 +3127,35 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     // Audio device changed (Audio Settings, unplugged headphones, ...).
     view.setBuildStatus (describeStatus (session.getEngineHost()));
+}
+
+namespace
+{
+    /** AI apps introduce themselves with technical names; people know them by these. */
+    juce::String appName (const juce::String& client)
+    {
+        if (client.startsWithIgnoreCase ("codex") || client.startsWithIgnoreCase ("chatgpt"))   return "GPT";
+        if (client.startsWithIgnoreCase ("antigravity") || client.startsWithIgnoreCase ("gemini"))   return "Gemini";
+        if (client.startsWithIgnoreCase ("claude"))   return "Claude";
+        return client;
+    }
+
+    /** What an AI app is doing, short enough for its planet. */
+    juce::String describeActivity (const agent::McpServer::Activity& a)
+    {
+        const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+        if (a.waitsForUser)
+            return zh ("等你按 Apply");
+        if (a.tool == "write_midi_clip" && a.secondsAgo < 20.0)
+            return (a.track > 0 ? zh ("第 ") + juce::String (a.track) + zh (" 轨") : juce::String())
+                 + zh ("写到 ") + juce::String (juce::roundToInt (a.untilBeat)) + zh (" 拍");
+        if (a.listening || (a.tool == "studio_talk" && a.secondsAgo < 5.0))   // it asks again and again
+            return zh ("在听大家说");
+        if (a.secondsAgo < 20.0)
+            return zh (a.tool.empty() ? "刚进来" : a.tool.starts_with ("get_") ? "在看谱" : "在动手");
+        const auto minutes = static_cast<int> (a.secondsAgo / 60.0);
+        return minutes < 1 ? zh ("在想") : zh ("闲着 ") + juce::String (minutes) + zh (" 分钟");
+    }
 }
 
 void AppController::refreshAgents()
@@ -3110,6 +3178,7 @@ void AppController::refreshAgents()
 
     if (planets.settle (connected))
         savePlanets();
+    const auto activities = isMcpEnabled() ? mcpServer->getActivities() : std::map<std::string, agent::McpServer::Activity>();
 
     std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") } };
    #if AURORA_HAS_LOCAL_LLM
@@ -3120,7 +3189,7 @@ void AppController::refreshAgents()
     const auto addApp = [&choices] (const juce::String& ai)
     {
         if (ai.startsWith ("app:") && std::none_of (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == ai; }))
-            choices.push_back ({ ai, ai.substring (4) });
+            choices.push_back ({ ai, appName (ai.substring (4)) });
     };
     for (const auto& ai : connected)
         addApp (ai);
@@ -3134,7 +3203,13 @@ void AppController::refreshAgents()
         const auto choice = std::find_if (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == p.ai; });
         const auto aiName = p.ai.isEmpty() ? zh ("空星球") : choice != choices.end() ? choice->name : p.ai;
         agents.push_back ({ p.id, p.ai, p.name.isNotEmpty() ? p.name : aiName,
-                            p.ai.isEmpty() ? zh ("还没有放 AI") : aiName + zh (on ? "，已接上" : "，还没接上"), on });
+                            p.ai.isEmpty() ? zh ("还没有放 AI") : aiName + zh (on ? "，已接上" : "，还没接上"), on, {} });
+        if (on && p.ai.startsWith ("app:"))
+            for (const auto& [name, activity] : activities)
+                if (juce::String::fromUTF8 (name.c_str()).substring (0, 40) == p.ai.substring (4))
+                    agents.back().doing = describeActivity (activity);
+        if (! on && p.ai.startsWith ("app:"))
+            agents.back().doing = zh (isMcpEnabled() ? "离线，去它的程序叫它" : "AI 连线关着");
     }
     view.getHomeScreen().setAgents (agents);
     view.getLightView().setAgents (agents);

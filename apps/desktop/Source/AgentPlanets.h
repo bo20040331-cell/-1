@@ -19,8 +19,9 @@ struct AgentInfo
     juce::String name;     ///< what the user calls it, else the AI's name
     juce::String status;
     bool connected = false;
+    juce::String doing;    ///< what it is doing right now, shown under its name
 
-    bool operator== (const AgentInfo& o) const { return id == o.id && ai == o.ai && name == o.name && status == o.status && connected == o.connected; }
+    bool operator== (const AgentInfo& o) const { return id == o.id && ai == o.ai && name == o.name && status == o.status && connected == o.connected && doing == o.doing; }
 };
 
 /** An AI as a small planet: the same glass sphere as AURORA's orb, in its own

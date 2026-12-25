@@ -334,6 +334,7 @@ public:
     /** What the 30 Hz timer does: stop at the end of the content, refresh
         Play/Stop and the position. Public so the smoke test can run it directly. */
     void updateTransport();
+    void watchSoundDevice();
 
     //==============================================================================
     // Autosave and recovery
@@ -526,6 +527,9 @@ private:
     std::map<std::pair<engine::TrackId, engine::EffectId>, std::string> pluginWindowStates;
     commands::CommandBus::HistoryPosition pluginWindowCheckPosition = 0;
     juce::uint32 lastPluginWindowCheckMs = 0;
+    double watchedPosition = -1.0;        ///< watchSoundDevice
+    juce::uint32 watchedSinceMs = 0;
+    int soundRestarts = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

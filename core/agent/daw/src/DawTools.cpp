@@ -33,6 +33,13 @@ namespace
         return r == 0.0 ? 0.0 : r;   // no "-0"
     }
 
+    /** Beats as people read them: 224, not 223.99999999999997. */
+    double roundBeats (double value)
+    {
+        const auto r = std::round (value * 10000.0) / 10000.0;
+        return r == 0.0 ? 0.0 : r;
+    }
+
     std::string lowerAscii (std::string s)
     {
         for (auto& c : s)
@@ -369,17 +376,26 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     {
         Tool t;
         t.spec.name = "get_project";
-        t.spec.description = "Read the open project: name, tempo, time signature, master volume and the tracks (top to bottom).";
+        t.spec.description = "Read the open project: name, tempo, time signature, master volume, the tracks (top to bottom) and the clips. While it plays, playhead_beat says where; written_until_beat of a track says how far there is something to play.";
         t.spec.modifiesProject = false;
         t.read = [&session, &document] (const Json&, Json& answer)
         {
             const auto& settings = document.getSettings();
 
             std::map<engine::TrackId, int> audioClips, midiClips;
+            std::map<engine::TrackId, double> writtenUntil;
             for (const auto& c : session.getAudioClips())
+            {
                 ++audioClips[c.trackId];
+                auto& until = writtenUntil[c.trackId];
+                until = std::max (until, session.secondsToBeats (c.startSeconds + c.lengthSeconds));
+            }
             for (const auto& c : session.getMidiClips())
+            {
                 ++midiClips[c.trackId];
+                auto& until = writtenUntil[c.trackId];
+                until = std::max (until, c.startBeat + c.lengthBeats);
+            }
 
             Json tracks = Json::array();
             int number = 0;
@@ -392,12 +408,13 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                     { "muted", track.muted },
                                     { "solo", track.solo },
                                     { "audio_clips", audioClips[track.trackId] },
-                                    { "midi_clips", midiClips[track.trackId] } });
+                                    { "midi_clips", midiClips[track.trackId] },
+                                    { "written_until_beat", roundBeats (writtenUntil[track.trackId]) } });
 
             Json midiClipList = Json::array();
             for (const auto& clip : session.getMidiClips())
                 midiClipList.push_back ({ { "clip_id", clip.clipId }, { "track", clip.trackIndex + 1 },
-                                          { "start_beat", clip.startBeat }, { "length_beats", clip.lengthBeats },
+                                          { "start_beat", roundBeats (clip.startBeat) }, { "length_beats", roundBeats (clip.lengthBeats) },
                                           { "name", clip.name } });
 
             Json audioClipList = Json::array();
@@ -412,6 +429,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                        { "time_signature", project::formatTimeSignature (settings.timeSignature) },
                        { "master_volume_db", roundToHundredths (session.getMasterVolumeDb()) },
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
+                       { "playing", session.isPlaying() },
+                       { "playhead_beat", roundToHundredths (session.secondsToBeats (session.getPositionSeconds())) },
                        { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) },
                        { "audio_clips", std::move (audioClipList) } };
             return Result::ok();
@@ -667,6 +686,23 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         tools.push_back (std::move (t));
     }
 
+    {
+        Tool t;
+        t.spec.name = "rename_track";
+        t.spec.description = "Give a track another name, e.g. who plays what on it (\"GPT bass\").";
+        t.spec.parameters = { trackNumberParameter(), trackNameParameter(),
+                              { "name", ParameterType::string, "The new name, 1 to 60 characters", true, std::nullopt, std::nullopt, {} } };
+        t.spec.oneOf = trackOneOf;
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            engine::TrackId track = 0;
+            if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+            command = std::make_unique<engine::RenameTrackCommand> (session, track, args.at ("name").get<std::string>());
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
     // MIDI clips and notes use the existing undoable engine commands. Times for
     // clips are project beats; note starts are relative to the clip content.
     {
@@ -744,7 +780,7 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
     {
         Tool t;
         t.spec.name = "get_clip_notes";
-        t.spec.description = "Read a MIDI clip's notes with pitch, start, length and velocity.";
+        t.spec.description = "Read a MIDI clip's notes with pitch, start, length and velocity. start_beat counts from the clip's start, project_beat from the start of the project.";
         t.spec.modifiesProject = false;
         t.spec.parameters = { { "clip_id", ParameterType::integer, "MIDI clip ID", true, 1.0, std::nullopt, {} } };
         t.read = [&session] (const Json& args, Json& answer)
@@ -754,7 +790,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             const auto it = std::find_if (clips.begin(), clips.end(), [id] (const auto& c) { return c.clipId == id; });
             if (it == clips.end()) return Result::fail ("There is no MIDI clip with that ID");
             answer = Json::array();
-            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", n.startBeat }, { "length_beats", n.lengthBeats }, { "velocity", n.velocity } });
+            for (const auto& n : it->notes) answer.push_back ({ { "pitch", n.pitch }, { "start_beat", roundBeats (n.startBeat) }, { "project_beat", roundBeats (it->startBeat + n.startBeat) },
+                                                                         { "length_beats", roundBeats (n.lengthBeats) }, { "velocity", n.velocity } });
             return Result::ok();
         };
         tools.push_back (std::move (t));

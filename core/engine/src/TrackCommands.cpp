@@ -177,6 +177,37 @@ void SetTrackFlagCommand::revert()
 }
 
 //==============================================================================
+RenameTrackCommand::RenameTrackCommand (EditSession& s, TrackId id, std::string n)
+    : session (s), trackId (id), name (std::move (n))
+{
+}
+
+std::string RenameTrackCommand::getDescription() const
+{
+    return "Rename Track to \"" + name + "\"";
+}
+
+Result RenameTrackCommand::validate() const
+{
+    if (auto r = notWhileRecording (session); r.failed())
+        return r;
+    if (session.getTrackIndex (trackId) < 0)
+        return Result::fail ("The track no longer exists");
+    return Result::ok();
+}
+
+Result RenameTrackCommand::apply()
+{
+    before = nameOfTrack (session, trackId);
+    return session.renameTrack (trackId, name);
+}
+
+void RenameTrackCommand::revert()
+{
+    (void) session.renameTrack (trackId, before);
+}
+
+//==============================================================================
 SetInstrumentCommand::SetInstrumentCommand (EditSession& s, TrackId id, InstrumentPreset p)
     : session (s), trackId (id), preset (p)
 {

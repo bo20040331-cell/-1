@@ -1076,6 +1076,23 @@ Result EditSession::restoreTrack (const EditItemSnapshot& snapshot)
     return ok ? Result::ok() : Result::fail ("Could not put the track back");
 }
 
+Result EditSession::renameTrack (TrackId id, const std::string& name)
+{
+    auto* track = findAudioTrack (*impl->edit, id);
+    if (track == nullptr)
+        return Result::fail ("The track no longer exists");
+    if (isBus (*track))
+        return Result::fail ("A bus keeps its name");
+
+    const auto text = juce::String::fromUTF8 (name.c_str()).trim();
+    if (text.isEmpty() || text.length() > 60)
+        return Result::fail ("A track name has 1 to 60 characters");
+
+    track->setName (text);
+    impl->clearEngineUndoHistory();
+    return Result::ok();
+}
+
 Result EditSession::setTrackMute (TrackId id, bool muted)
 {
     auto* track = findAudioTrack (*impl->edit, id);

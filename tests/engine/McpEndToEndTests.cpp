@@ -251,7 +251,7 @@ TEST_CASE ("MCP end to end: a client reads the project and changes it after appr
     const std::vector<std::string> expectedToolNames {
         "add_midi_clip", "add_notes", "add_track", "delete_clip", "delete_track", "duplicate_clip",
         "export_wav", "get_clip_notes", "get_project", "import_audio", "move_clip", "new_project", "open_project",
-        "propose_change", "redo", "remove_notes", "rename_project", "save_project",
+        "propose_change", "redo", "remove_notes", "rename_project", "rename_track", "save_project",
         "set_instrument", "set_master_volume", "set_tempo", "set_time_signature",
         "set_track_mute", "set_track_pan", "set_track_solo", "set_track_volume",
         "split_clip", "studio_talk", "undo", "write_midi_clip"

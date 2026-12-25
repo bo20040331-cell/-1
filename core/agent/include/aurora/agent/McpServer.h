@@ -88,6 +88,19 @@ public:
     /** The name of the client of a session, from initialize ("an MCP client" before that). */
     std::string getClientName (std::uint64_t session = 0) const;
 
+    /** What a client is doing, for its planet. */
+    struct Activity
+    {
+        std::string tool;             ///< its last tool call; empty: it only came in
+        int track = 0;                ///< the track that call was about (1 = top), 0 if none
+        double untilBeat = 0.0;       ///< write_midi_clip: where the part ends
+        double secondsAgo = 0.0;      ///< since that call
+        bool waitsForUser = false;    ///< a change of it waits for Apply
+        bool listening = false;       ///< it sits in the studio and waits for somebody to speak
+    };
+    /** By client name; if two clients share a name, the busier one counts. */
+    std::map<std::string, Activity> getActivities() const;
+
     StudioRoom& getRoom() noexcept   { return room; }
     /** The room has a new message: whoever waits for one gets it. Call it from StudioRoom::onMessage. */
     void answerListeners();
@@ -99,7 +112,7 @@ public:
     std::vector<std::string> getConnectedClients() const;
 
     /** The connection was switched off as a whole: nobody is connected any more. */
-    void forgetClients()   { clients.clear(); listeners.clear(); heard.clear(); }
+    void forgetClients()   { clients.clear(); listeners.clear(); heard.clear(); lastCalls.clear(); }
 
     /** The MCP tool list (name, description, inputSchema), as tools/list answers. */
     Json listTools() const;
@@ -129,6 +142,8 @@ private:
     std::map<std::uint64_t, std::uint64_t> heard;         ///< last message number each session has got
     double time = 0.0;
     std::map<std::uint64_t, std::string> clients;   ///< by session
+    struct LastCall { std::string tool; int track = 0; double untilBeat = 0.0, at = 0.0; };
+    std::map<std::uint64_t, LastCall> lastCalls;    ///< by session
     std::shared_ptr<WaitingMap> waiting = std::make_shared<WaitingMap>();   ///< weakly held by approval callbacks
     std::uint64_t nextTicket = 1;
 };

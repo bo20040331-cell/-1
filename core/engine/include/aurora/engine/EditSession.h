@@ -395,6 +395,8 @@ public:
 
     /** Fail if there is no such track. A soloed track silences every track
         that is not soloed (Tracktion's solo). */
+    /** Not for buses: their names say where a track goes. Not empty, at most 60 characters. */
+    core::Result renameTrack (TrackId, const std::string& name);
     core::Result setTrackMute (TrackId, bool muted);
     core::Result setTrackSolo (TrackId, bool solo);
     core::Result setTrackRecordArmed (TrackId, bool armed);
