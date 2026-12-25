@@ -19,6 +19,7 @@
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/body/BodyServer.h"
+#include "BandCaller.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -272,6 +273,10 @@ public:
     /** Where cloud requests go (the smoke test points it at a local fake). */
     std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
 
+    /** Lets the user call the players of their list into the studio, and starts
+        those that come with AURORA a little later (not called by the smoke test). */
+    void enableBand (const juce::File& list);
+
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
@@ -509,6 +514,7 @@ private:
     struct BodyMicSender;
     std::unique_ptr<body::BodyServer> bodyServer;
     std::unique_ptr<body::AudioBridge> audioBridge;
+    std::unique_ptr<BandCaller> band;
     std::unique_ptr<BodyAudioCallback> bodyAudio;
     std::unique_ptr<BodyMicSender> bodyMicSender;
     void updateBody();

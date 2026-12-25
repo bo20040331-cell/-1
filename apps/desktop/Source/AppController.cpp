@@ -371,7 +371,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         if (! m.byUser && mcpServer->getRoom().getRemaining() == 0)
             view.showStatusMessage (juce::String::fromUTF8 ("AI 们聊很多了，先停一下：你说一句，他们就能继续"));
     };
-    view.getLightView().onSay = [this] (const juce::String& text) { return mcpServer->getRoom().sayAsUser (text.toStdString()); };
+    view.getLightView().onSay = [this] (const juce::String& text) 
+    {
+        if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
+            return false;
+        if (band != nullptr)
+            band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
+        return true;
+    };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
     {
         juce::MessageManager::callAsync (std::move (f));
@@ -487,6 +494,7 @@ AppController::~AppController()
    #if AURORA_HAND_VISION
     handCamera.reset();
    #endif
+    band.reset();         // ends the players it started
     pluginScan.reset();   // stops a running scan first
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
@@ -2958,6 +2966,42 @@ void AppController::updateDrummerStrip()
         shownFailovers = failovers;
         strip.setNotice (juce::String::fromUTF8 ("外部大脑断了，已换成内建鼓手，鼓没有停"));
     }
+}
+
+void AppController::enableBand (const juce::File& list)
+{
+    band = std::make_unique<BandCaller> ([this] (const agent::BandMember& m)
+    {
+        if (m.brain)
+            return bodyServer->isConnected();
+        if (m.stays)
+        {
+            const auto here = mcpServer->getConnectedClients();
+            return std::find (here.begin(), here.end(), m.client) != here.end();
+        }
+        // An app can be connected and still not hear anything: only who listens, or works, is here.
+        const auto activities = mcpServer->getActivities();
+        const auto found = activities.find (m.client);
+        return found != activities.end() && (found->second.listening || (! found->second.tool.empty() && found->second.secondsAgo < 20.0));
+    });
+    band->onNews = [this] (const juce::String& news)
+    {
+        view.getLightView().addMessage ("AURORA", news, false);
+        view.showStatusMessage (news);
+    };
+    if (const auto r = band->load (list); r.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return;
+    }
+
+    // Players that were started by hand reconnect by themselves within seconds: they are not started twice.
+    std::weak_ptr<bool> stillThere = aliveToken;
+    juce::Timer::callAfterDelay (12000, [this, stillThere]
+    {
+        if (! stillThere.expired() && band != nullptr && isMcpEnabled())
+            band->startThoseWithAurora();
+    });
 }
 
 core::Result AppController::startBodyLink (const juce::File& connectionFile)

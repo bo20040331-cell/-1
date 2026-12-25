@@ -13,6 +13,7 @@ add_library(aurora_agent STATIC
     include/aurora/agent/Sha256.h
     include/aurora/agent/LlmPlanPrompt.h
     include/aurora/agent/AdapterAgent.h
+    include/aurora/agent/BandRoster.h
     include/aurora/agent/CloudModel.h
     include/aurora/agent/HelpKnowledge.h
     src/ToolRegistry.cpp
@@ -24,6 +25,7 @@ add_library(aurora_agent STATIC
     src/Sha256.cpp
     src/LlmPlanPrompt.cpp
     src/AdapterAgent.cpp
+    src/BandRoster.cpp
     src/CloudModel.cpp
     src/HelpKnowledge.cpp)
 add_library(aurora::agent ALIAS aurora_agent)

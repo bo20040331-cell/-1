@@ -223,6 +223,15 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 - **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
 - 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。
 
+## 從 AURORA 叫人進來（樂手名單）
+
+AI 程式連進 AURORA 之後，AURORA 沒辦法反過來叫醒它們；但它們多半有指令版，本機的樂手也是程式。`BandRoster`（`core/agent`，純 C++）讀使用者的名單，`BandCaller`（桌面版）負責開程式。
+
+- **名單**：`%APPDATA%\AURORA\band.json`，或 AURORA 資料夾旁邊的 `樂手名單.json`。每位：`name`、`call`（別名）、`client`（連進來時的名字）、`program`（由上往下找，第一個存在的就用；可用 `%LOCALAPPDATA%` 等和一個 `*`）、`arguments`（`{prompt}` 換成交代的話）、`folder`、`stays`（本機樂手，留著不走）、`with_aurora`＋`with_aurora_arguments`（跟 AURORA 一起開，先坐著等）、`brain`。
+- **怎麼叫**：在即興工作室打名字開頭，或名字加「來／叫／進／找／請」；「大家進來」叫全部。只是提到名字不會叫。
+- **安全**：只有使用者自己打的字能叫人，AI 說的話不行，也沒有工具能改名單。只開 `.exe`，不經過命令列殼層，使用者的話是一個完整參數。開起來的程式跟 AURORA 一起結束（Windows job object），輸出寫在名單旁的 `樂手紀錄`。
+- 名單含個人電腦路徑，不放進 repo。
+
 ## 雲端模型（M6e）
 
 **何時用**：規則聽不懂、而且本機模型沒裝或也做不出可用的計畫時，**只有在使用者自己打開「Cloud model」並貼上 Anthropic API key** 才會問雲端。

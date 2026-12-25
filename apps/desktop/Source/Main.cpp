@@ -144,6 +144,7 @@ public:
             controller->restoreHomeSettings();
             controller->offerRecovery();
             controller->restoreAssistantSettings();   // MCP on, if the user left it on
+            controller->enableBand (BandCaller::findList());
         }
     }
 
