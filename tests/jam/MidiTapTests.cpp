@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -93,6 +94,38 @@ TEST_CASE ("MIDI out: the instrument sends the chosen players and can leave them
     instrument->setOpen (true);
     instrument->setMidiTap (tap.get());
 
+    SECTION ("chosen but no port open: nothing is sent, and AURORA plays them all itself")
+    {
+        // As AURORA starts: the piano is chosen for sending, "replace" is on, nobody is listening.
+        for (auto p : { Player::bass, Player::drums, Player::strings })
+            instrument->setPlayer (p, false);
+        tap->setSent (0xF);
+        instrument->startBand();
+        double loudest = 0.0;
+        for (int i = 0; i < 8; ++i)
+        {
+            render (1.0);
+            for (const auto v : out) loudest = std::max (loudest, (double) std::abs (v));
+        }
+        CHECK (loudest > 0.01);
+        CHECK (drain().empty());
+
+        // A port opens and closes again: the piano goes out, then comes back.
+        tap->setListening (true);
+        render (6.0);
+        CHECK (drain().count (Player::piano) == 1);
+        tap->setListening (false);
+        loudest = 0.0;
+        for (int i = 0; i < 8; ++i)
+        {
+            render (1.0);
+            for (const auto v : out) loudest = std::max (loudest, (double) std::abs (v));
+        }
+        CHECK (loudest > 0.01);
+        CHECK (drain().empty());
+    }
+
+    tap->setListening (true);
     SECTION ("nothing chosen: nothing sent")
     {
         play();

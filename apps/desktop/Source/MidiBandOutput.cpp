@@ -16,11 +16,13 @@ bool MidiBandOutput::open (const juce::String& identifier)
     output = std::move (port);
     notesSent.store (0, std::memory_order_relaxed);
     startTimer (1);
+    tap.setListening (true);
     return true;
 }
 
 void MidiBandOutput::close()
 {
+    tap.setListening (false);   // AURORA plays them again itself
     stopTimer();   // waits for a running callback to finish
     if (output != nullptr)
         silenceAll();

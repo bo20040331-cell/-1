@@ -66,7 +66,10 @@ public:
     /** Which players go out as MIDI, one bit each (1 << Player). Any thread. */
     void setSent (std::uint32_t mask) noexcept          { sent.store (mask, std::memory_order_relaxed); }
     std::uint32_t getSent() const noexcept              { return sent.load (std::memory_order_relaxed); }
-    bool sends (Player p) const noexcept                { return (getSent() >> (int) p) & 1u; }
+    /** Whether a MIDI port is open at the other end. Without one nobody is sent,
+        so nobody falls silent inside AURORA either. Any thread. */
+    void setListening (bool l) noexcept                 { listening.store (l, std::memory_order_relaxed); }
+    bool sends (Player p) const noexcept                { return listening.load (std::memory_order_relaxed) && ((getSent() >> (int) p) & 1u); }
 
     /** Whether a sent player stays silent inside AURORA, so that only the MIDI instrument sounds. */
     void setReplace (bool r) noexcept                   { replace.store (r, std::memory_order_relaxed); }
@@ -78,6 +81,6 @@ private:
     std::array<Event, capacity> events {};
     std::atomic<std::size_t> writeIndex { 0 }, readIndex { 0 };
     std::atomic<std::uint32_t> sent { 0 }, dropped { 0 };
-    std::atomic<bool> replace { true };
+    std::atomic<bool> replace { true }, listening { false };
 };
 } // namespace aurora::jam
