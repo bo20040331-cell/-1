@@ -7,9 +7,11 @@ configure_file(src/BuildInfoGenerated.h.in
 add_library(aurora_foundation STATIC
     include/aurora/core/BuildInfo.h
     include/aurora/core/LaunchOptions.h
+    include/aurora/core/OwnSocket.h
     include/aurora/core/Result.h
     src/BuildInfo.cpp
-    src/LaunchOptions.cpp)
+    src/LaunchOptions.cpp
+    src/OwnSocket.cpp)
 add_library(aurora::foundation ALIAS aurora_foundation)
 
 target_include_directories(aurora_foundation

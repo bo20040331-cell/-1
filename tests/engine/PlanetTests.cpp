@@ -61,18 +61,22 @@ TEST_CASE ("Planets: a connected AI gets a planet, unless the user removed it", 
     CHECK ((int) list.get().size() == PlanetList::maxPlanets);
 }
 
-TEST_CASE ("Planets: Aurora's brain is the big planet, never a small one", "[ui][planets]")
+TEST_CASE ("Planets: Aurora is the one big planet, never a small one", "[ui][planets]")
 {
+    // The helper inside AURORA and the brain are one Aurora to the user.
     PlanetList list;
-    CHECK_FALSE (list.settle ({ "brain" }));
-    CHECK (list.settle ({ "brain", "app:claude" }));
+    CHECK_FALSE (list.settle ({ "brain", "local" }));
+    CHECK (list.settle ({ "brain", "local", "app:claude" }));
     REQUIRE (list.get().size() == 1);
     CHECK (list.get()[0].ai == "app:claude");
-    list.putIn (list.get()[0].id, "brain");
-    CHECK (list.get()[0].ai == "app:claude");
+    for (const char* aurora : { "brain", "local" })
+    {
+        list.putIn (list.get()[0].id, aurora);
+        CHECK (list.get()[0].ai == "app:claude");
+    }
 
     // Saved by a version that made it a small planet.
-    const auto old = PlanetList::fromJson (R"({"planets":[{"id":"1","ai":"brain"},{"id":"2","ai":"app:claude"}]})");
+    const auto old = PlanetList::fromJson (R"({"planets":[{"id":"1","ai":"brain"},{"id":"3","ai":"local","name":"x"},{"id":"2","ai":"app:claude"}]})");
     REQUIRE (old.get().size() == 1);
     CHECK (old.get()[0].ai == "app:claude");
 }
@@ -85,11 +89,46 @@ TEST_CASE ("Start screen: the big planet shows whether Aurora is connected", "[u
         home.setSize (size.x, size.y);
     CHECK (home.getBrainLine().contains (juce::String::fromUTF8 ("还没接上")));
     const auto dim = home.getOrb().getAlpha();
-    home.setState (ParticleOrb::State::rest, true);
+    for (const auto [p, words] : { std::pair (AuroraPresence::waking, "正在醒来"), std::pair (AuroraPresence::commandsOnly, "还不能即兴") })
+    {
+        home.setState (ParticleOrb::State::rest, p);
+        CHECK (home.getBrainLine().contains (juce::String::fromUTF8 (words)));
+        CHECK (home.getOrb().getAlpha() > dim);
+    }
+    CHECK (auroraPresence (false, false, false) == AuroraPresence::away);
+    CHECK (auroraPresence (false, false, true) == AuroraPresence::commandsOnly);
+    CHECK (auroraPresence (false, true, true) == AuroraPresence::waking);
+    CHECK (auroraPresence (true, true, true) == AuroraPresence::here);
+    home.setState (ParticleOrb::State::rest, AuroraPresence::here);
     CHECK (home.getBrainLine().contains (juce::String::fromUTF8 ("已接上")));
     CHECK (home.getOrb().getAlpha() > dim);
-    home.setState (ParticleOrb::State::rest, false);
+    home.setState (ParticleOrb::State::rest, AuroraPresence::away);
     CHECK (juce::exactlyEqual (home.getOrb().getAlpha(), dim));
+}
+
+TEST_CASE ("Start screen: one line says who is connected; the button is there while somebody is missing", "[ui][planets][stay]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    HomeScreen home;
+    home.setVisible (true);
+    int pressed = 0;
+    home.onConnect = [&pressed] { ++pressed; };
+    CHECK_FALSE (home.getConnectButton().isVisible());
+    const auto line = juce::String::fromUTF8 ("已接上：Aurora　连不上：Magenta（这台电脑上找不到它的程式）");
+    for (const auto size : { juce::Point<int> (1600, 900), juce::Point<int> (800, 520) })
+    {
+        home.setSize (size.x, size.y);
+        home.setConnections (line, true);
+        REQUIRE (home.getConnectButton().isVisible());
+        CHECK (home.getConnectionLine() == line);
+        CHECK (home.getLocalBounds().contains (home.getConnectButton().getBounds()));
+        // Nothing lies over it: a click arrives at the button.
+        CHECK (home.getComponentAt (home.getConnectButton().getBounds().getCentre()) == &home.getConnectButton());
+    }
+    home.getConnectButton().onClick();
+    CHECK (pressed == 1);
+    home.setConnections (juce::String::fromUTF8 ("都接上了：Aurora、Magenta"), false);
+    CHECK_FALSE (home.getConnectButton().isVisible());
 }
 
 TEST_CASE ("Planets: random looks that stay the same, scattered without overlap", "[ui][planets]")

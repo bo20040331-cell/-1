@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/body/BodyServer.h"
 
+#include "aurora/core/OwnSocket.h"
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -267,14 +269,18 @@ struct BodyServer::State
     {
         while (! stopping)
         {
-            const std::unique_ptr<juce::StreamingSocket> client (listener->waitForNextConnection());
+            // Never waits in accept(): on Windows closing the socket does not always end that wait.
+            const auto ready = listener->waitUntilReady (true, pollMs);
             if (stopping)
                 break;
+            const std::unique_ptr<juce::StreamingSocket> client (ready > 0 ? listener->waitForNextConnection() : nullptr);
             if (client == nullptr)
             {
-                std::this_thread::sleep_for (std::chrono::milliseconds (pollMs));
+                if (ready != 0)
+                    std::this_thread::sleep_for (std::chrono::milliseconds (pollMs));
                 continue;
             }
+            core::keepSocketFromChildren (client->getRawSocketHandle());
             if (! isLoopback (*client))
                 continue;
 
@@ -315,6 +321,7 @@ bool BodyServer::start (const juce::File& requestedFile, int requestedPort)
     if (! listener->createListener (requestedPort, "127.0.0.1"))
         return false;
 
+    core::keepSocketFromChildren (listener->getRawSocketHandle());   // the players AURORA starts must not hold this port
     s.boundPort = listener->getBoundPort();
     s.authToken = (juce::Uuid().toString() + juce::Uuid().toString()).toStdString();
 
@@ -342,10 +349,10 @@ void BodyServer::stop()
 {
     auto& s = *state;
     s.stopping = true;
+    if (s.thread.joinable())
+        s.thread.join();   // looks at `stopping` every pollMs
     if (s.listener != nullptr)
         s.listener->close();
-    if (s.thread.joinable())
-        s.thread.join();
     s.running = false;
 
     // Another AURORA window may have written its own port there since.

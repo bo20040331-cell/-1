@@ -15,6 +15,8 @@ add_executable(aurora_tests
     agent/BandRosterTests.cpp
     agent/CloudModelTests.cpp
     agent/HelpKnowledgeTests.cpp
+    agent/SmallTalkTests.cpp
+    agent/StayConnectedTests.cpp
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp

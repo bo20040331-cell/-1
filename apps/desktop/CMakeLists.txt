@@ -24,6 +24,7 @@ target_sources(AuroraDesktop PRIVATE
     Source/BandCaller.cpp
     Source/MidiBandOutput.h
     Source/MidiBandOutput.cpp
+    Source/AuroraPresence.h
     Source/PlanetList.h
     Source/PlanetList.cpp
     Source/AgentPlanets.h

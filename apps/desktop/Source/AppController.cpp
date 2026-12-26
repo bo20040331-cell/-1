@@ -8,6 +8,7 @@
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/HelpKnowledge.h"
+#include "aurora/agent/SmallTalk.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -205,6 +206,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
     home.onClaude = [this] { commandManager.invokeDirectly (letAiAct, true); };
+    home.onConnect = [this] { connectBand(); };
     home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
@@ -376,6 +378,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     {
         if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
             return false;
+        if (agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
+            (void) mcpServer->getRoom().sayAsAi ("Aurora", agent::SmallTalk::answer (agent::TalkKind::distress));
         if (band != nullptr)
             band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
         return true;
@@ -411,8 +415,6 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
         panel.onAutoApplyToggled = [this] (bool on) { setAiActsUnasked (on, true); };
-        panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
-        refreshLocalModelState();
         panel.onCloudChanged = [this] (bool enabled, const juce::String& key, int limit, const juce::String& model)
         {
             setCloudSettings (enabled, key, limit, model);
@@ -733,6 +735,15 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     stopThinking();
 
+    // Talk before anything else: "hello" is not a command AURORA cannot do, and
+    // what a user in distress writes goes to no model and no cloud.
+    if (const auto talk = agent::SmallTalk::classify (request.toStdString()); talk != agent::TalkKind::none)
+    {
+        panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::answer (talk).c_str()));
+        return core::Result::ok();
+    }
+    const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
+
     if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
     {
         if (cloudSettings.isUsable())
@@ -740,6 +751,8 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         agent::HelpAnswer answer;
         if (agent::HelpKnowledge::answer (request.toStdString(), answer))
             panel.showAnswer (request, juce::String::fromUTF8 (answer.answer.c_str()), juce::String::fromUTF8 (answer.suggestedCommand.c_str()));
+        else if (! aboutWork)
+            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
         else
         {
             juce::StringArray available;
@@ -747,6 +760,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
                 available.add (juce::String::fromUTF8 (topic.c_str()));
             panel.showAnswer (request, juce::String::fromUTF8 ("我暂时找不到相关说明。你可以问：") + available.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 ("。"));
         }
+        return core::Result::ok();
+    }
+
+    // "What happens if I delete the piano?" and "I deleted the piano yesterday" change nothing.
+    if (aboutWork && agent::SmallTalk::isNotAnOrder (request.toStdString()))
+    {
+        panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::didNothing().c_str()));
         return core::Result::ok();
     }
 
@@ -772,6 +792,11 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     if (result.failed())
     {
+        if (notUnderstood && ! aboutWork)
+        {
+            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
+            return core::Result::ok();
+        }
         panel.showMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
         return result;
     }
@@ -814,8 +839,7 @@ void AppController::askLocalModel (const juce::String& request)
     auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
     aiThinkingCancel = cancelFlag;
     panel.setThinking (true);
-    panel.showMessage (! localPlannerLoaded ? "The built-in rules don't know this one; asking the local model (loading it the first time takes a while)..."
-                                               : "The built-in rules don't know this one; asking the local model...", false);
+    panel.showMessage (juce::String::fromUTF8 (localPlannerLoaded ? "Aurora 在想……" : "Aurora 在想……第一次要等久一点。"), false);
 
     const auto text = request.toStdString();
     // The project's own assistant first, else the general model.
@@ -829,7 +853,7 @@ void AppController::askLocalModel (const juce::String& request)
         options.adapterFile = std::filesystem::path (brain.adapter.getFullPathName().toWideCharPointer());
         options.adapterPrompt = brain.systemPrompt;
     }
-    const auto who = brain.isValid() ? brain.name : juce::String ("Local model");
+    const juce::String who ("Aurora");   // whichever model answers, to the user it is Aurora
     std::weak_ptr<bool> alive = aliveToken;
     auto* tools = &aiTools;
     auto* plannerSlot = &localPlanner;
@@ -870,7 +894,6 @@ void AppController::askLocalModel (const juce::String& request)
             {
                 // A file that does not load is offered for download again.
                 agent::forgetLocalModel (modelFile);
-                refreshLocalModelState();
             }
 
             if (serial != aiRequestSerial)
@@ -889,12 +912,18 @@ void AppController::askLocalModel (const juce::String& request)
                 if (! own && cloudSettings.isUsable())   // its own questions are for the user
                 {
                     (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
-                                   "The local model could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
+                                   "Aurora could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
+                    return;
+                }
+
+                if (! loadFailed && ! agent::SmallTalk::isAboutWork (text))
+                {
+                    p.showAnswer (juce::String::fromUTF8 (text.c_str()), juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
                     return;
                 }
 
                 p.showMessage (who + ": " + juce::String::fromUTF8 (r.getError().c_str())
-                                   + (loadFailed && ! own ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                                   + (loadFailed && ! own ? juce::String::fromUTF8 (" 请在 View 菜单重新下载 Aurora 的小助手。") : juce::String()), true);
                 return;
             }
 
@@ -906,29 +935,6 @@ void AppController::askLocalModel (const juce::String& request)
    #endif
 }
 
-void AppController::refreshLocalModelState()
-{
-    auto& panel = view.getWorkspaces().getAssistantPanel();
-
-   #if AURORA_HAS_LOCAL_LLM
-    const auto& info = agent::defaultLocalModel();
-    const auto sizeText = juce::String (static_cast<double> (info.approxBytes) / 1.0e9, 1) + " GB";
-
-    if (modelDownload != nullptr && modelDownload->isRunning())
-        panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
-    else if (const auto brain = agent::findAssistantBrain(); brain.isValid())
-        panel.setLocalModelState (brain.name + juce::String::fromUTF8 ("：在这台电脑上，内建规则听不懂的时候由它来听。"), {});
-    else if (isLocalModelInstalled (info))
-        panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
-                                  + "): used, on this computer, when the built-in rules don't understand.", {});
-    else
-        panel.setLocalModelState ("Local model not installed: only the built-in phrasings are understood. Free, works offline.",
-                                  "Download (" + sizeText + ")");
-   #else
-    panel.setLocalModelState ({}, {});
-   #endif
-}
-
 void AppController::downloadOrCancelLocalModel()
 {
     if (modelDownload != nullptr && modelDownload->isRunning())
@@ -937,32 +943,27 @@ void AppController::downloadOrCancelLocalModel()
         return;
     }
 
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     const auto& info = agent::defaultLocalModel();
     modelDownload = std::make_unique<agent::LocalModelDownload> (info, agent::localModelFile (info),
                                                                 [] (std::function<void()> f) { juce::MessageManager::callAsync (std::move (f)); });
     std::weak_ptr<bool> alive = aliveToken;
-    modelDownloadStatus = "Downloading the local model...";
+    view.showStatusMessage (zh ("正在下载 Aurora 的小助手……"));
 
-    modelDownload->start ([this, alive] (double progress)
+    modelDownload->start ([this, alive, zh] (double progress)
                           {
-                              if (alive.expired())
-                                  return;
-                              modelDownloadStatus = progress >= 0.0 ? "Downloading the local model: " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
-                                                                    : juce::String ("Downloading the local model...");
-                              refreshLocalModelState();
+                              if (! alive.expired() && progress >= 0.0)
+                                  view.showStatusMessage (zh ("正在下载 Aurora 的小助手：") + juce::String (juce::roundToInt (progress * 100.0)) + "%");
                           },
-                          [this, alive] (core::Result result)
+                          [this, alive, zh] (core::Result result)
                           {
                               if (alive.expired())
                                   return;
-                              modelDownloadStatus = {};
-                              refreshLocalModelState();
-                              view.getWorkspaces().getAssistantPanel().showMessage (
-                                  result.wasOk() ? juce::String ("The local model is ready.")
-                                                 : "Local model: " + juce::String::fromUTF8 (result.getError().c_str()),
-                                  result.failed());
+                              view.showStatusMessage (result.wasOk() ? zh ("Aurora 的小助手好了，现在听得懂更多说法。")
+                                                                     : zh ("Aurora 的小助手没有下载好：") + juce::String::fromUTF8 (result.getError().c_str()),
+                                                      result.failed());
+                              refreshAgents();
                           });
-    refreshLocalModelState();
 }
 
 void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange change, const std::string& clientName,
@@ -1393,6 +1394,7 @@ void AppController::registerBodyTools()
     constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
     for (const auto* n : playerNames)
         light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
+    light.push_back ({ "manner", Type::string, "mixed = a new way every few bars, together = all at once, turns = one phrase each", false, std::nullopt, std::nullopt, { "mixed", "together", "turns" } });
     add ("light_instrument", "The improvisation studio: the user plays in the air. An optional rule-based accompaniment of four parts listens and answers; it is off until started. Direct it: which parts play, key, chords, energy.",
          std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
          {
@@ -1434,6 +1436,11 @@ void AppController::registerBodyTools()
              }
              if (args.contains ("chords"))
                  instrument.setChords (chords);
+             if (args.contains ("manner"))
+             {
+                 const auto m = args.at ("manner").get<std::string>();
+                 instrument.setManner (m == "together" ? jam::Manner::together : m == "turns" ? jam::Manner::turns : jam::Manner::mixed);
+             }
              if (args.contains ("energy"))
                  instrument.setMood ((float) args.at ("energy").get<int>() / 100.0f);
              for (std::size_t i = 0; i < jam::numPlayers; ++i)
@@ -1446,6 +1453,53 @@ void AppController::registerBodyTools()
              result = "The light instrument is " + std::string (instrument.isOpen() ? "open" : "closed");
              return core::Result::ok();
          });
+
+    // For a player with a model of its own. The user's invitation is the permission:
+    // no tool can give it, and all these two do is hear and sound.
+    agent::Tool hear;
+    hear.spec.name = "hear_light_instrument";
+    hear.spec.description = "What the user just played on the light instrument, as phrases since your last call. Answers at once: call it again every quarter of a second. "
+                            "Only while invited is true; the user invites in the improvisation studio.";
+    hear.spec.modifiesProject = false;
+    hear.read = [this] (const agent::Json&, agent::Json& answer)
+    {
+        auto& instrument = view.getLightInstrument();
+        const auto shown = instrument.getShown();
+        const juce::StringArray names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
+                   { "now_beat", shown.step / 4.0 }, { "phrases", agent::Json::array() } };
+        while (const auto p = instrument.getGuest().takeYours())
+            answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "ended_at_beat", p->endStep / 4.0 },
+                                           { "bpm", p->bpm }, { "key", names[p->key.tonic].toStdString() + (p->key.minor ? " minor" : " major") },
+                                           { "chord_degree", p->degree } });
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (hear)).failed())
+        jassertfalse;
+
+    agent::Tool answerIt;
+    answerIt.spec.name = "answer_light_instrument";
+    answerIt.spec.description = "Plays your phrase in the improvisation studio from the next beat on, when the user leaves room. Sound only, nothing is written into the project. Works only while the user has invited you.";
+    answerIt.spec.modifiesProject = false;
+    answerIt.spec.parameters = { { "notes", Type::string, "pitch:start:length in beats, separated by spaces; at most 24 notes and 16 beats", true, std::nullopt, std::nullopt, {} } };
+    answerIt.read = [this] (const agent::Json& args, agent::Json& answer)
+    {
+        auto& instrument = view.getLightInstrument();
+        if (! instrument.getGuest().isInvited())
+            return core::Result::fail ("Not invited: the user turns this on in the improvisation studio");
+        if (! instrument.isOpen() || ! instrument.getShown().playing)
+            return core::Result::fail ("Nobody is improvising at the moment");
+        std::string error;
+        const auto phrase = jam::phraseFromText (args.at ("notes").get<std::string>(), error);
+        if (phrase.empty())
+            return core::Result::fail (error);
+        if (! instrument.getGuest().answer (phrase))
+            return core::Result::fail ("Too many phrases are waiting");
+        answer = { { "ok", true }, { "notes", phrase.count } };
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (answerIt)).failed())
+        jassertfalse;
 
     // What the user wants changed in AURORA itself. Stays on this computer.
     add ("write_down_feedback", "Write down what the user finds hard, wrong or missing in AURORA itself, in their words, for the developer to read later.",
@@ -2957,7 +3011,7 @@ void AppController::updateBody()
 
     // RMS of speech and playing is small: scale it so the orb visibly follows.
     const auto level = juce::jmin (1.0f, 4.0f * juce::jmax (connected ? audioBridge->inputRms() : 0.0f, audioBridge->outputRms()));
-    view.setBodyState (shown, level, beat, playing, connected);
+    view.setBodyState (shown, level, beat, playing, connected ? AuroraPresence::here : presenceWithoutBrain);
 }
 
 void AppController::setDrummerEnabled (bool shouldPlay)
@@ -2994,6 +3048,16 @@ void AppController::updateDrummerStrip()
     }
 }
 
+void AppController::connectBand()
+{
+    if (band == nullptr)
+        return;
+    if (! isMcpEnabled())
+        (void) setMcpEnabled (true, true);   // the players come in through it; it says so itself when it cannot
+    band->connectNow();
+    refreshAgents();
+}
+
 void AppController::enableBand (const juce::File& list)
 {
     band = std::make_unique<BandCaller> ([this] (const agent::BandMember& m)
@@ -3023,10 +3087,10 @@ void AppController::enableBand (const juce::File& list)
 
     // Players that were started by hand reconnect by themselves within seconds: they are not started twice.
     std::weak_ptr<bool> stillThere = aliveToken;
-    juce::Timer::callAfterDelay (12000, [this, stillThere]
+    juce::Timer::callAfterDelay (5000, [this, stillThere]
     {
-        if (! stillThere.expired() && band != nullptr && isMcpEnabled())
-            band->startThoseWithAurora();
+        if (! stillThere.expired() && band != nullptr)
+            band->keepThoseWithAurora ([this] { return isMcpEnabled(); });
     });
 }
 
@@ -3241,8 +3305,10 @@ namespace
         if (a.tool == "write_midi_clip" && a.secondsAgo < 20.0)
             return (a.track > 0 ? zh ("第 ") + juce::String (a.track) + zh (" 轨") : juce::String())
                  + zh ("写到 ") + juce::String (juce::roundToInt (a.untilBeat)) + zh (" 拍");
+        if (a.tool.ends_with ("_light_instrument") && a.secondsAgo < 20.0)
+            return zh (a.tool.starts_with ("hear") ? "在听你弹" : "在接你的话");
         if (a.listening || (a.tool == "studio_talk" && a.secondsAgo < 5.0))   // it asks again and again
-            return zh ("在听大家说");
+            return zh ("在等人打字");   // it reads the conversation; it cannot hear the light instrument
         if (a.secondsAgo < 20.0)
             return zh (a.tool.empty() ? "刚进来" : a.tool.starts_with ("get_") ? "在看谱" : "在动手");
         if (a.tool.empty())
@@ -3260,10 +3326,8 @@ void AppController::refreshAgents()
 
     const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     juce::StringArray connected;
-   #if AURORA_HAS_LOCAL_LLM
-    if (isLocalModelInstalled (agent::defaultLocalModel()))
-        connected.add ("local");
-   #endif
+    // Aurora's helper and its brain are the big planet, not one of these.
+    presenceWithoutBrain = auroraPresence (false, band != nullptr && band->isBrainWaking(), isLocalModelAvailable());
     if (cloudSettings.enabled && ! cloudSettings.apiKey.empty())
         connected.add ("cloud");
     if (isMcpEnabled())
@@ -3275,9 +3339,6 @@ void AppController::refreshAgents()
     const auto activities = isMcpEnabled() ? mcpServer->getActivities() : std::map<std::string, agent::McpServer::Activity>();
 
     std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") } };
-   #if AURORA_HAS_LOCAL_LLM
-    choices.push_back ({ "local", zh ("本机模型") });
-   #endif
     choices.push_back ({ "cloud", zh ("云端 Claude") });
     choices.push_back ({ "apps", zh ("AI 应用（MCP）") });
     const auto addApp = [&choices] (const juce::String& ai)
@@ -3306,8 +3367,11 @@ void AppController::refreshAgents()
                 if (juce::String::fromUTF8 (name.c_str()).substring (0, 40) == p.ai.substring (4))
                     agents.back().doing = describeActivity (activity);
         if (! on && p.ai.startsWith ("app:"))
-            agents.back().doing = zh (isMcpEnabled() ? "离线，在即兴工作室喊它的名字" : "AI 连线关着");
+            agents.back().doing = zh (isMcpEnabled() ? "没接上，在即兴工作室喊它的名字" : "AI 连线关着");
     }
+    const auto states = band != nullptr ? band->getStates() : std::vector<agent::BandState>();
+    view.getHomeScreen().setConnections (juce::String::fromUTF8 (agent::describeBand (states).c_str()),
+                                         std::any_of (states.begin(), states.end(), [] (const auto& s) { return s.state != agent::StayConnected::State::here; }));
     view.getHomeScreen().setAgents (agents);
     view.getLightView().setAgents (agents);
     view.getWorkspaces().getAIStudio().setAgents (std::move (agents), std::move (choices), [this] (const juce::String& id)
@@ -3846,13 +3910,14 @@ bool AppController::perform (const InvocationInfo& info)
     }
     if (info.commandID == letAiAct)
     {
+        // Taking the permission back disconnects nobody: from then on every change is asked for.
         const bool on = ! (aiActsUnasked && isMcpEnabled());
-        const auto result = setMcpEnabled (on, true);
+        const auto result = on ? setMcpEnabled (true, true) : core::Result::ok();
         setAiActsUnasked (on && result.wasOk(), true);
         if (result.failed())
             view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
         else
-            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了，AI 应用现在连不进来。"));
+            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了：AI 要改东西会先问你。连线没有断。"));
         return true;
     }
     if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
@@ -4017,6 +4082,13 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, handControl);
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
+           #if AURORA_HAS_LOCAL_LLM
+            if (modelDownload != nullptr && modelDownload->isRunning())
+                menu.addItem (helperMenuId, juce::String::fromUTF8 ("停止下载 Aurora 的小助手"));
+            else if (! isLocalModelAvailable())
+                menu.addItem (helperMenuId, juce::String::fromUTF8 ("下载 Aurora 的小助手（")
+                                              + juce::String (static_cast<double> (agent::defaultLocalModel().approxBytes) / 1.0e9, 1) + juce::String::fromUTF8 (" GB，免费，离线能用）"));
+           #endif
             menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
@@ -4049,6 +4121,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
 
 void AppController::menuItemSelected (int menuItemID, int)
 {
+    if (menuItemID == helperMenuId)
+        downloadOrCancelLocalModel();
     if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
     {
         setRecordingInput (menuItemID - recordingInputMenuBase);

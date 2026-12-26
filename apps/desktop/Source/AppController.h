@@ -95,6 +95,8 @@ public:
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
     static constexpr int recordingInputMenuBase = 0x3000;
+    /** View menu: fetch the helper that understands free wording, or stop fetching it. */
+    static constexpr int helperMenuId = 0x3200;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
@@ -125,6 +127,8 @@ public:
 
     /** Shows which AIs are connected (the planets in AI Studio and on the start screen). */
     void refreshAgents();
+    /** The user wants the players that come with AURORA connected, now. */
+    void connectBand();
     /** Makes a new, empty planet and opens it; returns its id. */
     juce::String createPlanet();
 
@@ -475,7 +479,6 @@ private:
     std::unique_ptr<agent::McpServer> mcpServer;
     std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
-    void refreshLocalModelState();
     void askLocalModel (const juce::String& request);
     core::Result askCloudModel (const juce::String& request, const juce::String& why);
     void refreshCloudState();
@@ -496,7 +499,6 @@ private:
     std::shared_ptr<void> localPlanner;           ///< agent::LocalLlmPlanner, loaded on first use (worker thread only)
     std::atomic<bool> localPlannerLoaded { false };   ///< what the message thread may read about localPlanner
     std::unique_ptr<agent::LocalModelDownload> modelDownload;
-    juce::String modelDownloadStatus;
     juce::ThreadPool aiWorker { juce::ThreadPoolOptions{}.withThreadName ("AURORA AI").withNumberOfThreads (1) };
     void showAiPreview (const juce::String& from);
     /** Tells a waiting MCP client that its change was not applied, and why. */
@@ -515,6 +517,7 @@ private:
     std::unique_ptr<body::BodyServer> bodyServer;
     std::unique_ptr<body::AudioBridge> audioBridge;
     std::unique_ptr<BandCaller> band;
+    AuroraPresence presenceWithoutBrain = AuroraPresence::away;   ///< refreshed once a second
     std::unique_ptr<BodyAudioCallback> bodyAudio;
     std::unique_ptr<BodyMicSender> bodyMicSender;
     void updateBody();

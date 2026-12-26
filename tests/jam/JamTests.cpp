@@ -113,6 +113,113 @@ TEST_CASE ("Jam: they make way at once when you play", "[jam]")
     CHECK (s.band.getSpeaker() == nobody);
 }
 
+TEST_CASE ("Jam: together, a second player joins in and nobody stops when you play", "[jam]")
+{
+    int bothAt = 0, longest = 0, wrong = 0, whileYouPlay = 0;
+    for (const bool together : { false, true })
+    {
+        Session s;
+        s.band.setManner (together ? Manner::together : Manner::turns);
+        for (const auto n : { 60, 64, 67, 72 })
+            s.run (0.4, n);
+        int both = 0, alone = 0;
+        for (int i = 0; i < 1200; ++i)
+        {
+            s.run (0.01);
+            const auto one = s.band.getSpeaker(), two = s.band.getSecond();
+            both += one != nobody && two != nobody ? 1 : 0;
+            alone += one == nobody ? 1 : 0;
+            wrong += one != nobody && one == two ? 1 : 0;
+            longest = std::max (longest, (int) s.band.getLastPhrase().count);
+        }
+        if (! together)
+        {
+            CHECK (both == 0);
+            continue;
+        }
+        bothAt = both;
+        CHECK (alone < 600);          // they play most of the time
+        for (int i = 0; i < 600 && s.band.getSpeaker() == nobody; ++i)
+            s.run (0.01);
+        REQUIRE (s.band.getSpeaker() != nobody);
+        s.run (0.006, 67);
+        CHECK (s.band.getSpeaker() != nobody);
+        for (int i = 0; i < 12; ++i)
+        {
+            s.run (0.65, std::array { 60, 64, 67, 72 }[(std::size_t) (i % 4)]);
+            whileYouPlay += s.band.getSpeaker() != nobody ? 1 : 0;
+        }
+        CHECK (s.band.isRunning());
+    }
+    CHECK (bothAt > 200);             // more than two of the twelve seconds
+    CHECK (longest >= 8);
+    CHECK (wrong == 0);
+    CHECK (whileYouPlay >= 6);
+}
+
+TEST_CASE ("Jam: mixed, they do not keep to one way of playing", "[jam]")
+{
+    int ways[3] {};      // turns, together, one alone
+    int changes = 0, last = -1;
+    std::vector<int> speakers (4);
+    Session s;
+    s.band.setManner (Manner::mixed);
+    for (int round = 0; round < 10; ++round)
+    {
+        for (const auto n : { 60, 64, 67, 72 })
+            s.run (0.4, n);
+        for (int i = 0; i < 80; ++i)
+        {
+            s.run (0.1);
+            const auto way = s.band.isTogether() ? 1 : s.band.getSoloist() != nobody ? 2 : 0;
+            ++ways[way];
+            changes += last >= 0 && way != last ? 1 : 0;
+            last = way;
+            if (const auto who = s.band.getSpeaker(); who >= 0)
+                ++speakers[(std::size_t) who];
+        }
+    }
+    for (const auto w : ways)
+        CHECK (w > 80);          // each at least a tenth of the time
+    CHECK (changes >= 8);
+    for (const auto p : { Player::bass, Player::piano, Player::strings })
+        CHECK (speakers[(std::size_t) p] > 40);
+}
+
+TEST_CASE ("Jam: together, everything stays in the key and nobody plays who rests", "[jam]")
+{
+    for (int without = 0; without < 4; ++without)
+    {
+        Players band ((std::uint32_t) (without + 3));
+        band.setManner (without % 2 == 0 ? Manner::together : Manner::mixed);
+        const Key key { 9, true };
+        band.setKey (key);
+        band.setPresent ((Player) without, false);
+        band.start();
+        for (int step = 0; step < 16 * 40; ++step)
+        {
+            const auto now = step * band.sixteenth();
+            if (step % 64 < 20)
+                for (int k = 0; k < 8; ++k)
+                    band.hear (key.noteAt (35 + (step / 4) % 5), 0.7f, now + k * 0.02);
+            const auto list = band.step (now + 0.16);
+            CHECK (list.view().size() < SoundList::capacity);
+            for (const auto& s : list.view())
+            {
+                if (s.kind >= Sound::Kind::soloBass)
+                    CHECK (key.contains (s.pitch));
+                const auto who = s.kind == Sound::Kind::soloBass ? Player::bass : s.kind == Sound::Kind::soloPiano ? Player::piano
+                               : s.kind == Sound::Kind::soloStrings ? Player::strings : Player::drums;
+                if (s.kind >= Sound::Kind::soloBass)
+                    CHECK ((int) who != without);
+            }
+        }
+        for (int step = 0; step < 16 * 40 && band.isRunning(); ++step)
+            (void) band.step (200.0 + step * band.sixteenth());
+        CHECK_FALSE (band.isRunning());   // still rests when nobody plays
+    }
+}
+
 TEST_CASE ("Jam: they play the chords they are given, round and round", "[jam]")
 {
     Players band;
@@ -337,4 +444,112 @@ TEST_CASE ("Jam: the players begin with you, stop when told and are silent when 
     instrument->sing (0, { bad, 60 }, bad, 0.7f);
     render (0.5);
     CHECK (std::all_of (out.begin(), out.end(), [] (float v) { return std::isfinite (v); }));
+}
+
+//==============================================================================
+TEST_CASE ("Guest: your phrase goes out, his answer sounds, the others make way", "[jam][guest]")
+{
+    Session s;
+    s.run (0.4, 67); s.run (0.4, 69); s.run (0.4, 71);
+    s.run (0.9);
+    REQUIRE (s.band.getYours().count == 1);
+    CHECK (s.band.getYours().phrase.count == 3);
+    CHECK (s.band.getYours().phrase.notes[0].pitch == 67);
+    CHECK (std::abs (s.band.getYours().endStep * s.band.sixteenth() - 1.2) < 0.25);   // when you stopped, not when they noticed
+
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+    his.add ({ 76, 4, 4 });
+    s.band.hearGuest (his);
+    for (int i = 0; i < 100 && ! s.band.isGuestSpeaking(); ++i)
+        s.run (0.05);
+    REQUIRE (s.band.isGuestSpeaking());
+    CHECK (s.band.getLastPhrase().notes[0].pitch == 72);   // as he played it
+    s.run (0.1, 67);
+    CHECK_FALSE (s.band.isGuestSpeaking());                 // you play: he makes way too
+}
+
+TEST_CASE ("Guest: he waits while you play, and an old answer is forgotten", "[jam][guest]")
+{
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+    Session s;
+    s.run (0.5, 67);
+    s.band.hearGuest (his);
+    s.run (2.0, 69);
+    CHECK_FALSE (s.band.isGuestSpeaking());
+    s.run (20.0, 69);
+    bool spoke = false;
+    for (int i = 0; i < 200; ++i)
+    {
+        s.run (0.05);
+        spoke = spoke || s.band.isGuestSpeaking();
+    }
+    CHECK_FALSE (spoke);
+    s.band.stop();
+    s.band.hearGuest (his);
+    s.band.start();
+    s.run (3.0);
+    CHECK_FALSE (s.band.isGuestSpeaking());
+}
+
+TEST_CASE ("Guest: nobody hears or sounds without an invitation", "[jam][guest]")
+{
+    auto light = std::make_unique<LightInstrument>();
+    light->prepare (48000.0);
+    light->setOpen (true);
+    std::vector<float> block (480);
+    const auto play = [&] (double seconds, int note)
+    {
+        for (int i = 0; i < (int) (seconds * 100.0); ++i)
+        {
+            light->sing (0, { (float) note, note }, 0.5f, note > 0 ? 0.6f : 0.0f);
+            light->render (block.data(), block.size());
+        }
+    };
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+
+    play (0.5, 67); play (0.5, 69); play (1.5, 0);
+    CHECK_FALSE (light->getGuest().takeYours().has_value());
+    CHECK_FALSE (light->getGuest().answer (his));
+
+    light->getGuest().setInvited (true);
+    play (0.5, 67); play (0.5, 69); play (1.5, 0);
+    const auto yours = light->getGuest().takeYours();
+    REQUIRE (yours.has_value());
+    CHECK (yours->phrase.count == 2);
+    CHECK (yours->bpm == Catch::Approx (92.0));
+    REQUIRE (light->getGuest().answer (his));
+    bool heard = false;
+    for (int i = 0; i < 60; ++i)
+    {
+        play (0.05, 0);
+        heard = heard || light->getShown().guest;
+    }
+    CHECK (heard);
+
+    REQUIRE (light->getGuest().answer (his));
+    light->getGuest().setInvited (false);
+    play (3.0, 0);
+    CHECK_FALSE (light->getShown().guest);
+}
+
+TEST_CASE ("Guest: phrases as text, there and back, and nonsense is refused", "[jam][guest]")
+{
+    std::string error;
+    const auto p = phraseFromText ("60:0:1 64:1.25:0.5", error);
+    REQUIRE (p.count == 2);
+    CHECK (p.notes[1].at == 5);
+    CHECK (phraseToText (p) == "60:0:1 64:1.25:0.5");
+    std::string many;
+    for (int i = 0; i < 25; ++i)
+        many += "60:0:1 ";
+    for (const auto& bad : std::vector<std::string> { "", "  ", "60", "60:0", "60:0:1:90", "60:0:0", "60:-1:1", "128:0:1", "-1:0:1", "60.5:0:1", "60:15.5:1", "60:nan:1", "a:b:c", "60:0:1e400", many })
+    {
+        error.clear();
+        INFO (bad);
+        CHECK (phraseFromText (bad, error).empty());
+        CHECK_FALSE (error.empty());
+    }
 }

@@ -15,6 +15,14 @@ enum class Player : int { drums, bass, piano, strings };
 inline constexpr std::size_t numPlayers = 4;
 inline constexpr int nobody = -2, you = -1;     ///< besides 0..3 in Exchange
 
+/** How they talk to each other. */
+enum class Manner : int
+{
+    turns,      ///< one phrase each, one after the other
+    together,   ///< all at once
+    mixed       ///< now this, now that: a new way every few bars
+};
+
 /** A phrase in sixteenth notes from its beginning. Fixed size: it lives on the audio thread. */
 struct Phrase
 {
@@ -57,6 +65,10 @@ private:
     gives it back; another may answer him; then they leave room for you. Start
     again and they make way at once.
 
+    With Manner::together nobody waits for his turn: phrases are longer, a second
+    player joins in underneath with notes of the chord, the next one comes in
+    before the last has ended, and while you play they go on, only softer.
+
     Audio thread only. No allocation, no locks, no clock: time comes in as seconds. */
 class Players
 {
@@ -76,6 +88,11 @@ public:
     /** How hard they play while you leave it to them, 0..1. 0.5 is their own way. */
     void setMood (float) noexcept;
 
+    void setManner (Manner) noexcept;
+    Manner getManner() const noexcept                   { return manner; }
+    /** What they do at the moment; with Manner::mixed it changes. */
+    bool isTogether() const noexcept                    { return together; }
+
     void start() noexcept;
     void stop() noexcept;
     bool isRunning() const noexcept                     { return running; }
@@ -91,6 +108,10 @@ public:
 
     /** Who is answering at the moment, or nobody. */
     int getSpeaker() const noexcept                     { return speaking ? speaker : nobody; }
+    /** Mixed: who has it all to himself, or nobody. */
+    int getSoloist() const noexcept                     { return soloist; }
+    /** Together: who plays along with the one above, or nobody. */
+    int getSecond() const noexcept                      { return seconding ? second : nobody; }
     int getSpokenNote() const noexcept                  { return speaking ? spokenNote : 0; }
     int getDegree() const noexcept                      { return degree; }
     float getEnergy() const noexcept                    { return energy; }
@@ -100,6 +121,16 @@ public:
     Exchange getLastExchange() const noexcept           { return exchange; }
 
     const Phrase& getLastPhrase() const noexcept        { return said; }
+
+    /** The phrase of yours they last understood; count goes up with each. */
+    struct Yours { Phrase phrase; std::uint32_t count = 0; int endStep = 0; };
+    const Yours& getYours() const noexcept              { return yours; }
+
+    /** A player from outside answers: his phrase sounds as it is, from the next
+        beat on, as soon as you leave room (Manner::together: at once). The others
+        make way and then answer him. Dropped when there is no room for four bars. */
+    void hearGuest (const Phrase&) noexcept;
+    bool isGuestSpeaking() const noexcept               { return speaking && guestSpeaking; }
 
     /** A phrase given back: same rhythm and outline, but turned over, moved or
         decorated, in the player's own range, ending on a note of the chord. */
@@ -115,6 +146,10 @@ private:
     Phrase yourPhrase() const noexcept;
     void converse (double now) noexcept;
     void speak (int to, const Phrase&) noexcept;
+    void joinIn() noexcept;
+    void letGuestSpeak() noexcept;
+    void nextSection() noexcept;
+    Phrase longer (const Phrase&, const Phrase&, Player who) noexcept;
     float chance() noexcept;
     int oneOf (int n) noexcept                          { return (int) (chance() * (float) n) % n; }
 
@@ -139,7 +174,17 @@ private:
     bool speaking = false, everSaid = false;
     int speaker = nobody, turn = 0, answers = 0, room = 0, spokenFrom = 0, spokenEnd = 0, spokenNote = 0;
     Phrase line, said;
+    Manner manner = Manner::turns;
+    bool together = false, seconding = false;
+    int sectionEnd = 0, soloist = nobody;
+    float arc = 0.5f;                                   ///< mixed: how lively this section is
+    int second = nobody, secondFrom = 0, secondEnd = 0;
+    Phrase secondLine;
     Exchange exchange;
+    Yours yours;
+    Phrase guestLine;
+    bool guestWaiting = false, guestSpeaking = false, yoursTold = true;
+    int guestSince = 0;
 
     std::uint32_t random;
 };

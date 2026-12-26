@@ -51,11 +51,6 @@ public:
     /** "Copy setup" was pressed. */
     std::function<void()> onCopyMcpSetup;
 
-    /** M6d: the local model row. An empty button text hides the button;
-        an empty status hides the whole row (built without local model support). */
-    void setLocalModelState (const juce::String& status, const juce::String& buttonText);
-    std::function<void()> onLocalModelButton;
-
     /** M6e: the cloud model row. The stored key is never shown; `hasKey`
         only changes the hint in the key box. */
     void setCloudState (bool enabled, bool hasKey, int monthlyRequestLimit, const juce::String& status,
@@ -141,8 +136,6 @@ private:
     juce::TextEditor cloudKey, cloudLimit;
     juce::ComboBox cloudModel;
     juce::Label cloudLimitLabel, cloudStatus;
-    juce::Label localModelStatus;
-    juce::TextButton localModelButton;
     bool thinking = false;
     juce::String answerCommand, lastAnswer;
     void stateChanged()                                    { if (onStateChanged) onStateChanged(); }

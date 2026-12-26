@@ -53,11 +53,8 @@ AssistantPanel::AssistantPanel()
     autoApplyToggle.onClick = [this] { if (onAutoApplyToggled) onAutoApplyToggled (autoApplyToggle.getToggleState()); };
     copySetupButton.setTooltip ("Copies the settings to paste into the AI app's MCP configuration");
     copySetupButton.onClick = [this] { if (onCopyMcpSetup) onCopyMcpSetup(); };
-    localModelStatus.setFont (juce::FontOptions (13.0f));
-    localModelStatus.setColour (juce::Label::textColourId, theme::dimText);
-    localModelButton.onClick = [this] { if (onLocalModelButton) onLocalModelButton(); };
     cloudToggle.setColour (juce::ToggleButton::textColourId, theme::text);
-    cloudToggle.setTooltip ("When neither the built-in rules nor the local model understand, ask a cloud model (Claude) "
+    cloudToggle.setTooltip ("When neither the built-in rules nor Aurora understand, ask a cloud model (Claude) "
                             "with your own API key. Sends only the sentence, the tool list and the project summary "
                             "(tempo, track names); never audio. You still see every step before Apply.");
     cloudToggle.onClick = [this] { cloudEdited(); };
@@ -92,7 +89,6 @@ AssistantPanel::AssistantPanel()
     mcpStatus.setColour (juce::Label::textColourId, theme::dimText);
 
     for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameBox, &aiLabel, &aiBox, &removeButton, &hint, &message, &mcpToggle, &autoApplyToggle, &copySetupButton, &mcpStatus,
-                                                             &localModelStatus, &localModelButton,
                                                              &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         addAndMakeVisible (c);
 
@@ -122,7 +118,6 @@ void AssistantPanel::showPlanet (const AgentInfo& planet, const std::vector<AiCh
     }
 
     const auto* text = shown.ai.isEmpty() ? "先选一个 AI 放上去，再给它取名字。接上以后，它也会出现在首页。"
-                     : shown.ai == "local" ? "在这台电脑上跑，不用网络，也不花钱。"
                      : shown.ai == "cloud" ? "用你自己的 API key，按用量付费。只送出文字和轨道资讯，不送声音。"
                      : "支援 MCP 的 AI 都能接，例如 Claude Desktop、Codex、OpenCode。打开开关，复制设定，贴到那个 AI 的 MCP 设定里。";
     hint.setText (juce::String::fromUTF8 (text), juce::dontSendNotification);
@@ -154,13 +149,11 @@ void AssistantPanel::chooseAi (const juce::String& ai)
 
 void AssistantPanel::updateVisibility()
 {
-    const bool local = shown.ai == "local", cloud = shown.ai == "cloud", apps = shown.ai.startsWith ("app");
+    const bool cloud = shown.ai == "cloud", apps = shown.ai.startsWith ("app");
     for (auto* c : std::initializer_list<juce::Component*> { &mcpToggle, &autoApplyToggle, &copySetupButton, &mcpStatus })
         c->setVisible (apps);
     for (auto* c : std::initializer_list<juce::Component*> { &cloudToggle, &cloudKey, &cloudModel, &cloudLimit, &cloudLimitLabel, &cloudStatus })
         c->setVisible (cloud);
-    localModelStatus.setVisible (local);
-    localModelButton.setVisible (local && localModelButton.getButtonText().isNotEmpty());
 }
 
 void AssistantPanel::triggerSuggestedCommand()
@@ -220,14 +213,6 @@ void AssistantPanel::setMcpState (bool enabled, const juce::String& status)
     mcpToggle.setToggleState (enabled, juce::dontSendNotification);
     copySetupButton.setEnabled (enabled);
     mcpStatus.setText (status, juce::dontSendNotification);
-}
-
-void AssistantPanel::setLocalModelState (const juce::String& status, const juce::String& buttonText)
-{
-    localModelStatus.setText (status, juce::dontSendNotification);
-    localModelButton.setButtonText (buttonText);
-    updateVisibility();
-    resized();
 }
 
 void AssistantPanel::setCloudState (bool enabled, bool hasKey, int monthlyRequestLimit, const juce::String& status,
@@ -299,13 +284,7 @@ void AssistantPanel::resized()
     auto statusRow = area.removeFromTop (24);
     message.setBounds (area.removeFromTop (24));
 
-    if (shown.ai == "local")
-    {
-        if (localModelButton.isVisible())
-            localModelButton.setBounds (row.removeFromLeft (190).reduced (0, 2));
-        localModelStatus.setBounds (statusRow);
-    }
-    else if (shown.ai == "cloud")
+    if (shown.ai == "cloud")
     {
         cloudToggle.setBounds (row.removeFromLeft (130));
         cloudKey.setBounds (row.removeFromLeft (200).reduced (0, 3));

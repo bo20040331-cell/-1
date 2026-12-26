@@ -48,7 +48,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     setUp (brainLine, 15.0f, theme::dimText);
     setUp (youLine, 15.0f, theme::text);
     youLine.setText (zh ("● 你"), juce::dontSendNotification);
-    setBrainConnected (false);
+    setPresence (AuroraPresence::away);
 
     lowerButton.setTitle (zh ("降半音"));
     higherButton.setTitle (zh ("升半音"));
@@ -182,12 +182,26 @@ void LightView::showBandMenu()
     const bool playing = instrument.getShown().playing;
     menu.addItem (zh (playing ? "停止伴奏" : "开始伴奏"), [this, playing] { playing ? instrument.stopBand() : instrument.startBand(); });
     menu.addSeparator();
+    for (const auto& [manner, name] : { std::pair { jam::Manner::mixed, "自由变化" }, { jam::Manner::together, "一起合奏" }, { jam::Manner::turns, "一问一答" } })
+        menu.addItem (zh (name), true, instrument.getManner() == manner, [this, m = manner] { instrument.setManner (m); });
+    menu.addSeparator();
+    const bool invited = instrument.getGuest().isInvited();
+    menu.addItem (zh ("请接上的 AI 乐手来即兴"), true, invited, [this, invited] { inviteGuest (! invited); });
+    menu.addSeparator();
     for (size_t i = 0; i < jam::numPlayers; ++i)
         menu.addItem (zh (playerNames[i]), true, instrument.getPlayer ((jam::Player) i), [this, i]
         {
             instrument.setPlayer ((jam::Player) i, ! instrument.getPlayer ((jam::Player) i));
         });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bandButton));
+}
+
+void LightView::inviteGuest (bool come)
+{
+    instrument.getGuest().setInvited (come);
+    if (come && ! instrument.getShown().playing)
+        instrument.startBand();   // the clock both sides count by
+    caption.setText (zh (come ? "AI 乐手听得到你弹的音了，想好就接你的话。只出声音，不会写进专案。" : "AI 乐手听不到你弹的了。"), juce::dontSendNotification);
 }
 
 void LightView::settingsChanged() { showSettings(); }
@@ -243,14 +257,12 @@ void LightView::addMessage (const juce::String& from, const juce::String& text, 
     conversation.insertTextAtCaret (text);
 }
 
-void LightView::setBrainConnected (bool connected)
+void LightView::setPresence (AuroraPresence newPresence)
 {
-    if (brainConnected == connected && brainLine.getText().isNotEmpty())
+    if (presence == newPresence && brainLine.getText().isNotEmpty())
         return;
-    brainConnected = connected;
-    orb.setAlpha (connected ? 1.0f : 0.5f);
-    brainLine.setText (zh (connected ? "● Aurora，已接上" : "○ Aurora，还没接上"), juce::dontSendNotification);
-    brainLine.setColour (juce::Label::textColourId, connected ? theme::wineSoft : theme::dimText);
+    presence = newPresence;
+    showAuroraPresence (presence, brainLine, orb);
 }
 
 /** Around Aurora in a half circle, open towards you; further ones in a wider one. */
@@ -410,6 +422,9 @@ void LightView::refresh()
         addDot (who, { placeOf (who).x, speakerY }, 0.6f, colours[(size_t) who]);
     }
     lastSpeaker = who;
+    if (wasPlaying && ! shown.playing)
+        caption.setText (zh ("伴奏停了。没人弹 45 秒会自己休息，你一弹就回来；是你关的，就再按「伴奏」。"), juce::dontSendNotification);
+    wasPlaying = shown.playing;
 
     for (const auto& p : planets)
         p->setSounding (time < speakingUntil && p->getInfo().ai == speaking ? 1.0f : 0.0f);
@@ -419,7 +434,9 @@ void LightView::refresh()
         exchanges = shown.exchange.count;
         const auto from = shown.exchange.from, to = shown.exchange.to;
         threads.push_back ({ from, to, time });
-        if (to >= 0)
+        if (shown.guest)
+            caption.setText (zh ("AI 乐手接你的话。"), juce::dontSendNotification);
+        else if (to >= 0)
             caption.setText (zh ("伴奏的") + zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
                              juce::dontSendNotification);
     }

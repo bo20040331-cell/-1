@@ -226,6 +226,9 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 - **放哪裡**：`%APPDATA%\AURORA\Models\aurora-agent\`，或 AURORA 資料夾旁邊的 `Aurora小助手腦\`。裡面要有 `aurora-agent.json`（`name`、`base`、`adapter`、`system_prompt`，提示詞裡的 `{tracks}`、`{tempo}` 會換成現在的專案）和兩個 GGUF。找到就優先用它，沒有才用上面的一般模型。
 - **權重不在這個 repo**，AURORA 也不會下載或上傳它。
 - **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
+- **說到刪除不等於叫它刪**：問「刪掉會怎樣？」、說「我昨天刪了鋼琴軌」「不要刪」，都不會變成指令（`SmallTalk::isNotAnOrder`，在規則和模型之前）。引號裡的名字不算。
+- **不清楚就由身體先問**：模型很少反問，所以刪除一定要使用者自己說了「刪掉」之類的字；要動片段時，片段編號必須是使用者自己打的（模型看不到片段，它給的編號是猜的）。
+- **只有一個 Aurora**：這個小助手和會彈琴的大腦，對使用者是同一個 Aurora，都是中間那顆大星球，不另外給小星球（`PlanetList::isAurora`）。星球下面那行字說它現在能做什麼（`AuroraPresence`）：已接上／正在醒來／聽得懂指令，還不能即興／還沒接上。沒有任何本機模型時，View 選單可以下載一般模型。
 - 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。
 
 - **做完回頭看**：按套用之後，`lookBack()` 重新讀專案，核對真的改到了才說做好；沒改到就照實說。
@@ -235,6 +238,9 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 AI 程式連進 AURORA 之後，AURORA 沒辦法反過來叫醒它們；但它們多半有指令版，本機的樂手也是程式。`BandRoster`（`core/agent`，純 C++）讀使用者的名單，`BandCaller`（桌面版）負責開程式。
 
 - **名單**：`%APPDATA%\AURORA\band.json`，或 AURORA 資料夾旁邊的 `樂手名單.json`。每位：`name`、`call`（別名）、`client`（連進來時的名字）、`program`（由上往下找，第一個存在的就用；可用 `%LOCALAPPDATA%` 等和一個 `*`）、`arguments`（`{prompt}` 換成交代的話）、`folder`、`stays`（本機樂手，留著不走）、`with_aurora`＋`with_aurora_arguments`（跟 AURORA 一起開，先坐著等）、`brain`。
+- **自己保持連線**（`core/agent/StayConnected`、`BandCaller`）：`with_aurora` 而且 `stays` 或 `brain` 的成員，AURORA 每秒看一次在不在。程式結束就再開，程式開著卻一直沒接進來（樂手 60 秒、大腦 120 秒）就關掉重開；連續失敗時間隔越來越長，最長 5 分鐘，不會放棄。AI 連線關著時不叫樂手，大腦走自己的連線所以照樣接。首頁一句話寫誰接上、誰正在連、誰連不上和原因；有人不在就有「重新连接」，按下去會把 AI 連線打開並馬上去叫。在即興工作室喊名字效果一樣。
+- **「交给 Claude」只管准不准直接動手**：收回時 AI 要改東西會先問，連線不會斷。
+- **AURORA 開的程式拿不到 AURORA 的連線口**（`core::keepSocketFromChildren`，Windows 另外只交給它兩個檔案）：否則關掉的連線口會被它們留著，別人連得上卻沒人回答。
 - **怎麼叫**：在即興工作室打名字開頭，或名字加「來／叫／進／找／請」；「大家進來」叫全部。只是提到名字不會叫。
 - **安全**：只有使用者自己打的字能叫人，AI 說的話不行，也沒有工具能改名單。只開 `.exe`，不經過命令列殼層，使用者的話是一個完整參數。開起來的程式跟 AURORA 一起結束（Windows job object），輸出寫在名單旁的 `樂手紀錄`。
 - 名單含個人電腦路徑，不放進 repo。
@@ -301,6 +307,13 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
 - 本機模型尚未用真模型實際跑過（見 M6d）；雲端模型（M6e）尚未用真的 key 呼叫過；目前只支援 Anthropic（Claude）。用 MCP 時，理解句子的是使用者自己的 AI 應用程式。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。
+# 聊天和關心（`SmallTalk`）
+
+- 打字進來先看是不是聊天：打招呼、謝謝、再見、你是誰、你會什麼。這些是**寫好的固定句子**，每句都標明不是大腦想的。
+- 話裡有傷害自己的意思時，最先處理，不送給任何模型或雲端，回答關心和台灣的求助電話（1925、1995、1980、119、110）。寧可多關心一次，不要漏。即興工作室的對話裡也一樣會回，但那裡的話本來就會送給接上的 AI。
+- 「弹得难过一点」是音樂，不是心情；「你好，加一轨钢琴」仍然是指令。
+- 其他聊天，小助手還不會：會老實說，並告訴使用者可以問「你会什么」。
+
 # M6f assistant help chat
 
 M6f adds a scrollable assistant transcript and a free, offline help catalog in

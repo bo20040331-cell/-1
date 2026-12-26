@@ -308,6 +308,7 @@ private:
                     + ", undo=\"" + juce::String (document->getCommandBus().getUndoDescription().c_str())
                     + "\", redo=\"" + juce::String (document->getCommandBus().getRedoDescription().c_str()) + "\"]";
                 failures.add (diagnostic);
+                writeSmokeLogLine ("  not ok: " + diagnostic);
             };
             check (controller->isBodyServerListening() && ! controller->isBodyClientConnected(),
                    "BodyServer listens on loopback and starts disconnected");
@@ -1253,12 +1254,23 @@ private:
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么录音？")).wasOk()
                          && panel.getMessage().contains (juce::String::fromUTF8 ("回答")) && ! panel.hasPreview()
                          && editSession->getNumAudioTracks() == 0, "assistant answers a help question without changing the project");
+                for (const char* talk : { "你好", "谢谢", "你是谁？", "你会什么？", "今天天气真好", "我好难过", "我不想活了" })
+                {
+                    const auto said = juce::String::fromUTF8 (talk);
+                    check (controller->previewAiRequest (said).wasOk() && ! panel.isThinking() && ! panel.hasPreview()
+                             && panel.getLastAnswer().contains (juce::String::fromUTF8 ("固定回复")) && editSession->getNumAudioTracks() == 0,
+                           "everyday talk gets an answer: " + said);
+                }
+                check (panel.getLastAnswer().contains ("1925"), "a user in distress is told where to find help");
                 check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
                 panel.triggerSuggestedCommand();
                 check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");
                 controller->cancelAiChange();
                 check (! panel.hasPreview() && editSession->getNumAudioTracks() == 1, "cancelled help action leaves project unchanged");
+                for (const char* talk : { "我昨天删了第一轨", "刪掉第一軌會怎樣？", "不要删第一轨" })
+                    check (controller->previewAiRequest (juce::String::fromUTF8 (talk)).wasOk() && ! panel.hasPreview() && ! panel.isThinking(),
+                           "talking about deleting prepares nothing: " + juce::String::fromUTF8 (talk));
                 check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "remove the smoke test track");
                 panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
                 check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
@@ -1377,6 +1389,13 @@ private:
                     // presses a button and pulls a fader.
                     auto& control = view.getHandControl();
                     auto& studio = view.getWorkspaces().getAIStudio();
+                    // A hand cannot touch what another program's window covers, so stay on top.
+                    mainWindow->setAlwaysOnTop (true);
+                    const auto reachable = [&] (juce::Point<float> at)
+                    {
+                        const auto* hit = juce::Desktop::getInstance().findComponentAt (view.localPointToGlobal (at).roundToInt());
+                        return hit != nullptr && hit->getTopLevelComponent() == mainWindow.get();
+                    };
                     view.showAssistantPopup (false);
                     view.showHomeScreen (true);
                     double seconds = 1.0;
@@ -1404,6 +1423,8 @@ private:
                     const auto clickOn = [&] (juce::Point<float> at)
                     {
                         handAt (hand::SampleShape::open, at, 120);
+                        if (! reachable (at))
+                            writeSmokeLogLine ("  another window covers AURORA where the hand presses");
                         holdHand (hand::SampleShape::pinch, 6);
                         holdHand (hand::SampleShape::open, 5);
                     };
@@ -1477,6 +1498,22 @@ private:
                                           { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
                             check (page.getConversation().contains ("E minor, 90 BPM?") && page.getConversation().contains (juce::String::fromUTF8 ("小夜")),
                                    "the user sees what it says, under the name of its planet");
+                            const auto ask = [&] (const char* tool, agent::Json arguments)
+                            {
+                                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 72 }, { "method", "tools/call" },
+                                              { "params", { { "name", tool }, { "arguments", std::move (arguments) } } } }, collect);
+                                return mcpReplies.back().dump();
+                            };
+                            const agent::Json phrase { { "notes", "72:0:1 76:1:1" } };
+                            check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos
+                                     && ask ("hear_light_instrument", agent::Json::object()).find ("60:") == std::string::npos,
+                                   "an AI neither hears nor sounds before the user invites it");
+                            page.inviteGuest (true);
+                            check (view.getLightInstrument().getGuest().isInvited()
+                                     && ask ("answer_light_instrument", phrase).find ("Not invited") == std::string::npos, "the user lets it in");
+                            page.inviteGuest (false);
+                            view.getLightInstrument().stopBand();
+                            check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos, "and out again");
                             mcpReplies.resize (before);   // the checks after this count the answers about changes
                         }
                         const auto sing = [&] (float left, float right)
@@ -1504,6 +1541,7 @@ private:
                     }
                     control.setEnabled (false);
                     check (! control.getBubble().isVisible(), "hand control off: no hand");
+                    mainWindow->setAlwaysOnTop (false);
                     studio.pickAgent ({});
                     view.showHomeScreen (false);
                     view.getWorkspaces().showWorkspace (Workspace::aiStudio);

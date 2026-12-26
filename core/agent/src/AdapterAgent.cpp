@@ -167,6 +167,26 @@ namespace
             || hasAny (request, std::array { "最", "中间", "中間", "正中", "置中", "半" });
     }
 
+    bool saysDelete (const std::string& request)
+    {
+        return hasAny (lower (request), std::array { "删", "刪", "去掉", "拿掉", "移除", "丢掉", "丟掉", "不要", "清掉", "清空", "delete", "remove" });
+    }
+
+    /** Whether the user typed this number themselves. */
+    bool saysNumber (const std::string& request, double wanted)
+    {
+        const auto isDigit = [] (char c) { return c >= '0' && c <= '9'; };
+        for (std::size_t i = 0; i < request.size();)
+        {
+            auto end = i;
+            while (end < request.size() && isDigit (request[end])) ++end;
+            if (end > i && end - i < 10 && std::abs (std::stod (request.substr (i, end - i)) - wanted) < 0.5)
+                return true;
+            i = std::max (end, i + 1);
+        }
+        return false;
+    }
+
     std::string instrumentPreset (const std::string& said)
     {
         const auto s = lower (said);
@@ -220,7 +240,7 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
                  ? j.at (key).get<std::string>() : std::string (otherwise);
     };
     if (action == "ask")    return Result::fail (text ("question", "你说的是哪一个？"));
-    if (action == "refuse") return Result::fail (text ("reason", "这个我还不会。"));
+    if (action == "refuse") return Result::fail (text ("reason", "这个我还不会。想知道我会什么，可以问「你会什么」。"));
     if (action == "undo" || action == "redo" || action == "stop" || action == "export_wav")
         return Result::fail ("这个直接按上面的按钮最快，我只负责改谱和音轨。");
 
@@ -232,9 +252,9 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
         return nullptr;
     }();
     if (spec == nullptr)
-        return Result::fail ("这个我还不会。");
+        return Result::fail ("这个我还不会。想知道我会什么，可以问「你会什么」。");
 
-    const auto params = j.contains ("params") && j.at ("params").is_object() ? j.at ("params") : Json::object();
+    auto params = j.contains ("params") && j.at ("params").is_object() ? j.at ("params") : Json::object();
     PlanStep step;
     step.tool = action;
     auto& args = step.arguments;
@@ -242,6 +262,20 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
     {
         return std::any_of (spec->parameters.begin(), spec->parameters.end(), [name] (const auto& p) { return p.name == name; });
     };
+
+    // The model rarely asks when it is unsure, so what cannot be guessed is asked
+    // here: deleting needs the user's own word for it, and a clip its number
+    // (the model is not shown the clips, so any number it gives is made up).
+    if ((action.starts_with ("delete_") || action.starts_with ("remove_")) && ! saysDelete (request))
+        return Result::fail ("你是要删掉东西吗？要的话，请说「删掉」和要删哪一个。");
+    for (const auto& p : spec->parameters)
+        if (p.name == "clip" || p.name == "clip_id")
+            if (const auto clip = numberParam (params, { p.name.c_str() }); ! clip || ! saysNumber (request, *clip))
+            {
+                if (p.required)
+                    return Result::fail ("你说的是哪个片段？我分不出来，请直接在画面上点它来改。");
+                params.erase (p.name);   // the track the user named decides
+            }
 
     // Which track? The user's words decide, not the model's guess.
     int track = 0;

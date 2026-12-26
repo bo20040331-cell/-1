@@ -19,7 +19,7 @@ constexpr std::array<Topic, 10> help {{
     {"导出", "导出 wav 渲染 bounce", "使用 File > Export WAV，选择目标位置即可导出当前工程的混音。", ""},
     {"存档与复原", "存档 保存 復原 恢复 自动保存", "使用 File > Save 保存 .aurora 工程。AURORA 会定期写入自动恢复资料；重新启动时可选择恢复未保存的工作。", ""},
     {"MCP", "mcp 外部 ai 客户端", "在助手面板启用 Allow AI apps (MCP)，再按 Copy setup 将配置贴到兼容客户端。客户端提出的修改仍须在 AURORA 按 Apply。", ""},
-    {"本机模型", "本机 本地 模型 下载 离线", "助手面板的本机模型列可下载或取消模型。模型在本机运行；没有模型时仍可使用内建规则。", ""},
+    {"Aurora 的小助手", "本机 本地 模型 下载 离线 小助手", "Aurora 用它听懂随口说的指令，在这台电脑上运行，不用网络。没有的时候，View 菜单里会有「下载 Aurora 的小助手」；没下载也听得懂内建的说法。", ""},
     {"云端模型", "云端 cloud api key 月上限", "在助手面板启用 Cloud model，输入自己的 API key 并设置每月请求上限。云端请求只发送文字和工程摘要，不会发送音讯。", ""}
 }};
 bool contains (const std::string& text, const std::string& token) { return !token.empty() && text.find(token) != std::string::npos; }
