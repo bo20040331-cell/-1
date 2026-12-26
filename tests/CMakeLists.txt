@@ -25,6 +25,7 @@ target_sources(aurora_tests PRIVATE hand/HandGesturesTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::hand)
 target_sources(aurora_tests PRIVATE jam/JamTests.cpp jam/MidiTapTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::jam)
+target_sources(aurora_tests PRIVATE theory/TheoryTests.cpp theory/AudioHarmonyTests.cpp theory/SongChordsTests.cpp analysis/ListenTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
@@ -33,6 +34,7 @@ target_link_libraries(aurora_tests PRIVATE
     aurora::agent
     aurora::mcp_bridge
     aurora::analysis
+    aurora::theory
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.

@@ -42,6 +42,7 @@ if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_SYSTEM_PROCESSOR MATC
 endif()
 add_subdirectory(core/hand)
 add_subdirectory(core/jam)
+add_subdirectory(core/theory)
 add_subdirectory(apps/mcp-bridge)
 
 if(AURORA_BUILD_APP)

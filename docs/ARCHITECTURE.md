@@ -71,6 +71,12 @@ aurora_analysis (core/analysis)         純 C++20，不依賴其他 AURORA 模�
 ├── estimateKey                         調性偵測
 └── ClipAnalysisStore                   每個片段的分析結果（依片段目前播放的檔案範圍；修剪後視為未分析），只在 UI 執行緒使用
 
+aurora_theory (core/theory)             純 C++20＋nlohmann/json，不依賴其他 AURORA 模組（見 THEORY.md）
+├── Note／Clip／TimeSignature            以拍為單位的音符與片段；拍、小節、秒換算
+├── Key／spellPitch／scaleDegree         依調性拼寫音名（Eb 不寫 D#）、級數
+├── detectKey／refineMinorForm          從音符判斷調性（Krumhansl–Kessler＋旋律線索）與小調種類
+└── validateClip／parseClipJson／緊湊文字   片段驗證、JSON 讀入前把關、可來回轉換的文字格式
+
 aurora_commands (core/commands)         純 C++20
 ├── Command                             validate／apply／revert 介面
 └── CommandBus                          驗證、Undo/Redo、交易、變更通知
@@ -86,6 +92,7 @@ aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine �
 相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`；AI 助手：`core/agent/daw → core/engine＋core/agent → core/commands`（`core/agent` 本身不依賴 engine 與 JUCE）。
 
 - **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭完全不出現 Tracktion 型別：`EngineHost` 與 `EditSession` 以不透明的 `Impl` 持有 Tracktion 物件（定義在 `.cpp`；`src/EngineHostImpl.h` 只有前置宣告），對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
+- **`core/theory`** 獨立於其他模組（標準函式庫＋nlohmann/json），離線、可重現；會配置記憶體，不可在音訊執行緒呼叫。目前還沒有其他模組呼叫它，接到 AI 助手與 Compose 工作區是下一步。
 - **`core/analysis`** 獨立於其他模組（只用標準函式庫），之後由 `core/engine`／桌面程式在背景執行緒呼叫；不可在音訊執行緒呼叫。
 - **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project`、`core/agent` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
 - JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。
