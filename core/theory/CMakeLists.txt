@@ -5,7 +5,9 @@
 
 add_library(aurora_theory STATIC
     include/aurora/theory/Theory.h
-    src/Theory.cpp)
+    include/aurora/theory/AudioHarmony.h
+    src/Theory.cpp
+    src/AudioHarmony.cpp)
 add_library(aurora::theory ALIAS aurora_theory)
 
 target_include_directories(aurora_theory PUBLIC include)

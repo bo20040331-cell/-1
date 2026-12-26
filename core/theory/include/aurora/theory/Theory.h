@@ -18,6 +18,7 @@
     Google Creative Lab's GemJam (Apache-2.0); this file is an independent
     C++ implementation, see docs/THEORY.md and docs/THIRD_PARTY_LICENSES.md. */
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -131,6 +132,13 @@ struct KeyEstimate
     (minor allows its raised 6th and 7th). Returns nullopt with no notes.
     Reports major or naturalMinor; use refineMinorForm to name the minor form. */
 std::optional<KeyEstimate> detectKey (const std::vector<Note>&);
+
+/** The same key scoring on a pitch-class weight profile (index 0 = C), for
+    audio, where there are no notes, only how strongly each pitch class
+    sounds. firstPc / lastPc: pitch classes of the first and last chord roots,
+    or -1 when unknown. nullopt if all weights are 0. */
+std::optional<KeyEstimate> detectKeyFromProfile (const std::array<double, 12>& weights,
+                                                 int firstPc = -1, int lastPc = -1);
 
 /** In a minor key: harmonicMinor if the raised 7th appears and the raised
     6th does not, melodicMinor if both appear, otherwise naturalMinor. */

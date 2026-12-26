@@ -298,24 +298,16 @@ constexpr double rawLeadingTonePenalty = 0.05; // minor key, raised 7th and no t
 
 } // namespace
 
-std::optional<KeyEstimate> detectKey (const std::vector<Note>& notes)
+namespace
 {
-    std::array<double, 12> hist {};
+/** Scores all 24 keys on a pitch-class weight profile. firstPc / lastPc are the
+    first and last notes' pitch classes, or -1 when unknown (audio). */
+std::optional<KeyEstimate> scoreKeys (const std::array<double, 12>& hist, int firstPc, int lastPc)
+{
     double total = 0.0;
-    const Note* first = nullptr;
-    const Note* last = nullptr;
-
-    for (const auto& n : notes)
-    {
-        if (n.durationBeats <= 0.0 || n.pitch < 0 || n.pitch > 127)
-            continue;
-        hist[static_cast<std::size_t> (n.pitch % 12)] += n.durationBeats;
-        total += n.durationBeats;
-        if (first == nullptr || n.startBeat < first->startBeat) first = &n;
-        if (last == nullptr || n.startBeat >= last->startBeat) last = &n;
-    }
-
-    if (total <= 0.0)
+    for (auto v : hist)
+        total += std::max (0.0, v);
+    if (! (total > 0.0) || ! std::isfinite (total))
         return std::nullopt;
 
     struct Candidate { Key key; double score; };
@@ -331,11 +323,11 @@ std::optional<KeyEstimate> detectKey (const std::vector<Note>& notes)
             double outside = 0.0;
             for (int pc = 0; pc < 12; ++pc)
                 if (! inKeyFamily (mod (pc - tonic, 12), minor))
-                    outside += hist[static_cast<std::size_t> (pc)];
+                    outside += std::max (0.0, hist[static_cast<std::size_t> (pc)]);
             score -= outsideScalePenalty * outside / total;
 
-            if (first->pitch % 12 == tonic) score += firstNoteTonicBonus;
-            if (last->pitch % 12 == tonic)  score += lastNoteTonicBonus;
+            if (firstPc == tonic) score += firstNoteTonicBonus;
+            if (lastPc == tonic)  score += lastNoteTonicBonus;
 
             // A raised 7th in "minor" that never resolves is weaker evidence.
             if (minor && hist[static_cast<std::size_t> (mod (tonic + 11, 12))] > 0.0
@@ -346,19 +338,45 @@ std::optional<KeyEstimate> detectKey (const std::vector<Note>& notes)
         }
     }
 
-    std::sort (all.begin(), all.end(), [] (const Candidate& a, const Candidate& b)
+    std::sort (all.begin(), all.end(), [] (const Candidate& x, const Candidate& y)
     {
-        if (a.score != b.score) return a.score > b.score;
+        if (x.score != y.score) return x.score > y.score;
         // Stable, explainable tie-break: fewer accidentals, then major.
-        const int fa = std::abs (keySignatureFifths (a.key));
-        const int fb = std::abs (keySignatureFifths (b.key));
+        const int fa = std::abs (keySignatureFifths (x.key));
+        const int fb = std::abs (keySignatureFifths (y.key));
         if (fa != fb) return fa < fb;
-        return ! a.key.isMinor() && b.key.isMinor();
+        return ! x.key.isMinor() && y.key.isMinor();
     });
 
-    const double runnerUp = all[1].score;
-    const double margin = all[0].score - runnerUp;
+    const double margin = all[0].score - all[1].score;
     return KeyEstimate { all[0].key, all[0].score, std::clamp (margin / 0.5, 0.0, 1.0) };
+}
+} // namespace
+
+std::optional<KeyEstimate> detectKey (const std::vector<Note>& notes)
+{
+    std::array<double, 12> hist {};
+    const Note* first = nullptr;
+    const Note* last = nullptr;
+
+    for (const auto& n : notes)
+    {
+        if (n.durationBeats <= 0.0 || n.pitch < 0 || n.pitch > 127)
+            continue;
+        hist[static_cast<std::size_t> (n.pitch % 12)] += n.durationBeats;
+        if (first == nullptr || n.startBeat < first->startBeat) first = &n;
+        if (last == nullptr || n.startBeat >= last->startBeat) last = &n;
+    }
+
+    if (first == nullptr)
+        return std::nullopt;
+    return scoreKeys (hist, first->pitch % 12, last->pitch % 12);
+}
+
+std::optional<KeyEstimate> detectKeyFromProfile (const std::array<double, 12>& weights, int firstPc, int lastPc)
+{
+    const auto valid = [] (int pc) { return pc >= 0 && pc < 12 ? pc : -1; };
+    return scoreKeys (weights, valid (firstPc), valid (lastPc));
 }
 
 Key refineMinorForm (Key key, const std::vector<Note>& notes)

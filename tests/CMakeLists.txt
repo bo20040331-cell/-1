@@ -15,7 +15,8 @@ add_executable(aurora_tests
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
     analysis/ClipAnalysisStoreTests.cpp
-    theory/TheoryTests.cpp)
+    theory/TheoryTests.cpp
+    theory/AudioHarmonyTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
