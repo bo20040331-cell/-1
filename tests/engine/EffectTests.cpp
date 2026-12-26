@@ -259,8 +259,8 @@ TEST_CASE ("Changing the delay length while playing keeps playing from the same 
         return peak;
     };
 
-    // The playback graph may start a little later on a slow machine (the first
-    // blocks are then silent), so follow the sound instead of counting from play().
+    // On a slow machine the first blocks are silent although playback already moves on
+    // (the file is not read yet), so follow the sound instead of counting from play().
     auto runUntil = [&run] (bool wantSound, int maxBlocks)
     {
         const auto deadline = juce::Time::getMillisecondCounter() + 10000;
@@ -274,6 +274,13 @@ TEST_CASE ("Changing the delay length while playing keeps playing from the same 
         return false;
     };
 
+    // Once with sound, so that the file is ready; then from the beginning. Without this the
+    // first sound heard can already be the second tone, when the first went by unread.
+    session.play();
+    REQUIRE (runUntil (true, 2000));
+    session.stop();
+    session.setPositionSeconds (0.0);
+    REQUIRE (runUntil (false, 200));
     session.play();
     REQUIRE (runUntil (true, 2000));   // the first tone has started
     REQUIRE (runUntil (false, 40));    // .. and ended (0.30 s): now at the start of the gap
