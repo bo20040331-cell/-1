@@ -113,6 +113,113 @@ TEST_CASE ("Jam: they make way at once when you play", "[jam]")
     CHECK (s.band.getSpeaker() == nobody);
 }
 
+TEST_CASE ("Jam: together, a second player joins in and nobody stops when you play", "[jam]")
+{
+    int bothAt = 0, longest = 0, wrong = 0, whileYouPlay = 0;
+    for (const bool together : { false, true })
+    {
+        Session s;
+        s.band.setManner (together ? Manner::together : Manner::turns);
+        for (const auto n : { 60, 64, 67, 72 })
+            s.run (0.4, n);
+        int both = 0, alone = 0;
+        for (int i = 0; i < 1200; ++i)
+        {
+            s.run (0.01);
+            const auto one = s.band.getSpeaker(), two = s.band.getSecond();
+            both += one != nobody && two != nobody ? 1 : 0;
+            alone += one == nobody ? 1 : 0;
+            wrong += one != nobody && one == two ? 1 : 0;
+            longest = std::max (longest, (int) s.band.getLastPhrase().count);
+        }
+        if (! together)
+        {
+            CHECK (both == 0);
+            continue;
+        }
+        bothAt = both;
+        CHECK (alone < 600);          // they play most of the time
+        for (int i = 0; i < 600 && s.band.getSpeaker() == nobody; ++i)
+            s.run (0.01);
+        REQUIRE (s.band.getSpeaker() != nobody);
+        s.run (0.006, 67);
+        CHECK (s.band.getSpeaker() != nobody);
+        for (int i = 0; i < 12; ++i)
+        {
+            s.run (0.65, std::array { 60, 64, 67, 72 }[(std::size_t) (i % 4)]);
+            whileYouPlay += s.band.getSpeaker() != nobody ? 1 : 0;
+        }
+        CHECK (s.band.isRunning());
+    }
+    CHECK (bothAt > 200);             // more than two of the twelve seconds
+    CHECK (longest >= 8);
+    CHECK (wrong == 0);
+    CHECK (whileYouPlay >= 6);
+}
+
+TEST_CASE ("Jam: mixed, they do not keep to one way of playing", "[jam]")
+{
+    int ways[3] {};      // turns, together, one alone
+    int changes = 0, last = -1;
+    std::vector<int> speakers (4);
+    Session s;
+    s.band.setManner (Manner::mixed);
+    for (int round = 0; round < 10; ++round)
+    {
+        for (const auto n : { 60, 64, 67, 72 })
+            s.run (0.4, n);
+        for (int i = 0; i < 80; ++i)
+        {
+            s.run (0.1);
+            const auto way = s.band.isTogether() ? 1 : s.band.getSoloist() != nobody ? 2 : 0;
+            ++ways[way];
+            changes += last >= 0 && way != last ? 1 : 0;
+            last = way;
+            if (const auto who = s.band.getSpeaker(); who >= 0)
+                ++speakers[(std::size_t) who];
+        }
+    }
+    for (const auto w : ways)
+        CHECK (w > 80);          // each at least a tenth of the time
+    CHECK (changes >= 8);
+    for (const auto p : { Player::bass, Player::piano, Player::strings })
+        CHECK (speakers[(std::size_t) p] > 40);
+}
+
+TEST_CASE ("Jam: together, everything stays in the key and nobody plays who rests", "[jam]")
+{
+    for (int without = 0; without < 4; ++without)
+    {
+        Players band ((std::uint32_t) (without + 3));
+        band.setManner (without % 2 == 0 ? Manner::together : Manner::mixed);
+        const Key key { 9, true };
+        band.setKey (key);
+        band.setPresent ((Player) without, false);
+        band.start();
+        for (int step = 0; step < 16 * 40; ++step)
+        {
+            const auto now = step * band.sixteenth();
+            if (step % 64 < 20)
+                for (int k = 0; k < 8; ++k)
+                    band.hear (key.noteAt (35 + (step / 4) % 5), 0.7f, now + k * 0.02);
+            const auto list = band.step (now + 0.16);
+            CHECK (list.view().size() < SoundList::capacity);
+            for (const auto& s : list.view())
+            {
+                if (s.kind >= Sound::Kind::soloBass)
+                    CHECK (key.contains (s.pitch));
+                const auto who = s.kind == Sound::Kind::soloBass ? Player::bass : s.kind == Sound::Kind::soloPiano ? Player::piano
+                               : s.kind == Sound::Kind::soloStrings ? Player::strings : Player::drums;
+                if (s.kind >= Sound::Kind::soloBass)
+                    CHECK ((int) who != without);
+            }
+        }
+        for (int step = 0; step < 16 * 40 && band.isRunning(); ++step)
+            (void) band.step (200.0 + step * band.sixteenth());
+        CHECK_FALSE (band.isRunning());   // still rests when nobody plays
+    }
+}
+
 TEST_CASE ("Jam: they play the chords they are given, round and round", "[jam]")
 {
     Players band;

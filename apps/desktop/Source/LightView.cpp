@@ -182,6 +182,9 @@ void LightView::showBandMenu()
     const bool playing = instrument.getShown().playing;
     menu.addItem (zh (playing ? "停止伴奏" : "开始伴奏"), [this, playing] { playing ? instrument.stopBand() : instrument.startBand(); });
     menu.addSeparator();
+    for (const auto& [manner, name] : { std::pair { jam::Manner::mixed, "自由变化" }, { jam::Manner::together, "一起合奏" }, { jam::Manner::turns, "一问一答" } })
+        menu.addItem (zh (name), true, instrument.getManner() == manner, [this, m = manner] { instrument.setManner (m); });
+    menu.addSeparator();
     for (size_t i = 0; i < jam::numPlayers; ++i)
         menu.addItem (zh (playerNames[i]), true, instrument.getPlayer ((jam::Player) i), [this, i]
         {
@@ -408,6 +411,9 @@ void LightView::refresh()
         addDot (who, { placeOf (who).x, speakerY }, 0.6f, colours[(size_t) who]);
     }
     lastSpeaker = who;
+    if (wasPlaying && ! shown.playing)
+        caption.setText (zh ("伴奏停了。没人弹 45 秒会自己休息，你一弹就回来；是你关的，就再按「伴奏」。"), juce::dontSendNotification);
+    wasPlaying = shown.playing;
 
     for (const auto& p : planets)
         p->setSounding (time < speakingUntil && p->getInfo().ai == speaking ? 1.0f : 0.0f);

@@ -32,6 +32,37 @@ void Players::setPresent (Player p, bool shouldPlay) noexcept
     present[(std::size_t) p] = shouldPlay;
     if (! shouldPlay && speaking && speaker == (int) p)
         speaking = false;
+    if (! shouldPlay && seconding && second == (int) p)
+        seconding = false;
+}
+
+void Players::setManner (Manner m) noexcept
+{
+    if (manner == m)
+        return;
+    manner = m;
+    together = m == Manner::together;
+    seconding = false;
+    soloist = nobody;
+    sectionEnd = position;
+}
+
+/** Mixed: turns, all together, or one of them for himself, for two to five bars. Never the same twice. */
+void Players::nextSection() noexcept
+{
+    const auto now = soloist != nobody ? 2 : together ? 1 : 0;
+    const auto next = (now + 1 + oneOf (2)) % 3;
+    together = next == 1;
+    soloist = nobody;
+    if (next == 2)
+    {
+        const auto from = oneOf (3);
+        for (int i = 0; i < 3 && soloist == nobody; ++i)
+            if (const auto p = std::array { Player::piano, Player::strings, Player::bass }[(std::size_t) ((from + i) % 3)]; isPresent (p))
+                soloist = (int) p;
+    }
+    sectionEnd = position + stepsPerBar * (2 + oneOf (4));
+    arc = next == 1 ? 0.6f + 0.3f * chance() : 0.25f + 0.4f * chance();
 }
 
 void Players::setBpm (double b) noexcept
@@ -44,13 +75,14 @@ void Players::start() noexcept
 {
     running = true;
     position = 0;
-    speaking = false;
+    speaking = seconding = false;
     answers = room = 0;
+    sectionEnd = 0;
 }
 
 void Players::stop() noexcept
 {
-    running = speaking = false;
+    running = speaking = seconding = false;
 }
 
 //==============================================================================
@@ -80,7 +112,8 @@ void Players::hear (int note, float loudness, double now) noexcept
     singing = true;
     energy += (std::clamp (loudness * 1.1f, 0.15f, 1.0f) - energy) * (float) std::clamp (gap, 0.0, 0.1) * 1.2f;
     answers = room = 0;
-    speaking = false;   // you play: they make way
+    if (! together)
+        speaking = false;   // you play: they make way
 }
 
 void Players::setMood (float m) noexcept
@@ -156,12 +189,12 @@ Phrase Players::reply (const Phrase& phrase, Player who) noexcept
         return out;
 
     const auto first = key.stepOf (phrase.notes[0].pitch);
-    const auto manner = oneOf (4);
+    const auto way = oneOf (7);
     const auto up = chance() < 0.5f ? 1 : -1;
     for (const auto& n : phrase.view())
     {
         const auto step = key.stepOf (n.pitch);
-        switch (manner)
+        switch (way)
         {
             case 1:  out.add ({ key.noteAt (2 * first - step), n.at, n.length }); break;   // upside down
             case 2:  out.add ({ key.noteAt (step + 2 * up), n.at, n.length }); break;      // a third away
@@ -173,6 +206,17 @@ Phrase Players::reply (const Phrase& phrase, Player who) noexcept
                     break;
                 }
                 [[fallthrough]];
+            case 4:  out.add ({ key.noteAt (step), n.at + (n.at % 8 != 0 ? 0 : 2), std::max (2, n.length - 2) }); break;   // off the beat
+            case 5:                                                                         // short notes, said twice
+                if (n.length >= 4 && out.count + 2 <= 14)
+                {
+                    out.add ({ key.noteAt (step), n.at, 1 });
+                    out.add ({ key.noteAt (step), n.at + 2, 2 });
+                    break;
+                }
+                out.add ({ key.noteAt (step), n.at, 1 });
+                break;
+            case 6:  out.add ({ key.noteAt (step + (int) out.count % 3), n.at, n.length }); break;   // climbs away from yours
             default: out.add ({ key.noteAt (step), n.at, n.length }); break;               // yours, only the end differs
         }
     }
@@ -209,13 +253,17 @@ void Players::speak (int to, const Phrase& phrase) noexcept
     std::array<Player, 3> can {};
     std::size_t count = 0;
     for (const auto p : { Player::piano, Player::strings, Player::bass })
-        if (isPresent (p) && (int) p != to)
+        if (isPresent (p) && (soloist != nobody ? (int) p == soloist : (int) p != to))
             can[count++] = p;
     if (count == 0 || phrase.empty())
         return;
 
     const auto who = can[(std::size_t) turn++ % count];
     line = reply (phrase, who);
+    if (together || soloist != nobody)
+        line = longer (line, phrase, who);
+    else if (manner == Manner::mixed && line.count > 3 && chance() < 0.3f)
+        line.count = 2 + (std::size_t) oneOf (2);   // only a few notes this time
     const auto& last = line.notes[line.count - 1];
     speaking = everSaid = true;
     speaker = (int) who;
@@ -225,12 +273,70 @@ void Players::speak (int to, const Phrase& phrase) noexcept
     said = line;
     ++answers;
     exchange = { to, speaker, exchange.count + 1 };
+    if (seconding && second == speaker)
+        seconding = false;   // he has the word now
+}
+
+/** The answer and one more like it, one or two bars later, if it fits. */
+Phrase Players::longer (const Phrase& first, const Phrase& heardPhrase, Player who) noexcept
+{
+    auto out = first;
+    if (first.empty() || first.count * 2 > Phrase::capacity)
+        return out;
+    const auto& last = first.notes[first.count - 1];
+    const auto shift = std::max (1, (last.at + last.length + stepsPerBar / 2 - 1) / (stepsPerBar / 2)) * (stepsPerBar / 2);
+    const auto more = reply (heardPhrase, who);
+    for (const auto& n : more.view())
+        out.add ({ n.pitch, n.at + shift, n.length });
+    return out;
+}
+
+/** Another player goes along with the one who speaks: his rhythm, half a bar
+    later, on notes of the chord, so that the two fit. */
+void Players::joinIn() noexcept
+{
+    std::array<Player, 3> can {};
+    std::size_t count = 0;
+    for (const auto p : { Player::strings, Player::piano, Player::bass })
+        if (isPresent (p) && (int) p != speaker)   // never both at once
+            can[count++] = p;
+    if (count == 0 || said.empty())
+        return;
+    const auto who = can[(std::size_t) turn % count];
+    secondLine = reply (said, who);
+    const auto chord = key.chord (degree);
+    for (std::size_t i = 0; i < secondLine.count; ++i)
+        for (int k = 0; k < 6; ++k)
+        {
+            auto& p = secondLine.notes[i].pitch;
+            const auto fits = [&chord] (int n) { return std::any_of (chord.begin(), chord.end(), [n] (int c) { return (n - c) % 12 == 0; }); };
+            if (fits (p + k)) { p += k; break; }
+            if (fits (p - k)) { p -= k; break; }
+        }
+    const auto& last = secondLine.notes[secondLine.count - 1];
+    second = (int) who;
+    secondFrom = position;
+    secondEnd = last.at + last.length + 2;
+    seconding = true;
 }
 
 /** Who talks next? Asked on every beat. */
 void Players::converse (double now) noexcept
 {
     const auto quiet = now - lastHeard;
+    if (together)
+    {
+        const auto at = position - spokenFrom;
+        if (speaking && ! seconding && ! singing && at >= stepsPerBar / 2 && spokenEnd - at > 6)
+            joinIn();
+        // You go on playing: somebody goes along with what you just played.
+        if (singing && ! speaking && position % stepsPerBar == 0 && heardCount >= 3)
+            if (const auto phrase = yourPhrase(); phrase.count >= 2)
+                speak (you, phrase);
+        // The next one comes in on the last beat of the one before.
+        if (speaking && ! singing && answers > 0 && answers < 6 && spokenEnd - at <= 4)
+            speaking = false;
+    }
     if (speaking || singing || quiet < pauseSeconds)
         return;
     if (heardCount > 0 && answers == 0)
@@ -243,13 +349,13 @@ void Players::converse (double now) noexcept
             return;
         }
     }
-    if (everSaid && answers > 0 && answers < 3)
+    if (everSaid && answers > 0 && answers < (together ? 6 : 3))
     {
         speak (speaker, said);
         return;
     }
     // They have answered: two bars of room for you. If you only listen, they go on among themselves.
-    if (everSaid && ++room >= 8)
+    if (everSaid && ++room >= (together ? 4 : 8))
     {
         room = 0;
         answers = 1;
@@ -271,12 +377,17 @@ SoundList Players::step (double now) noexcept
         singing = false;
     if (s == 0)
         chooseChord (bar);
+    if (manner == Manner::mixed && s == 0 && position >= sectionEnd)
+        nextSection();
     if (s % 4 == 0)
         converse (now);
     if (! running)
         return out;
     if (! singing)
-        energy += (mood - energy) * (mood == 0.5f ? 0.004f : 0.02f);
+    {
+        const bool theirOwn = mood == 0.5f;
+        energy += ((theirOwn && manner == Manner::mixed ? arc : mood) - energy) * (theirOwn && manner != Manner::mixed ? 0.004f : 0.02f);
+    }
 
     const auto six = (float) sixteenth(), e = energy;
     const auto behind = (singing ? 0.34f : 0.44f) + 0.4f * e;   // quieter while you play
@@ -319,10 +430,20 @@ SoundList Players::step (double now) noexcept
             {
                 spokenNote = n.pitch;
                 out.add ({ speaker == (int) Player::bass ? K::soloBass : speaker == (int) Player::piano ? K::soloPiano : K::soloStrings,
-                           n.pitch, six * (float) n.length, 0.44f });
+                           n.pitch, six * (float) n.length, singing ? 0.2f : 0.44f });
             }
         if (at >= spokenEnd)
             speaking = false;
+    }
+    if (seconding)
+    {
+        const auto at = position - secondFrom;
+        for (const auto& n : secondLine.view())
+            if (n.at == at)
+                out.add ({ second == (int) Player::bass ? K::soloBass : second == (int) Player::piano ? K::soloPiano : K::soloStrings,
+                           n.pitch, six * (float) n.length, singing ? 0.12f : 0.26f });
+        if (at >= secondEnd)
+            seconding = false;
     }
     ++position;
     return out;

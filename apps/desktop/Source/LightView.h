@@ -121,6 +121,7 @@ private:
     std::deque<Thread> threads;
     juce::Rectangle<int> sky;
     std::uint32_t exchanges = 0;
+    bool wasPlaying = false;
     int lastSpeaker = jam::nobody;
     float speakerY = 0.0f;
     double lastRefresh = 0.0;

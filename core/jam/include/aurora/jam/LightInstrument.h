@@ -54,6 +54,8 @@ public:
     void setChords (std::uint32_t packed) noexcept      { chords.store (packed, std::memory_order_relaxed); }
     std::uint32_t getChords() const noexcept            { return chords.load (std::memory_order_relaxed); }
     void setMood (float m) noexcept                     { mood.store (m, std::memory_order_relaxed); }
+    void setManner (Manner m) noexcept                  { manner.store ((int) m, std::memory_order_relaxed); }
+    Manner getManner() const noexcept                   { return (Manner) manner.load (std::memory_order_relaxed); }
     /** The players begin by themselves when you do. After stopBand() they wait until startBand(). */
     void startBand() noexcept                           { bandWish.store (1, std::memory_order_release); }
     void stopBand() noexcept                            { bandWish.store (-1, std::memory_order_release); }
@@ -87,6 +89,7 @@ private:
     std::array<Hand, numHands> hands;
     std::array<std::atomic<bool>, numPlayers> players { true, true, true, true };
     std::atomic<bool> open { false };
+    std::atomic<int> manner { (int) Manner::mixed };
     std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
     std::atomic<bool> minor { false };
     std::atomic<std::uint32_t> chords { 0 };
