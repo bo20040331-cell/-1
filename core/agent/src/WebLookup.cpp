@@ -86,6 +86,28 @@ namespace
         return std::any_of (s.begin(), s.end(), [] (char c) { const auto u = static_cast<unsigned char> (c); return u >= 0xe3 && u <= 0xe9; });
     }
 
+    int countCharacters (const std::string& s)
+    {
+        return static_cast<int> (std::count_if (s.begin(), s.end(), [] (char c) { return (static_cast<unsigned char> (c) & 0xc0) != 0x80; }));
+    }
+
+    /** For comparing a title with the question: no spaces, no case, and the
+        characters of music and names in one script. */
+    std::string alike (const std::string& text)
+    {
+        static constexpr std::array<std::pair<const char*, const char*>, 44> pairs { {
+            { "藍", "蓝" }, { "調", "调" }, { "階", "阶" }, { "樂", "乐" }, { "聲", "声" }, { "彈", "弹" }, { "節", "节" }, { "譜", "谱" }, { "鋼", "钢" }, { "農", "农" }, { "爾", "尔" },
+            { "貝", "贝" }, { "師", "师" }, { "風", "风" }, { "鄉", "乡" }, { "搖", "摇" }, { "滾", "滚" }, { "電", "电" }, { "錄", "录" }, { "混", "混" }, { "響", "响" }, { "壓", "压" },
+            { "縮", "缩" }, { "學", "学" }, { "國", "国" }, { "華", "华" }, { "東", "东" }, { "張", "张" }, { "鄧", "邓" }, { "麗", "丽" }, { "傑", "杰" }, { "倫", "伦" }, { "陳", "陈" },
+            { "劉", "刘" }, { "馬", "马" }, { "點", "点" }, { "對", "对" }, { "進", "进" }, { "關", "关" }, { "係", "系" }, { "靈", "灵" }, { "絃", "弦" }, { "長", "长" }, { "蕭", "萧" } } };
+        auto s = lower (text);
+        s.erase (std::remove (s.begin(), s.end(), ' '), s.end());
+        for (const auto& [from, to] : pairs)
+            for (auto at = s.find (from); at != std::string::npos; at = s.find (from, at))
+                s.replace (at, std::string_view (from).size(), to), at += std::string_view (to).size();
+        return s;
+    }
+
     const char* siteFor (const std::string& query)
     {
         return hasChinese (query) ? "https://zh.wikipedia.org" : "https://en.wikipedia.org";
@@ -193,7 +215,13 @@ WebLookup::Found WebLookup::answer (const std::string& query, int httpStatus, co
             }
     std::stable_sort (pages.begin(), pages.end(), [] (const Page& a, const Page& b) { return a.index < b.index; });
 
-    const auto best = std::find_if (pages.begin(), pages.end(), [] (const Page& p) { return p.text.find_first_not_of (" \n") != std::string::npos; });
+    // The page that is called like the question, wherever it stands; else the first one.
+    const auto hasText = [] (const Page& p) { return p.text.find_first_not_of (" \n") != std::string::npos; };
+    const auto wanted = alike (query);
+    auto best = std::find_if (pages.begin(), pages.end(), [&] (const Page& p) { return hasText (p) && alike (p.title) == wanted; });
+    const bool exact = best != pages.end();
+    if (! exact)
+        best = std::find_if (pages.begin(), pages.end(), hasText);
     if (best == pages.end())
         return { "维基百科上没找到「" + query + "」。换个说法再试试？", {} };
 
@@ -201,7 +229,8 @@ WebLookup::Found WebLookup::answer (const std::string& query, int httpStatus, co
     if (text.size() < best->text.size())
         text += "…";
     const auto source = siteFor (query) + std::string ("/?curid=") + std::to_string (best->id);
-    auto out = "维基百科「" + best->title + "」：\n" + text
+    auto out = (exact ? "维基百科「" + best->title + "」：\n"
+                      : "没有正好叫「" + query + "」的条目，最接近的是「" + best->title + "」，不一定是你要的：\n") + text
              + "\n\n出处：" + source + "（文字授权 CC BY-SA 4.0）";
     std::string others;
     for (const auto& p : pages)
@@ -217,6 +246,16 @@ std::string WebLookup::switchedOff()
     return "上网查资料现在是关着的，所以我没有连出去。要用的话，在 View 菜单打开「允许上网查资料」。";
 }
 
+bool WebLookup::isTooLong (const std::string& query)
+{
+    return countCharacters (query) > (hasChinese (query) ? 24 : 70);
+}
+
+std::string WebLookup::tooLong()
+{
+    return "这句太长，维基百科会查到不相干的东西，所以我没去查。用几个字说就好，例如「上网查卡农」。";
+}
+
 std::string WebLookup::whatToLookUp()
 {
     return "你想查什么？例如「上网查蓝调音阶」。我只会把要查的那几个字送给维基百科。";
@@ -225,7 +264,7 @@ std::string WebLookup::whatToLookUp()
 std::string WebLookup::commandFor (const std::string& question)
 {
     const auto q = queryFrom (question);
-    return q.empty() ? std::string() : "上网查：" + q;
+    return q.empty() || isTooLong (q) ? std::string() : "上网查：" + q;
 }
 
 } // namespace aurora::agent

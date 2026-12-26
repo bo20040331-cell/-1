@@ -40,6 +40,9 @@ public:
 
     /** Fixed lines. */
     static std::string switchedOff();
+    /** A whole sentence finds pages that have nothing to do with it. */
+    static bool isTooLong (const std::string& query);
+    static std::string tooLong();
     static std::string whatToLookUp();
     /** The typed command that looks `question` up, offered as a button; empty when it does not fit. */
     static std::string commandFor (const std::string& question);

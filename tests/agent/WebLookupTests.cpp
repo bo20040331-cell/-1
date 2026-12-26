@@ -85,3 +85,34 @@ TEST_CASE ("no connection, no page and nonsense are said plainly", "[lookup]")
             CHECK (f.source.empty());
         }
 }
+
+TEST_CASE ("a page that is not called like the question is said to be only near", "[lookup]")
+{
+    const auto body = [] (std::initializer_list<const char*> titles)
+    {
+        Json pages = Json::array();
+        int id = 0;
+        for (const auto* t : titles)
+            pages.push_back ({ { "pageid", ++id }, { "index", id }, { "title", t }, { "extract", std::string ("内容 ") + t } });
+        return Json { { "query", { { "pages", pages } } } }.dump();
+    };
+    // What the real Wikipedia gave on 2026-12-27.
+    CHECK (WebLookup::answer ("卡农和弦", 200, body ({ "卡農 (帕海貝爾)" })).text.find ("不一定是你要的") != std::string::npos);
+    CHECK (WebLookup::answer ("藍調音階", 200, body ({ "藍調" })).text.find ("不一定是你要的") != std::string::npos);
+
+    // The right one further down is taken, in either script, whatever the case.
+    const auto scale = WebLookup::answer ("藍調音階", 200, body ({ "藍調", "蓝调音阶" }));
+    CHECK (scale.text.find ("不一定") == std::string::npos);
+    CHECK (scale.source.ends_with ("curid=2"));
+    CHECK (WebLookup::answer ("Circle of fifths", 200, body ({ "circle of Fifths" })).text.find ("不一定") == std::string::npos);
+}
+
+TEST_CASE ("a whole speech is not looked up", "[lookup]")
+{
+    std::string speech = "上网查一下";
+    for (int i = 0; i < 14; ++i) speech += "卡农和弦为什么这么多流行歌都在用，";
+    CHECK (WebLookup::isTooLong (WebLookup::queryFrom (speech)));
+    CHECK (WebLookup::commandFor (speech).empty());
+    CHECK_FALSE (WebLookup::isTooLong (WebLookup::queryFrom ("上网查一下蓝调音阶和五声音阶的关系")));
+    CHECK_FALSE (WebLookup::isTooLong (WebLookup::queryFrom ("look up the difference between a dorian and an aeolian scale online")));
+}
