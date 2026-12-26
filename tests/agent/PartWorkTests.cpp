@@ -100,7 +100,7 @@ TEST_CASE ("The plan touches new tracks only, in every attempt", "[agent][parts]
     for (int attempt = 0; attempt < parts::maxAttempts; ++attempt)
     {
         const auto p = parts::plan (g, project(), attempt);
-        REQUIRE (p.steps.size() == 9);
+        REQUIRE (p.steps.size() == 11);
         CHECK (p.steps[0].tool == "set_tempo");
         for (const auto& s : p.steps)
             if (s.arguments.contains ("track"))

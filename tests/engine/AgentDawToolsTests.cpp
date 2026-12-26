@@ -850,6 +850,34 @@ TEST_CASE ("Parts are right in other time signatures", "[agent][parts][engine]")
     }
 }
 
+TEST_CASE ("Written chords and drums together do not clip, whatever plays them", "[agent][parts][engine]")
+{
+    for (const auto* text : { "写 Cmaj7 G7 Am7 Fmaj7 的和弦加鼓", "用电钢琴写 Cmaj7 G7 Am7 Fmaj7 的和弦加舞曲的鼓", "用铺底写 C G Am F 的和弦加鼓", "用拨弦写 C G Am F 的和弦加鼓" })
+    {
+        Workshop w;
+        const auto done = w.work (text, w.ears);
+        INFO (text << "\n" << done.text);
+        CHECK (done.good);
+        CHECK (done.attempts == 1);
+        const auto chords = w.ears (1, 0.0, 16.0), drums = w.ears (2, 0.0, 16.0);
+        CHECK (chords + drums < 1.0);
+        CHECK (chords > 0.1);   // and not whispering either
+        CHECK (drums > 0.2);
+    }
+}
+
+TEST_CASE ("A part that is too loud is taken back and written quieter", "[agent][parts][engine]")
+{
+    Workshop w;
+    int calls = 0;
+    const auto done = w.work ("写 C G Am F 的和弦", [&] (int t, double a, double b) { return ++calls <= 1 ? 2.1 : w.ears (t, a, b); });
+    INFO (done.text);
+    CHECK (done.good);
+    CHECK (done.attempts == 2);
+    CHECK (done.text.find ("太大声") != std::string::npos);
+    CHECK (w.readProject().at ("tracks").at (0).at ("volume_db").get<double>() < -16.0);
+}
+
 TEST_CASE ("A silent attempt is taken back and written another way", "[agent][parts][engine]")
 {
     Workshop w;
