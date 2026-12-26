@@ -16,6 +16,10 @@ namespace aurora::agent::cloud
 core::Result postJson (const HttpRequest&, int timeoutMs, const std::atomic<bool>* cancel,
                        int& httpStatus, std::string& body);
 
+/** The same as a GET without a body (WebLookup). Follows no redirect. */
+core::Result getText (const HttpRequest&, int timeoutMs, const std::atomic<bool>* cancel,
+                      int& httpStatus, std::string& body);
+
 /** Sends the plan request and reads the answer (the caller turns its text into a Plan with llm::parsePlanOutput). */
 core::Result askForPlan (const CloudSettings&, const std::string& systemPrompt, const std::string& sentence,
                          const std::atomic<bool>* cancel, CloudAnswer& answer,

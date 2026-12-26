@@ -35,6 +35,8 @@ AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
     notNowButton.onClick = [this] { if (panel.onCancel) panel.onCancel(); };
     doItButton.setButtonText (zh ("帮我做"));
     doItButton.onClick = [this] { panel.triggerSuggestedCommand(); };
+    sourceButton.setButtonText (zh ("用浏览器打开出处"));
+    sourceButton.onClick = [this] { juce::URL (panel.getSource()).launchInDefaultBrowser(); };
     undoButton.setButtonText (zh ("撤销 AI 修改"));
     undoButton.onClick = [this] { if (panel.onUndo) panel.onUndo(); };
     sendButton.setButtonText (zh ("发送"));
@@ -48,6 +50,7 @@ AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
     addChildComponent (applyButton);
     addChildComponent (notNowButton);
     addChildComponent (doItButton);
+    addChildComponent (sourceButton);
     addChildComponent (undoButton);
     refresh();
 }
@@ -108,6 +111,8 @@ void AssistantPopup::refresh()
     notNowButton.setButtonText (zh (panel.isThinking() ? "停下" : "先不要"));
     const bool idle = ! panel.hasPreview() && ! panel.isThinking();
     doItButton.setVisible (idle && panel.hasSuggestedCommand());
+    doItButton.setButtonText (zh (panel.suggestsLookup() ? "上网查" : "帮我做"));
+    sourceButton.setVisible (idle && panel.getSource().isNotEmpty());
     undoButton.setVisible (idle && panel.isUndoEnabled());
     sendButton.setEnabled (! panel.isThinking());
     resized();
@@ -147,7 +152,7 @@ void AssistantPopup::resized()
     input.setBounds (inputRow);
     area.removeFromBottom (8);
 
-    if (applyButton.isVisible() || notNowButton.isVisible() || doItButton.isVisible() || undoButton.isVisible())
+    if (applyButton.isVisible() || notNowButton.isVisible() || doItButton.isVisible() || sourceButton.isVisible() || undoButton.isVisible())
     {
         auto buttons = area.removeFromBottom (36);
         if (applyButton.isVisible())
@@ -159,6 +164,8 @@ void AssistantPopup::resized()
             notNowButton.setBounds (buttons.removeFromLeft (100));
         if (doItButton.isVisible())
             doItButton.setBounds (buttons.removeFromLeft (100));
+        if (sourceButton.isVisible())
+            sourceButton.setBounds (buttons.removeFromLeft (150));
         if (undoButton.isVisible())
             undoButton.setBounds (buttons.removeFromRight (120));
         area.removeFromBottom (8);

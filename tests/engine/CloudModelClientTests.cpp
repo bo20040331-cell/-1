@@ -4,6 +4,7 @@
 
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/LlmPlanPrompt.h"
+#include "aurora/agent/WebLookup.h"
 
 #include <juce_core/juce_core.h>
 
@@ -180,4 +181,19 @@ TEST_CASE ("Cloud model: Cancel stops a request the server never answers", "[eng
     CHECK (r.failed());
     CHECK (r.getError() == "Cancelled");
     CHECK (took < std::chrono::seconds (5));   // not the 120 s timeout
+}
+
+TEST_CASE ("Looking up: one GET with the words and nothing else, and its answer", "[engine][agent][lookup]")
+{
+    FakeProvider wiki (200, R"({"query":{"pages":[{"pageid":42,"index":1,"title":"Blues","extract":"A music genre."}]}})");
+    const auto address = wiki.url();
+    int status = 0;
+    std::string body;
+    REQUIRE (getText (agent::WebLookup::request ("蓝调 & 爵士", address.substr (0, address.find ("/v1"))), 5000, nullptr, status, body).wasOk());
+    CHECK (status == 200);
+    CHECK (agent::WebLookup::answer ("蓝调", status, body).text.find ("A music genre.") != std::string::npos);
+    CHECK (wiki.received.starts_with ("GET /w/api.php?action=query&"));
+    CHECK (wiki.received.find ("gsrsearch=%E8%93%9D%E8%B0%83%20%26%20%E7%88%B5%E5%A3%AB&") != std::string::npos);
+    CHECK (wiki.received.find ("User-Agent: AURORA-DAW") != std::string::npos);
+    CHECK (wiki.received.ends_with ("\r\n\r\n"));
 }
