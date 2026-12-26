@@ -105,6 +105,24 @@ TEST_CASE ("Own assistant: a bit quieter starts from the level now", "[agent][ad
     CHECK (arguments (R"({"action": "set_tempo", "params": {"bpm": 95}})", "速度改 95") == Json { { "bpm", 95 } });
 }
 
+TEST_CASE ("Own assistant: it looks again after a change", "[agent][adapter]")
+{
+    std::string found;
+    CHECK (adapter::lookBack ({ "set_track_pan", { { "track", 1 }, { "pan", -0.5 } }, "" }, project(), found).wasOk());
+    CHECK (found == "第 1 轨 GPT bass：声像 -0.5");
+    const auto wrong = adapter::lookBack ({ "set_track_pan", { { "track", 1 }, { "pan", 1.0 } }, "" }, project(), found);
+    CHECK (wrong.failed());
+    CHECK (wrong.getError().find ("-0.5") != std::string::npos);
+    CHECK (found.empty());
+    CHECK (adapter::lookBack ({ "set_tempo", { { "bpm", 90 } }, "" }, project(), found).wasOk());
+    CHECK (found == "速度 90");
+    // A track that is gone, and steps it cannot compare.
+    CHECK (adapter::lookBack ({ "set_track_mute", { { "track", 9 }, { "muted", true } }, "" }, project(), found).failed());
+    CHECK (adapter::lookBack ({ "set_tempo", { { "change_bpm", 5 } }, "" }, project(), found).wasOk());
+    CHECK (found.empty());
+    CHECK (adapter::lookBack ({ "delete_track", { { "track", 1 } }, "" }, nullptr, found).wasOk());
+}
+
 TEST_CASE ("Own assistant: other parameters and forms", "[agent][adapter]")
 {
     CHECK (arguments (R"({"action": "add_track", "params": {"track": 1}})", "幫我加一軌").empty());

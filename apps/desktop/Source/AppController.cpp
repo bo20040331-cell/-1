@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AppController.h"
+#include "aurora/agent/AdapterAgent.h"
 
 #include "AudioSettingsDialog.h"
 
@@ -366,7 +367,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
     mcpServer->getRoom().onMessage = [this] (const agent::StudioRoom::Message& m)
     {
-        view.getLightView().addMessage (juce::String::fromUTF8 (m.from.c_str()), juce::String::fromUTF8 (m.text.c_str()), m.byUser);
+        view.getLightView().addMessage (juce::String::fromUTF8 ((m.byUser ? m.from : agent::McpServer::displayName (m.from)).c_str()), juce::String::fromUTF8 (m.text.c_str()), m.byUser);
         mcpServer->answerListeners();
         if (! m.byUser && mcpServer->getRoom().getRemaining() == 0)
             view.showStatusMessage (juce::String::fromUTF8 ("AI 们聊很多了，先停一下：你说一句，他们就能继续"));
@@ -586,6 +587,8 @@ TimelineContent AppController::makeTimelineContent() const
     }
 
     const auto& s = document.getSettings();
+    for (const auto& c : agent::findProjectChords (session, s).chords)
+        content.chords.push_back ({ session.beatsToSeconds (c.startBeat), session.beatsToSeconds (c.endBeat), juce::String (c.name) });
     content.tempoBpm = s.tempoBpm;
     content.beatsPerBar = s.timeSignature.numerator;
     content.beatUnit = s.timeSignature.denominator;
@@ -1034,6 +1037,7 @@ core::Result AppController::applyAiChange()
     if (aiPending.isEmpty())   // the drag's refresh dropped a stale preview
         return core::Result::fail ("The project changed after the preview");
 
+    const auto plan = aiPending.getPlan();
     const auto report = aiAgent->approve (std::move (aiPending));
     aiPending = {};
     auto answer = std::exchange (mcpAnswer, nullptr);
@@ -1049,6 +1053,28 @@ core::Result AppController::applyAiChange()
         panel.showMessage (text, true);
         view.showStatusMessage (text, true);
         return core::Result::fail (report.error);
+    }
+
+    // Look again instead of believing it: does the project now say what was asked?
+    // (Only the last step: an earlier one may have been changed on purpose by it.)
+    if (agent::Json after; ! plan.steps.empty() && aiAgent->read ("get_project", agent::Json::object(), after).wasOk())
+    {
+        std::string found;
+        if (const auto r = agent::adapter::lookBack (plan.steps.back(), after, found); r.failed())
+        {
+            const auto text = juce::String::fromUTF8 ("改了，但回头一看不对：") + juce::String::fromUTF8 (r.getError().c_str())
+                            + juce::String::fromUTF8 ("。可以按 Ctrl+Z 撤销。");
+            panel.showMessage (text, true);
+            view.showStatusMessage (text, true);
+            return core::Result::ok();
+        }
+        if (! found.empty() && plan.steps.size() == 1)
+        {
+            panel.showMessage (juce::String::fromUTF8 ("改好了，我回头看过：") + juce::String::fromUTF8 (found.c_str())
+                                   + juce::String::fromUTF8 ("。不满意可以按 Ctrl+Z 撤销。"), false);
+            view.showStatusMessage (juce::String::fromUTF8 (report.undoDescription.c_str()));
+            return core::Result::ok();
+        }
     }
 
     const auto text = juce::String::fromUTF8 ("改好了，一共 ") + juce::String (report.stepsApplied)
@@ -3203,10 +3229,7 @@ namespace
     /** AI apps introduce themselves with technical names; people know them by these. */
     juce::String appName (const juce::String& client)
     {
-        if (client.startsWithIgnoreCase ("codex") || client.startsWithIgnoreCase ("chatgpt"))   return "GPT";
-        if (client.startsWithIgnoreCase ("antigravity") || client.startsWithIgnoreCase ("gemini"))   return "Gemini";
-        if (client.startsWithIgnoreCase ("claude"))   return "Claude";
-        return client;
+        return juce::String::fromUTF8 (agent::McpServer::displayName (client.toStdString()).c_str());
     }
 
     /** What an AI app is doing, short enough for its planet. */
@@ -3271,6 +3294,9 @@ void AppController::refreshAgents()
     for (const auto& p : planets.get())
     {
         const bool on = p.ai.isNotEmpty() && connected.contains (p.ai);
+        // Planets that came by themselves go when their AI goes; those the user named stay.
+        if (! on && p.name.isEmpty() && p.ai.startsWith ("app:"))
+            continue;
         const auto choice = std::find_if (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == p.ai; });
         const auto aiName = p.ai.isEmpty() ? zh ("空星球") : choice != choices.end() ? choice->name : p.ai;
         agents.push_back ({ p.id, p.ai, p.name.isNotEmpty() ? p.name : aiName,
@@ -3280,7 +3306,7 @@ void AppController::refreshAgents()
                 if (juce::String::fromUTF8 (name.c_str()).substring (0, 40) == p.ai.substring (4))
                     agents.back().doing = describeActivity (activity);
         if (! on && p.ai.startsWith ("app:"))
-            agents.back().doing = zh (isMcpEnabled() ? "离线，去它的程序叫它" : "AI 连线关着");
+            agents.back().doing = zh (isMcpEnabled() ? "离线，在即兴工作室喊它的名字" : "AI 连线关着");
     }
     view.getHomeScreen().setAgents (agents);
     view.getLightView().setAgents (agents);

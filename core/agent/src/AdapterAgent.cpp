@@ -338,4 +338,34 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
     return Result::ok();
 }
 
+Result lookBack (const PlanStep& step, const Json& project, std::string& found)
+{
+    found.clear();
+    struct Check { const char* tool; const char* argument; const char* field; const char* words; };
+    static constexpr std::array<Check, 6> checks { {
+        { "set_track_volume", "db", "volume_db", "音量 dB" }, { "set_track_pan", "pan", "pan", "声像" },
+        { "set_track_mute", "muted", "muted", "静音" },       { "set_track_solo", "solo", "solo", "独奏" },
+        { "set_master_volume", "db", "master_volume_db", "总音量 dB" }, { "set_tempo", "bpm", "tempo_bpm", "速度" } } };
+
+    const auto check = std::find_if (checks.begin(), checks.end(), [&step] (const Check& c) { return step.tool == c.tool; });
+    if (check == checks.end() || ! project.is_object() || ! step.arguments.contains (check->argument))
+        return Result::ok();   // nothing to compare ("a bit louder" has no one right value)
+
+    const auto trackNumber = step.arguments.contains ("track") && step.arguments.at ("track").is_number_integer()
+                               ? step.arguments.at ("track").get<int>() : 0;
+    const auto place = trackNumber > 0 ? currentTrack (project, trackNumber) : project;
+    const auto name = trackNumber > 0 ? "第 " + std::to_string (trackNumber) + " 轨 " + trackName (place) + "：" : std::string();
+    if (! place.contains (check->field))
+        return trackNumber > 0 ? Result::fail (name + "看不到这一轨了") : Result::ok();
+
+    const auto& wanted = step.arguments.at (check->argument);
+    const auto& now = place.at (check->field);
+    const auto write = [] (const Json& v) { return v.is_boolean() ? std::string (v.get<bool>() ? "开" : "关") : v.is_number() ? number (v.get<double>()) : v.dump(); };
+    const bool same = wanted.is_number() && now.is_number() ? std::abs (wanted.get<double>() - now.get<double>()) < 0.011 : wanted == now;
+    if (! same)
+        return Result::fail (name + check->words + " 现在是 " + write (now) + "，不是 " + write (wanted));
+    found = name + check->words + " " + write (now);
+    return Result::ok();
+}
+
 } // namespace aurora::agent::adapter

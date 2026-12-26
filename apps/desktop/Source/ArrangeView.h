@@ -53,8 +53,17 @@ struct TimelineContent
         std::vector<Note> notes;      ///< MIDI only
     };
 
+    /** A chord of the song, drawn under the bar numbers. */
+    struct Chord
+    {
+        double startSeconds = 0.0, endSeconds = 0.0;
+        juce::String name;
+        bool operator== (const Chord&) const;
+    };
+
     std::vector<Track> tracks;
     std::vector<Clip> clips;
+    std::vector<Chord> chords;
     double tempoBpm = 120.0;
     int beatsPerBar = 4, beatUnit = 4;
 
@@ -227,7 +236,7 @@ public:
     float secondsToX (double seconds) const;
 
     static constexpr int headerWidth = 200;
-    static constexpr int rulerHeight = 28;
+    static constexpr int barRowHeight = 28, chordRowHeight = 16, rulerHeight = barRowHeight + chordRowHeight;
     static constexpr int trackHeight = 76;
     static constexpr int scrollBarSize = 12;
 

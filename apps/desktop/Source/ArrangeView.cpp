@@ -14,6 +14,11 @@ bool TimelineContent::Note::operator== (const Note& o) const
     return pitch == o.pitch && juce::exactlyEqual (startBeat, o.startBeat) && juce::exactlyEqual (lengthBeats, o.lengthBeats);
 }
 
+bool TimelineContent::Chord::operator== (const Chord& o) const
+{
+    return juce::exactlyEqual (startSeconds, o.startSeconds) && juce::exactlyEqual (endSeconds, o.endSeconds) && name == o.name;
+}
+
 bool TimelineContent::operator== (const TimelineContent& o) const
 {
     auto sameTrack = [] (const Track& a, const Track& b)
@@ -29,7 +34,7 @@ bool TimelineContent::operator== (const TimelineContent& o) const
             && a.midi == b.midi && juce::exactlyEqual (a.contentStartBeat, b.contentStartBeat) && a.notes == b.notes;
     };
 
-    return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit
+    return juce::exactlyEqual (tempoBpm, o.tempoBpm) && beatsPerBar == o.beatsPerBar && beatUnit == o.beatUnit && chords == o.chords
         && std::equal (tracks.begin(), tracks.end(), o.tracks.begin(), o.tracks.end(), sameTrack)
         && std::equal (clips.begin(), clips.end(), o.clips.begin(), o.clips.end(), sameClip);
 }
@@ -311,23 +316,25 @@ public:
             if (bar % step == 0)
             {
                 g.setColour (theme::dimText);
-                g.drawVerticalLine ((int) x, 12.0f, (float) getHeight());
+                g.drawVerticalLine ((int) x, 12.0f, (float) barRowHeight);
                 g.setColour (theme::text);
                 g.drawText (juce::String (bar + 1), (int) x + 4, 2, 50, 14, juce::Justification::centredLeft, false);
             }
             else if (step <= 4)
             {
                 g.setColour (theme::outline);
-                g.drawVerticalLine ((int) x, 18.0f, (float) getHeight());
+                g.drawVerticalLine ((int) x, 18.0f, (float) barRowHeight);
             }
 
             if (showBeats)
             {
                 g.setColour (theme::outline);
                 for (int beat = 1; beat < c.beatsPerBar; ++beat)
-                    g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds + beat * beatSeconds), 22.0f, (float) getHeight());
+                    g.drawVerticalLine ((int) owner.secondsToX (bar * barSeconds + beat * beatSeconds), 22.0f, (float) barRowHeight);
             }
         }
+
+        paintChords (g);
 
         g.setColour (theme::outline);
         g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
@@ -349,6 +356,32 @@ public:
     }
 
 private:
+    /** Where the chords change. The one under the playhead is lit. */
+    void paintChords (juce::Graphics& g) const
+    {
+        g.setColour (theme::panel);
+        g.fillRect (0, barRowHeight, getWidth(), chordRowHeight);
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        float freeFrom = -1.0f;   // a name that does not fit is left out, not squeezed
+        for (const auto& chord : owner.content.chords)
+        {
+            const auto x = owner.secondsToX (chord.startSeconds), end = owner.secondsToX (chord.endSeconds);
+            if (end < 0.0f || x > (float) getWidth())
+                continue;
+            const bool now = owner.playheadSeconds >= chord.startSeconds && owner.playheadSeconds < chord.endSeconds;
+            const juce::Rectangle<float> box (x, (float) barRowHeight + 1.0f, std::max (1.0f, end - x - 1.0f), (float) chordRowHeight - 2.0f);
+            g.setColour (now ? theme::accent.withAlpha (0.55f) : theme::accent.withAlpha (0.16f));
+            g.fillRect (box);
+            const auto left = std::max (x, 0.0f) + 4.0f;   // still readable when its start has scrolled away
+            const auto width = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), chord.name);
+            if (left < freeFrom || left + width > end)
+                continue;
+            g.setColour (theme::text);
+            g.drawText (chord.name, juce::Rectangle<float> (left, box.getY(), width + 4.0f, box.getHeight()), juce::Justification::centredLeft, false);
+            freeFrom = left + width + 3.0f;
+        }
+    }
+
     void report (const juce::MouseEvent& e)
     {
         if (owner.onPositionClicked)
@@ -1313,7 +1346,7 @@ void ArrangeView::resized()
     if (automationLane != nullptr && automationLane->isVisible())
         automationLane->setBounds (area.removeFromBottom (AutomationLane::preferredHeight));
     auto top = area.removeFromTop (rulerHeight);
-    auto corner = top.removeFromLeft (headerWidth).reduced (6, 3);
+    auto corner = top.removeFromLeft (headerWidth).withHeight (barRowHeight).reduced (6, 3);
     addTrackButton.setBounds (corner.removeFromLeft (55));
     corner.removeFromLeft (3);
     addInstrumentButton.setBounds (corner.removeFromLeft (57));

@@ -36,4 +36,9 @@ std::string buildGrammar();
 core::Result toPlan (const std::string& answer, const std::string& request,
                      const ToolRegistry&, const Json& project, Plan& out);
 
+/** Looks at the project again after a step was applied. What it finds, in the
+    user's language ("第 2 轨 Bass：声像 1"), or a failure that says what is
+    not as asked. Empty text: a kind of step that get_project cannot show. */
+core::Result lookBack (const PlanStep&, const Json& projectAfter, std::string& found);
+
 } // namespace aurora::agent::adapter

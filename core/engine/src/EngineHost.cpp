@@ -119,8 +119,44 @@ namespace
     }
 }
 
+namespace
+{
+    /** Copies the finished mix into the history on the audio thread; changes nothing. */
+    class OutputTap final : public juce::AudioProcessor
+    {
+    public:
+        explicit OutputTap (analysis::OutputHistory& h) : history (h) {}
+
+        const juce::String getName() const override                { return "AURORA output history"; }
+        void prepareToPlay (double rate, int) override             { history.prepare (rate); }
+        void releaseResources() override                           {}
+        void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+        {
+            if (b.getNumChannels() > 0 && b.getNumSamples() > 0)
+                history.push (b.getReadPointer (0), b.getReadPointer (b.getNumChannels() > 1 ? 1 : 0), (std::size_t) b.getNumSamples());
+        }
+        using juce::AudioProcessor::processBlock;
+        double getTailLengthSeconds() const override               { return 0.0; }
+        bool acceptsMidi() const override                          { return false; }
+        bool producesMidi() const override                         { return false; }
+        juce::AudioProcessorEditor* createEditor() override        { return nullptr; }
+        bool hasEditor() const override                            { return false; }
+        int getNumPrograms() override                              { return 1; }
+        int getCurrentProgram() override                           { return 0; }
+        void setCurrentProgram (int) override                      {}
+        const juce::String getProgramName (int) override           { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock&) override     {}
+        void setStateInformation (const void*, int) override       {}
+
+    private:
+        analysis::OutputHistory& history;
+    };
+}
+
 struct EngineHost::Impl
 {
+    analysis::OutputHistory history;   // before the engine: its audio thread writes here
     std::unique_ptr<tracktion::Engine> engine;
     std::atomic<bool> scanCancelled { false };
 };
@@ -141,6 +177,7 @@ EngineHost::EngineHost (Options options)
     impl->engine = std::make_unique<tracktion::Engine> (options.applicationName,
                                                         std::make_unique<AuroraUIBehaviour>(),
                                                         std::make_unique<AuroraEngineBehaviour> (options.scanPluginsInSeparateProcess));
+    impl->engine->getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<OutputTap> (impl->history));
 }
 
 EngineHost::~EngineHost() = default;
@@ -149,6 +186,8 @@ juce::AudioDeviceManager& EngineHost::getAudioDeviceManager() noexcept
 {
     return impl->engine->getDeviceManager().deviceManager;
 }
+
+analysis::OutputHistory& EngineHost::getOutputHistory() noexcept { return impl->history; }
 
 juce::String EngineHost::describeAudioDevice() const
 {

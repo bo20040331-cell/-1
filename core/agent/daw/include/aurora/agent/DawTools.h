@@ -5,6 +5,7 @@
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/ProjectDocument.h"
+#include "aurora/theory/SongChords.h"
 
 #include <filesystem>
 #include <functional>
@@ -40,6 +41,10 @@ struct ProjectActions
 
     The session and document must outlive the registry. Message thread only. */
 core::Result registerDawTools (ToolRegistry&, engine::EditSession&, project::ProjectDocument&, ProjectActions = {});
+
+/** The chords of the project, from what its pitched MIDI tracks play (muted
+    tracks and drums left out). Beats are project beats. */
+theory::SongChords findProjectChords (const engine::EditSession&, const project::ProjectSettings&);
 
 /** The track a tool's arguments name, or a user-readable error. */
 core::Result resolveTrack (const engine::EditSession&, const Json& arguments, engine::TrackId& out);

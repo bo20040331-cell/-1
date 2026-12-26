@@ -83,7 +83,8 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 
 | 工具 | 參數 | 命令 |
 |---|---|---|
-| `get_project`（唯讀） | 無 | 回傳名稱、tempo、拍號、總音量、長度、軌道清單（編號、名稱、種類、靜音、獨奏、片段數） |
+| `get_project`（唯讀） | 無 | 回傳名稱、tempo、拍號、總音量、長度、軌道清單（編號、名稱、種類、靜音、獨奏、片段數）、調（`key`）與和弦（`chords`：從所有非鼓的音符算出，看不出來就留空，不猜） |
+| `listen_back`（唯讀） | `seconds` | 剛才真的從 AURORA 出去的聲音：響度、峰值、調、速度、和弦、對應的拍子。播放前先說「還沒播過」 |
 | `set_tempo` | `bpm`（20–999）或 `change_bpm` | SetTempoCommand；相對變化會限制在合法範圍 |
 | `set_time_signature` | `numerator`、`denominator` | SetTimeSignatureCommand |
 | `rename_project` | `name` | RenameProjectCommand |
@@ -191,6 +192,10 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 { "mcp": { "aurora": { "type": "local", "command": ["C:\\...\\aurora-mcp.exe"], "enabled": true } } }
 ```
 
+### 看得出是誰
+
+`McpServer::displayName()` 把技術名字換成大家認得的（`codex-mcp-client` → GPT）。AI 用 `write_midi_clip` 寫的片段名稱會簽上作者（「GPT｜貝斯」）。
+
 ## 本機小模型（M6d）
 
 **何時用**：按 Preview 時先給規則解析器；它回報「聽不懂」（`parse(text, notUnderstood)`）且模型已下載時，才交給本機模型。
@@ -222,6 +227,8 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 - **權重不在這個 repo**，AURORA 也不會下載或上傳它。
 - **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
 - 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。
+
+- **做完回頭看**：按套用之後，`lookBack()` 重新讀專案，核對真的改到了才說做好；沒改到就照實說。
 
 ## 從 AURORA 叫人進來（樂手名單）
 

@@ -232,7 +232,7 @@ void McpServer::handleChecked (const Json& message, const Reply& reply, std::uin
             { "serverInfo", { { "name", "AURORA" }, { "version", version } } },
             { "instructions", "AURORA is a digital audio workstation. Call get_project first to see the tracks "
                               "(track numbers start at 1 at the top). To write music: add_track (instrument), set_instrument, write_midi_clip, then transport to play it. Name the track you play on with rename_track, so that everybody sees who plays there. "
-                              "To improvise along, let it play and keep writing ahead of playhead_beat (get_project); get_notes hears everybody's last bars in one call. "
+                              "To improvise along, let it play and keep writing ahead of playhead_beat (get_project); get_notes shows everybody's bars in one call, chords says where the harmony changes, and listen_back hears how it really sounded. "
                               "light_instrument opens the improvisation studio and directs its rule-based accompaniment; studio_talk is the conversation there, with the user and the other AI apps. When the user says what should be better in AURORA itself, "
                               "keep it with write_down_feedback; do not claim it is fixed. "
                               "The user can let AI apps act by themselves; otherwise each change waits until they press Apply, and the tool answer arrives after that. "
@@ -322,7 +322,7 @@ void McpServer::callTool (const Json& id, const Json& params, const Reply& reply
     }
 
     const auto name = params.at ("name").get<std::string>();
-    const auto arguments = params.contains ("arguments") && ! params.at ("arguments").is_null() ? params.at ("arguments") : Json::object();
+    auto arguments = params.contains ("arguments") && ! params.at ("arguments").is_null() ? params.at ("arguments") : Json::object();
 
     if (! arguments.is_object())
     {
@@ -362,6 +362,17 @@ void McpServer::callTool (const Json& id, const Json& params, const Reply& reply
         plan.request = "From " + getClientName (session);
         proposeChange (id, plan, reply, session);
         return;
+    }
+
+    // A clip says who wrote it, so nobody has to guess whose part it is.
+    if (name == "write_midi_clip")
+    {
+        const auto author = displayName (getClientName (session));
+        if (! arguments.contains ("name") || arguments.at ("name") == "")
+            arguments["name"] = author;
+        else if (arguments.at ("name").is_string())   // anything else is refused below, like before
+            if (const auto given = arguments.at ("name").get<std::string>(); given.find (author) == std::string::npos)
+                arguments["name"] = author + "｜" + given;
     }
 
     const auto* tool = agent.getTools().find (name);
@@ -417,6 +428,17 @@ std::string McpServer::getClientName (std::uint64_t session) const
 {
     const auto it = clients.find (session);
     return it != clients.end() ? it->second : unnamedClient;
+}
+
+std::string McpServer::displayName (const std::string& client)
+{
+    std::string start = client.substr (0, 12);
+    for (auto& c : start)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char> (c - 'A' + 'a');
+    if (start.starts_with ("codex") || start.starts_with ("chatgpt"))       return "GPT";
+    if (start.starts_with ("antigravity") || start.starts_with ("gemini"))  return "Gemini";
+    if (start.starts_with ("claude"))                                       return "Claude";
+    return client;
 }
 
 std::map<std::string, McpServer::Activity> McpServer::getActivities() const

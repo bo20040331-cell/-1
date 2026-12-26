@@ -118,7 +118,7 @@ std::string bandPrompt (const BandMember& member, const std::string& words)
            "只用 aurora 這個 MCP 的工具，不要動電腦上的檔案，也不要跑指令。\n"
            "使用者說：「" + words + "」\n"
            "1. 先用 studio_talk 簡短打招呼，讓他知道你到了。\n"
-           "2. 他要你彈，就先用 get_project 和 get_notes 聽大家彈了什麼，再在自己的軌上寫；只是問你話，就回答他。不要改別人的軌，除非他要你改。\n"
+           "2. 他要你彈，就先用 get_project 和 get_notes 看大家彈了什麼、和弦在哪裡換（chords），再在自己的軌上寫。寫完播放過，就用 listen_back 聽一下真的聲音，不對就改；只是問你話，就回答他。不要改別人的軌，除非他要你改。\n"
            "3. 做完用 studio_talk 說一聲，再用 studio_talk 的 wait_seconds 留下來聽。連續五分鐘沒人找你，就說再見然後結束。\n"
            "說話用繁體中文，一兩句就好。";
 }

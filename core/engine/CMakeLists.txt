@@ -55,6 +55,7 @@ target_compile_definitions(aurora_engine
 
 target_link_libraries(aurora_engine
     PUBLIC
+        aurora::analysis
         aurora::commands
         aurora::project
         juce::juce_recommended_config_flags

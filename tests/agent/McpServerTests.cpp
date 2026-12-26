@@ -551,3 +551,12 @@ TEST_CASE ("MCP: the AIs hear in time that the user has to speak", "[agent][mcp]
     CHECK (f.server.getRoom().sayAsUser ("go on"));
     CHECK (f.server.getRoom().getRemaining() == agent::StudioRoom::maxWithoutUser);
 }
+
+TEST_CASE ("MCP: AI apps are shown under the names people know", "[agent][mcp]")
+{
+    CHECK (agent::McpServer::displayName ("codex-mcp-client") == "GPT");
+    CHECK (agent::McpServer::displayName ("Antigravity-client") == "Gemini");
+    CHECK (agent::McpServer::displayName ("claude-code") == "Claude");
+    CHECK (agent::McpServer::displayName ("Magenta 即興手") == "Magenta 即興手");
+    CHECK (agent::McpServer::displayName ("").empty());
+}

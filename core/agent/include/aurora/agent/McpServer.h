@@ -88,6 +88,10 @@ public:
     /** The name of the client of a session, from initialize ("an MCP client" before that). */
     std::string getClientName (std::uint64_t session = 0) const;
 
+    /** AI apps introduce themselves with technical names; people know them by
+        these ("codex-mcp-client" -> "GPT"). Others keep their name. */
+    static std::string displayName (const std::string& client);
+
     /** What a client is doing, for its planet. */
     struct Activity
     {

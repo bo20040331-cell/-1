@@ -444,6 +444,15 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                                            { "end_beat", roundToHundredths (session.secondsToBeats (clip.startSeconds + clip.lengthSeconds)) },
                                            { "name", clip.name } });
 
+            // Where the chords change: [beat, name, roman numeral].
+            const auto chords = findProjectChords (session, settings);
+            Json chordList = Json::array();
+            for (const auto& c : chords.chords)
+            {
+                if (chordList.size() == 400) break;
+                chordList.push_back (Json::array ({ roundToHundredths (c.startBeat), c.name, c.roman }));
+            }
+
             answer = { { "name", settings.name },
                        { "unsaved_changes", document.hasUnsavedChanges() },
                        { "saved_before", document.getFolder().has_value() },
@@ -453,6 +462,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                        { "length_seconds", roundToHundredths (session.getContentEndSeconds()) },
                        { "playing", session.isPlaying() },
                        { "playhead_beat", roundToHundredths (session.secondsToBeats (session.getPositionSeconds())) },
+                       { "key", chords.key ? theory::keyName (chords.key->key) : std::string() },
+                       { "chords", std::move (chordList) },
                        { "tracks", std::move (tracks) }, { "midi_clips", std::move (midiClipList) },
                        { "audio_clips", std::move (audioClipList) } };
             return Result::ok();
@@ -872,6 +883,63 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
         tools.push_back (std::move (t));
     }
 
+    // What the speakers just played, for those who cannot hear.
+    {
+        Tool t;
+        t.spec.name = "listen_back";
+        t.spec.description = "Hear the last seconds that were really played: loudness, clipping, how much is low, middle and high, left/right, "
+                             "and the chords and tempo heard. Use it after playing to check how the mix sounds, not only what is written.";
+        t.spec.modifiesProject = false;
+        t.spec.parameters = { { "seconds", ParameterType::number, "How far back, 1-20 (default 8)", false, 1.0, 20.0, {} } };
+        t.read = [&session] (const Json& args, Json& answer)
+        {
+            const auto sound = session.getEngineHost().getOutputHistory().read (args.value ("seconds", 8.0));
+            const auto report = analysis::describeSound (sound.left, sound.right, sound.sampleRate);
+            if (report.seconds < 0.25)
+                return Result::fail ("Nothing was played yet. Start playback, then listen back.");
+            if (report.silent)
+                return Result::fail ("The last seconds were silent. Is it playing, and is something written there?");
+
+            const auto share = [] (double v) { return static_cast<int> (std::lround (v * 100.0)); };
+            Json steps = Json::array();
+            for (const auto db : report.stepDb) steps.push_back (static_cast<int> (std::lround (std::max (db, -99.0))));
+            answer = { { "seconds", roundToHundredths (report.seconds) },
+                       { "loudness_db", roundToHundredths (report.loudnessDb) },
+                       { "peak_db", roundToHundredths (report.peakDb) },
+                       { "loudness_each_half_second", std::move (steps) },
+                       { "energy_percent", { { "low_below_200hz", share (report.lowShare) }, { "middle", share (report.midShare) },
+                                             { "high_above_2500hz", share (report.highShare) } } },
+                       { "left_right_balance", roundToHundredths (report.balance) } };
+
+            std::vector<float> mono (sound.left.size());
+            for (std::size_t i = 0; i < mono.size(); ++i) mono[i] = 0.5f * (sound.left[i] + sound.right[i]);
+            const auto heard = theory::analyseHarmony (mono.data(), mono.size(), sound.sampleRate);
+            Json chords = Json::array();
+            for (const auto& c : heard.chords)
+                if (! c.noChord)
+                    chords.push_back ({ { "from_seconds_ago", roundToHundredths (report.seconds - c.startSeconds) }, { "chord", c.name } });
+            answer["chords_heard"] = std::move (chords);
+            if (heard.key) answer["key_heard"] = theory::keyName (heard.key->key);
+            if (heard.bpm > 0.0) answer["tempo_heard"] = std::round (heard.bpm);
+            if (session.isPlaying())
+            {
+                const auto now = session.getPositionSeconds();
+                answer["to_beat"] = roundToHundredths (session.secondsToBeats (now));
+                answer["from_beat"] = roundToHundredths (session.secondsToBeats (std::max (0.0, now - report.seconds)));
+            }
+
+            Json hints = Json::array();
+            if (report.clippedSamples > 0)      hints.push_back ("It clips: turn the master or the loudest tracks down");
+            else if (report.peakDb < -24.0)     hints.push_back ("Very quiet");
+            if (report.lowShare > 0.85)         hints.push_back ("Almost only low sounds: it may be muddy");
+            if (report.midShare + report.highShare > 0.97 && report.loudnessDb > -50.0) hints.push_back ("Hardly any bass");
+            if (std::abs (report.balance) > 0.5) hints.push_back (report.balance < 0.0 ? "Mostly on the left" : "Mostly on the right");
+            answer["hints"] = std::move (hints);
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
     //==============================================================================
     // Arranging, for AI clients that write music: a whole part in one call, and clips by ID.
     {
@@ -955,6 +1023,28 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             return r;
 
     return Result::ok();
+}
+
+theory::SongChords findProjectChords (const engine::EditSession& session, const project::ProjectSettings& settings)
+{
+    const auto tracks = session.getAudioTracks();
+    std::vector<theory::Note> notes;
+    for (const auto& clip : session.getMidiClips())
+    {
+        if (clip.trackIndex < 0 || clip.trackIndex >= static_cast<int> (tracks.size()))
+            continue;
+        const auto& track = tracks[static_cast<std::size_t> (clip.trackIndex)];
+        if (track.muted || track.instrumentPreset == engine::instrumentPresetName (engine::InstrumentPreset::drumKit))
+            continue;
+        for (const auto& n : clip.notes)
+        {
+            const auto from = std::max (n.startBeat, clip.contentStartBeat), to = std::min (n.startBeat + n.lengthBeats, clip.contentEndBeat);
+            if (to > from)
+                notes.push_back ({ n.pitch, clip.startBeat + from - clip.contentStartBeat, to - from, n.velocity });
+        }
+    }
+    const auto& time = settings.timeSignature;
+    return theory::findSongChords (notes, time.numerator * 4.0 / std::max (1, time.denominator));
 }
 
 } // namespace aurora::agent

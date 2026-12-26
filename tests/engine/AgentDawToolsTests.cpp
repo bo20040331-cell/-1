@@ -80,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 30);
+    CHECK (specs.size() == 31);
 
     for (const auto* spec : specs)
     {
@@ -643,7 +643,7 @@ TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engi
     {
         INFO (spec->name);
         const bool always = spec->name == "export_wav" || spec->name == "new_project" || spec->name == "open_project" || spec->name == "save_project"
-                            || spec->name == "get_project" || spec->name == "get_clip_notes" || spec->name == "get_notes";
+                            || spec->name == "get_project" || spec->name == "get_clip_notes" || spec->name == "get_notes" || spec->name == "listen_back";
         CHECK (agent::mayRunUnasked (p.plan (spec->name, Json::object()), p.tools) == ! always);
     }
     CHECK_FALSE (agent::mayRunUnasked ({}, p.tools));
@@ -670,6 +670,7 @@ TEST_CASE ("DAW tools: one call reads the mix and everybody's notes", "[engine][
 
     Json project;
     REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["chords"].empty());   // one note at a time says no chord
     CHECK (project["unsaved_changes"] == true);
     CHECK (project["saved_before"] == false);
     CHECK (project["tracks"][1]["volume_db"] == -7.5);
@@ -689,6 +690,63 @@ TEST_CASE ("DAW tools: one call reads the mix and everybody's notes", "[engine][
     REQUIRE (p.agent.read ("get_notes", { { "track", 1 } }, notes).wasOk());
     CHECK (notes["tracks"].size() == 1);
     CHECK (p.agent.read ("get_notes", { { "from_beat", 8 }, { "to_beat", 8 } }, notes).failed());
+}
+
+TEST_CASE ("DAW tools: the project says where its chords change", "[engine][agent][chords]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("set_instrument", { { "track", 2 }, { "instrument", "drum_kit" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 4 }, { "length_beats", 8 }, { "notes", "57:0:4 60:0:4 64:0:4 53:4:4 57:4:4 60:4:4" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 2 }, { "start_beat", 0 }, { "length_beats", 12 }, { "notes", "36:0:4 38:0:4 42:0:4" } }));   // drums are no chord
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    REQUIRE (project["chords"].size() == 2);
+    CHECK (project["chords"][0][0] == 4.0);
+    CHECK (project["chords"][0][1] == "Am");
+    CHECK (project["chords"][1][0] == 8.0);
+    CHECK (project["chords"][1][1] == "F");
+
+    REQUIRE (apply ("set_track_mute", { { "track", 1 }, { "muted", true } }));
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["chords"].empty());
+}
+
+TEST_CASE ("DAW tools: listening back needs something that was played", "[engine][agent][listen]")
+{
+    Project p;
+    auto& history = tests::getEngineHost().getOutputHistory();
+    history.clear();
+    Json heard;
+    CHECK (p.agent.read ("listen_back", Json::object(), heard).failed());
+
+    history.prepare (48000.0);
+    std::vector<float> block (480);
+    for (int b = 0; b < 400; ++b)   // four seconds of A minor
+    {
+        for (std::size_t i = 0; i < block.size(); ++i)
+        {
+            const auto t = (b * 480.0 + static_cast<double> (i)) / 48000.0;
+            block[i] = static_cast<float> (0.15 * (std::sin (t * 6.283185307 * 220.0) + std::sin (t * 6.283185307 * 261.63) + std::sin (t * 6.283185307 * 329.63)));
+        }
+        history.push (block.data(), block.data(), block.size());
+    }
+    const auto started = std::chrono::steady_clock::now();
+    REQUIRE (p.agent.read ("listen_back", { { "seconds", 20 } }, heard).wasOk());
+    WARN ("listen_back of 4 s took " << std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count() << " s");
+    CHECK (heard["seconds"] == 4.0);
+    REQUIRE (heard["chords_heard"].size() >= 1);
+    CHECK (heard["chords_heard"][0]["chord"] == "Am");
+    CHECK_FALSE (heard.contains ("to_beat"));   // not playing
+    CHECK (p.agent.read ("listen_back", { { "seconds", 500 } }, heard).failed());
+    history.clear();
 }
 
 TEST_CASE ("DAW tools: AIs that play along see the playhead, how far each track is written, and can name their track", "[engine][agent]")
