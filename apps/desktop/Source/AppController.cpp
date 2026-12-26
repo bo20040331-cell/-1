@@ -8,6 +8,7 @@
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/HelpKnowledge.h"
+#include "aurora/agent/SmallTalk.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -376,6 +377,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     {
         if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
             return false;
+        if (agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
+            (void) mcpServer->getRoom().sayAsAi ("Aurora", agent::SmallTalk::answer (agent::TalkKind::distress));
         if (band != nullptr)
             band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
         return true;
@@ -731,6 +734,15 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     stopThinking();
 
+    // Talk before anything else: "hello" is not a command AURORA cannot do, and
+    // what a user in distress writes goes to no model and no cloud.
+    if (const auto talk = agent::SmallTalk::classify (request.toStdString()); talk != agent::TalkKind::none)
+    {
+        panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::answer (talk).c_str()));
+        return core::Result::ok();
+    }
+    const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
+
     if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
     {
         if (cloudSettings.isUsable())
@@ -738,6 +750,8 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         agent::HelpAnswer answer;
         if (agent::HelpKnowledge::answer (request.toStdString(), answer))
             panel.showAnswer (request, juce::String::fromUTF8 (answer.answer.c_str()), juce::String::fromUTF8 (answer.suggestedCommand.c_str()));
+        else if (! aboutWork)
+            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
         else
         {
             juce::StringArray available;
@@ -770,6 +784,11 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     if (result.failed())
     {
+        if (notUnderstood && ! aboutWork)
+        {
+            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
+            return core::Result::ok();
+        }
         panel.showMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
         return result;
     }
@@ -886,6 +905,12 @@ void AppController::askLocalModel (const juce::String& request)
                 {
                     (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
                                    "Aurora could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
+                    return;
+                }
+
+                if (! loadFailed && ! agent::SmallTalk::isAboutWork (text))
+                {
+                    p.showAnswer (juce::String::fromUTF8 (text.c_str()), juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
                     return;
                 }
 
@@ -1361,6 +1386,7 @@ void AppController::registerBodyTools()
     constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
     for (const auto* n : playerNames)
         light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
+    light.push_back ({ "manner", Type::string, "mixed = a new way every few bars, together = all at once, turns = one phrase each", false, std::nullopt, std::nullopt, { "mixed", "together", "turns" } });
     add ("light_instrument", "The improvisation studio: the user plays in the air. An optional rule-based accompaniment of four parts listens and answers; it is off until started. Direct it: which parts play, key, chords, energy.",
          std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
          {
@@ -1402,6 +1428,11 @@ void AppController::registerBodyTools()
              }
              if (args.contains ("chords"))
                  instrument.setChords (chords);
+             if (args.contains ("manner"))
+             {
+                 const auto m = args.at ("manner").get<std::string>();
+                 instrument.setManner (m == "together" ? jam::Manner::together : m == "turns" ? jam::Manner::turns : jam::Manner::mixed);
+             }
              if (args.contains ("energy"))
                  instrument.setMood ((float) args.at ("energy").get<int>() / 100.0f);
              for (std::size_t i = 0; i < jam::numPlayers; ++i)
@@ -3210,7 +3241,7 @@ namespace
             return (a.track > 0 ? zh ("第 ") + juce::String (a.track) + zh (" 轨") : juce::String())
                  + zh ("写到 ") + juce::String (juce::roundToInt (a.untilBeat)) + zh (" 拍");
         if (a.listening || (a.tool == "studio_talk" && a.secondsAgo < 5.0))   // it asks again and again
-            return zh ("在听大家说");
+            return zh ("在等人打字");   // it reads the conversation; it cannot hear the light instrument
         if (a.secondsAgo < 20.0)
             return zh (a.tool.empty() ? "刚进来" : a.tool.starts_with ("get_") ? "在看谱" : "在动手");
         if (a.tool.empty())

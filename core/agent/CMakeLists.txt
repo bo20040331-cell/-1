@@ -16,6 +16,7 @@ add_library(aurora_agent STATIC
     include/aurora/agent/BandRoster.h
     include/aurora/agent/CloudModel.h
     include/aurora/agent/HelpKnowledge.h
+    include/aurora/agent/SmallTalk.h
     src/ToolRegistry.cpp
     src/Plan.cpp
     src/Agent.cpp
@@ -27,7 +28,8 @@ add_library(aurora_agent STATIC
     src/AdapterAgent.cpp
     src/BandRoster.cpp
     src/CloudModel.cpp
-    src/HelpKnowledge.cpp)
+    src/HelpKnowledge.cpp
+    src/SmallTalk.cpp)
 add_library(aurora::agent ALIAS aurora_agent)
 
 target_include_directories(aurora_agent PUBLIC include)

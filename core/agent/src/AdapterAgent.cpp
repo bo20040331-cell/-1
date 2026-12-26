@@ -240,7 +240,7 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
                  ? j.at (key).get<std::string>() : std::string (otherwise);
     };
     if (action == "ask")    return Result::fail (text ("question", "你说的是哪一个？"));
-    if (action == "refuse") return Result::fail (text ("reason", "这个我还不会。"));
+    if (action == "refuse") return Result::fail (text ("reason", "这个我还不会。想知道我会什么，可以问「你会什么」。"));
     if (action == "undo" || action == "redo" || action == "stop" || action == "export_wav")
         return Result::fail ("这个直接按上面的按钮最快，我只负责改谱和音轨。");
 
@@ -252,7 +252,7 @@ Result toPlan (const std::string& answer, const std::string& request, const Tool
         return nullptr;
     }();
     if (spec == nullptr)
-        return Result::fail ("这个我还不会。");
+        return Result::fail ("这个我还不会。想知道我会什么，可以问「你会什么」。");
 
     auto params = j.contains ("params") && j.at ("params").is_object() ? j.at ("params") : Json::object();
     PlanStep step;
