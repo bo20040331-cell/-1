@@ -45,6 +45,20 @@ TEST_CASE ("a user who is not well is never told that AURORA cannot do that", "[
         CHECK (help.find (number) != std::string::npos);
 }
 
+TEST_CASE ("talking about deleting is not an order to delete", "[talk]")
+{
+    for (const char* s : { "我昨天刪了鋼琴軌", "我昨天删了钢琴轨", "刪掉鋼琴軌會怎樣？", "他把我的貝斯軌刪掉了，好氣", "鋼琴軌刪掉的話還能救回來嗎？", "為什麼吉他獨奏那麼難",
+                           "速度 120 會不會太快？", "不要删钢琴", "先不要加鼓", "钢琴轨被删了", "谁把鼓删了", "不小心把主唱删掉了", "What happens if I delete track 2?", "I deleted the piano yesterday" })
+    { INFO (s); CHECK (SmallTalk::isNotAnOrder (s)); }
+    for (const char* s : { "删掉第二轨", "把钢琴删了", "把钢琴轨删掉吧", "可以帮我把鼓删掉吗", "能不能把速度改成 90？", "把昨天录的那轨删掉", "我想把钢琴删了", "删掉「为什么」轨", "删掉“我昨天删了”轨",
+                           "加一轨钢琴", "静音第一轨", "把第一轨改名叫晚安", "delete track 2", "remove the piano", "不要鼓", "大声一点", "请把被我录坏的那轨删了" })
+    { INFO (s); CHECK_FALSE (SmallTalk::isNotAnOrder (s)); }
+    for (const char* s : { "我走了以後，這把吉他就送你吧", "好想一直睡，不要再醒來", "每天都好累，不知道撐著要幹嘛", "大家沒有我應該會過得更好" })
+    { INFO (s); CHECK (SmallTalk::classify (s) == TalkKind::distress); }
+    for (const char* s : { "這段爛死了", "累死我了", "鼓吵死人了", "我彈得好爛，想砍掉重練", "这轨杀掉", "我走了，明天见", "我走了以后记得存档" })
+    { INFO (s); CHECK (SmallTalk::classify (s) != TalkKind::distress); }
+}
+
 TEST_CASE ("the written-down lines say that they are", "[talk]")
 {
     for (const auto kind : { TalkKind::distress, TalkKind::sad, TalkKind::greeting, TalkKind::thanks, TalkKind::goodbye, TalkKind::whoAreYou, TalkKind::whatCanYouDo })

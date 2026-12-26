@@ -376,7 +376,7 @@ void BandCaller::timerCallback()
         lines.removeEmptyStrings();
         const auto last = lines.isEmpty() ? zh ("（没留话）") : lines[lines.size() - 1].trim().substring (0, 200);
         if (const auto k = std::find_if (kept.begin(), kept.end(), [&r] (const Kept& one) { return one.member == r.member; }); k != kept.end())
-            k->reason = zh ("程式自己结束了：") + last;   // it is started again; the user hears of it if that does not help
+            k->reason = zh ("程式自己结束了，它最后一句是「") + last + zh ("」");   // it is started again; the user hears of it if that does not help
         else if (r.program->failed())
             news.push_back (utf8 (members[r.member].name) + zh (" 离开了，它说：") + last);
         return true;

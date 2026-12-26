@@ -763,6 +763,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         return core::Result::ok();
     }
 
+    // "What happens if I delete the piano?" and "I deleted the piano yesterday" change nothing.
+    if (aboutWork && agent::SmallTalk::isNotAnOrder (request.toStdString()))
+    {
+        panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::didNothing().c_str()));
+        return core::Result::ok();
+    }
+
     agent::Plan plan;
     bool notUnderstood = false;
     auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan, notUnderstood);

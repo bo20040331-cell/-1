@@ -226,6 +226,7 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 - **放哪裡**：`%APPDATA%\AURORA\Models\aurora-agent\`，或 AURORA 資料夾旁邊的 `Aurora小助手腦\`。裡面要有 `aurora-agent.json`（`name`、`base`、`adapter`、`system_prompt`，提示詞裡的 `{tracks}`、`{tempo}` 會換成現在的專案）和兩個 GGUF。找到就優先用它，沒有才用上面的一般模型。
 - **權重不在這個 repo**，AURORA 也不會下載或上傳它。
 - **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
+- **說到刪除不等於叫它刪**：問「刪掉會怎樣？」、說「我昨天刪了鋼琴軌」「不要刪」，都不會變成指令（`SmallTalk::isNotAnOrder`，在規則和模型之前）。引號裡的名字不算。
 - **不清楚就由身體先問**：模型很少反問，所以刪除一定要使用者自己說了「刪掉」之類的字；要動片段時，片段編號必須是使用者自己打的（模型看不到片段，它給的編號是猜的）。
 - **只有一個 Aurora**：這個小助手和會彈琴的大腦，對使用者是同一個 Aurora，都是中間那顆大星球，不另外給小星球（`PlanetList::isAurora`）。星球下面那行字說它現在能做什麼（`AuroraPresence`）：已接上／正在醒來／聽得懂指令，還不能即興／還沒接上。沒有任何本機模型時，View 選單可以下載一般模型。
 - 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。

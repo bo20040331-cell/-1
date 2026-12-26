@@ -1268,6 +1268,9 @@ private:
                 check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");
                 controller->cancelAiChange();
                 check (! panel.hasPreview() && editSession->getNumAudioTracks() == 1, "cancelled help action leaves project unchanged");
+                for (const char* talk : { "我昨天删了第一轨", "刪掉第一軌會怎樣？", "不要删第一轨" })
+                    check (controller->previewAiRequest (juce::String::fromUTF8 (talk)).wasOk() && ! panel.hasPreview() && ! panel.isThinking(),
+                           "talking about deleting prepares nothing: " + juce::String::fromUTF8 (talk));
                 check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "remove the smoke test track");
                 panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
                 check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()

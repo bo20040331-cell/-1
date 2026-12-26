@@ -48,12 +48,18 @@ namespace
         // Everyday exaggeration that holds the same characters.
         for (const char* harmless : { "想死你", "想死妳", "想死他", "想死她", "想死它", "想死大家", "不想死" })
             removeAll (s, harmless);
+        // Giving things away before leaving.
+        if (hasAny (s, std::array { "我走了以后", "我走了以後", "我走了之后", "我走了之後", "我走之后", "我走之後", "我离开以后", "我離開以後" })
+            && hasAny (s, std::array { "送你", "送给", "送給", "给你", "給你", "留给", "留給", "归你", "歸你", "照顾", "照顧" }))
+            return true;
         return hasAny (s, std::array {
             "想死", "想去死", "我要去死", "不如死", "死了算", "死掉算", "死一死", "死了比较好", "死了比較好", "死了更好",
             "自杀", "自殺", "轻生", "輕生", "寻短", "尋短", "结束生命", "結束生命", "结束自己", "結束自己",
             "结束这一切", "結束這一切", "了结自己", "了結自己", "伤害自己", "傷害自己", "自残", "自殘", "割腕",
             "不想活", "不想再活", "活不下去", "活着没意", "活著沒意", "活着没有意", "活著沒有意", "活着干嘛", "活著幹嘛",
             "活着好累", "活著好累", "不想醒来", "不想醒來", "不要醒来", "不要醒來", "不会再醒", "不會再醒",
+            "不要再醒", "不想再醒", "再也不要醒", "永远睡", "永遠睡", "撑着要干嘛", "撐著要幹嘛", "撑着干嘛", "撐著幹嘛", "撑着有什么意", "撐著有什麼意",
+            "等我不在了", "大家没有我", "大家沒有我",
             "想消失", "我消失了比", "没有我会更好", "沒有我會更好", "没有我会比较好", "沒有我會比較好", "没有我比较好", "沒有我比較好",
             "没有我大家", "沒有我大家", "不该活", "不該活", "不值得活", "想欲死", "想要死", "毋想欲活", "無想欲活", "袂想欲活", "活袂落",
             "killmyself", "killingmyself", "suicid", "wanttodie", "wannadie", "endmylife", "endingmylife", "enditall",
@@ -155,6 +161,43 @@ std::string SmallTalk::answer (TalkKind kind)
             break;
     }
     return {};
+}
+
+bool SmallTalk::isNotAnOrder (const std::string& text)
+{
+    // What stands in quotes is a name: a track may be called 「为什么」.
+    auto spoken = text;
+    for (const auto& [open, close] : { std::pair { "「", "」" }, std::pair { "“", "”" }, std::pair { "『", "』" }, std::pair { "\"", "\"" } })
+        for (auto from = spoken.find (open); from != std::string::npos; from = spoken.find (open, from))
+        {
+            const auto to = spoken.find (close, from + std::string_view (open).size());
+            if (to == std::string::npos)
+                break;
+            spoken.erase (from, to + std::string_view (close).size() - from);
+        }
+    const auto s = bare (spoken);
+
+    // Asking what would happen, or why.
+    if (hasAny (s, std::array { "会怎", "會怎", "会不会", "會不會", "会发生", "會發生", "为什么", "為什麼", "为何", "為何", "怎么会", "怎麼會", "还能救", "還能救", "救得回", "是不是",
+                                "whatif", "whathappens", "whatwouldhappen", "whyis", "whydo", "whydid" }))
+        return true;
+
+    // Saying not to.
+    if (hasAny (s, std::array { "不要删", "不要刪", "别删", "別刪", "不要动", "不要動", "别动", "別動", "不要改", "别改", "別改", "先不要", "dontdelete", "donotdelete", "dontremove", "donotremove", "dontchange" }))
+        return true;
+
+    // Telling what somebody did. "把钢琴删了" is an order, "他把钢琴删了" and "我昨天删了钢琴" are not.
+    if (! hasAny (s, std::array { "删了", "刪了", "删掉了", "刪掉了", "删光了", "刪光了", "删错", "刪錯", "删过", "刪過", "deleted", "removed" })
+        || hasAny (s, std::array { "帮我", "幫我", "请", "請", "麻烦", "麻煩", "我要", "我想", "please" }))
+        return false;
+    return hasAny (s, std::array { "他", "她", "有人", "谁", "誰", "被", "不小心", "昨天", "前天", "上次", "已经", "已經",
+                                   "我删", "我刪", "我把", "刚刚删", "剛剛刪", "刚才删", "剛才刪", "ideleted", "iremoved", "hedeleted", "shedeleted", "whodeleted", "yesterday" });
+}
+
+std::string SmallTalk::didNothing()
+{
+    return "听起来你是在问、或是在说这件事，不是叫我动手，所以我什么都没改。\n要我做的话，直接说，例如「删掉第二轨」。"
+           "\n（这是写好的固定回复，不是大脑想出来的。）";
 }
 
 std::string SmallTalk::cannotChatYet()

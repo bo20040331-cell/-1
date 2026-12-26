@@ -28,6 +28,14 @@ public:
     /** Whether the line has anything to do with music, the project or a change. */
     static bool isAboutWork (const std::string& utf8Text);
 
+    /** The line asks about a change ("what happens if I delete it?"), says not to
+        make it, or tells that somebody made it ("I deleted the piano yesterday").
+        Names in quotes do not count. Such a line must never become a command. */
+    static bool isNotAnOrder (const std::string& utf8Text);
+
+    /** The answer to such a line. */
+    static std::string didNothing();
+
     /** For a line that is neither work nor one of the kinds above, when no
         brain that can talk is there. */
     static std::string cannotChatYet();
