@@ -94,6 +94,8 @@ void AssistantPopup::refresh()
             if (step.explanation.isNotEmpty())
                 text << zh ("（") << step.explanation << zh ("）");
         }
+        if (panel.getPreview().plain.isNotEmpty())   // Aurora's own part: nine technical steps, said in plain words
+            text = panel.getPreview().plain;
         text << zh ("\n要套用吗？");
     }
     else

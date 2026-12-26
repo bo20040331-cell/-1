@@ -11,6 +11,7 @@
 #endif
 
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/PartWork.h"
 #include "aurora/agent/CloudModel.h"
 #include "aurora/agent/McpServer.h"
 #include "aurora/agent/LocalModelStore.h"
@@ -482,6 +483,10 @@ private:
     agent::ToolRegistry aiTools;
     std::unique_ptr<agent::Agent> aiAgent;
     agent::PendingChange aiPending;   ///< the preview the assistant panel shows
+    /** The goal behind the preview, when Aurora writes the part herself (PartWork.h),
+        with the plan it belongs to: any other preview is not her own work. */
+    std::optional<agent::parts::Goal> aiGoal;
+    agent::Json aiGoalPlan;
     /** Set while aiPending came from an MCP client: answers it once. */
     std::function<void (const agent::ExecutionReport&)> mcpAnswer;
     std::uint64_t mcpTicket = 0;   ///< the MCP request mcpAnswer answers
@@ -511,7 +516,7 @@ private:
     std::atomic<bool> localPlannerLoaded { false };   ///< what the message thread may read about localPlanner
     std::unique_ptr<agent::LocalModelDownload> modelDownload;
     juce::ThreadPool aiWorker { juce::ThreadPoolOptions{}.withThreadName ("AURORA AI").withNumberOfThreads (1) };
-    void showAiPreview (const juce::String& from);
+    void showAiPreview (const juce::String& from, const juce::String& plain = {});
     /** Tells a waiting MCP client that its change was not applied, and why. */
     void declineMcpRequest (const std::string& reason);
     void refreshMcpState();

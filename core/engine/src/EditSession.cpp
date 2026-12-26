@@ -1947,21 +1947,36 @@ double EditSession::getContentEndSeconds() const
     return end;
 }
 
+namespace
+{
+    float measurePeak (te::Edit& edit, const juce::BigInteger& tracks, double startSeconds, double endSeconds)
+    {
+        if (! (endSeconds > startSeconds))
+            return 0.0f;
+
+        refreshAutomationStreams (edit);
+        return te::Renderer::measureStatistics ("AURORA peak", edit,
+                                                { te::TimePosition::fromSeconds (std::max (0.0, startSeconds)),
+                                                  te::TimePosition::fromSeconds (endSeconds) },
+                                                tracks, 512, 44100.0).peak;
+    }
+}
+
 float EditSession::measureOutputPeak (double startSeconds, double endSeconds)
 {
-    if (! (endSeconds > startSeconds))
-        return 0.0f;
-
-    auto& edit = *impl->edit;
-    refreshAutomationStreams (edit);
     juce::BigInteger allTracks;
-    allTracks.setRange (0, te::getAllTracks (edit).size(), true);
+    allTracks.setRange (0, te::getAllTracks (*impl->edit).size(), true);
+    return measurePeak (*impl->edit, allTracks, startSeconds, endSeconds);
+}
 
-    const auto stats = te::Renderer::measureStatistics ("AURORA peak", edit,
-                                                        { te::TimePosition::fromSeconds (std::max (0.0, startSeconds)),
-                                                          te::TimePosition::fromSeconds (endSeconds) },
-                                                        allTracks, 512, 44100.0);
-    return stats.peak;
+float EditSession::measureTrackPeak (TrackId id, double startSeconds, double endSeconds)
+{
+    juce::BigInteger one;
+    const auto index = te::getAllTracks (*impl->edit).indexOf (findAudioTrack (*impl->edit, id));
+    if (index < 0)
+        return 0.0f;
+    one.setBit (index);
+    return measurePeak (*impl->edit, one, startSeconds, endSeconds);
 }
 
 //==============================================================================

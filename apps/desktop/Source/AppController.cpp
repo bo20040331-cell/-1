@@ -711,10 +711,11 @@ void AppController::declineMcpRequest (const std::string& reason)
     }
 }
 
-void AppController::showAiPreview (const juce::String& from)
+void AppController::showAiPreview (const juce::String& from, const juce::String& plain)
 {
     AssistantPreview preview;
     preview.from = from;
+    preview.plain = plain;
     preview.summary = (from.isNotEmpty() ? "[" + from + "]  " : juce::String())
                     + juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
     const auto lines = aiPending.describeSteps();
@@ -751,6 +752,27 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     }
 
     const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
+
+    // "Write four bars of C G Am F with drums": Aurora does it, checks it and tries again.
+    if (agent::Json project; aiAgent->read ("get_project", agent::Json::object(), project).wasOk())
+        if (const auto wish = agent::parts::read (request.toStdString(), project); wish.isForMe())
+        {
+            if (! wish.goal)
+            {
+                panel.showAnswer (request, juce::String::fromUTF8 (wish.question.c_str()));
+                return core::Result::ok();
+            }
+            const auto work = agent::parts::plan (*wish.goal, project, 0);
+            if (const auto r = aiAgent->prepare (work, aiPending); r.failed())
+            {
+                panel.showMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+                return r;
+            }
+            aiGoal = wish.goal;
+            aiGoalPlan = aiPending.getPlan().toJson();
+            showAiPreview ({}, juce::String::fromUTF8 (agent::parts::describe (*wish.goal).c_str()));
+            return core::Result::ok();
+        }
 
     // A question nobody here can answer: offer to look it up, and wait for the user's press.
     const auto lookUpCommand = webLookupAllowed ? juce::String::fromUTF8 (agent::WebLookup::commandFor (request.toStdString()).c_str()) : juce::String();
@@ -1087,6 +1109,29 @@ core::Result AppController::applyAiChange()
         return core::Result::fail ("The project changed after the preview");
 
     const auto plan = aiPending.getPlan();
+    if (const auto goal = std::exchange (aiGoal, std::nullopt); goal && ! mcpAnswer && plan.toJson() == aiGoalPlan)
+    {
+        const auto listen = [this] (int track, double fromBeat, double toBeat) -> double
+        {
+            const auto tracks = session.getAudioTracks();
+            if (session.isPlaying())   // listening would stop the music
+                return -1.0;
+            if (track < 1 || track > static_cast<int> (tracks.size()))
+                return -1.0;
+            return session.measureTrackPeak (tracks[static_cast<std::size_t> (track) - 1].trackId,
+                                             session.beatsToSeconds (fromBeat), session.beatsToSeconds (toBeat));
+        };
+        const auto outcome = agent::parts::workUntilRight (*aiAgent, *goal, std::move (aiPending), listen);
+        aiPending = {};
+        panel.clearPreview();
+        refreshViews();
+        const auto text = juce::String::fromUTF8 (outcome.text.c_str());
+        panel.showAnswer (juce::String::fromUTF8 (goal->request.c_str()), text);
+        panel.showMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了。" : "没做成，看上面的说明。"), ! outcome.good);
+        view.showStatusMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了" : "没做成，看 Aurora 的说明"), ! outcome.good);
+        return outcome.good ? core::Result::ok() : core::Result::fail (outcome.text);
+    }
+
     const auto report = aiAgent->approve (std::move (aiPending));
     aiPending = {};
     auto answer = std::exchange (mcpAnswer, nullptr);

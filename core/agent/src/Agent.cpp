@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/Agent.h"
 
+#include <algorithm>
+
 namespace aurora::agent
 {
 
@@ -53,7 +55,13 @@ namespace
         std::string args;
         if (step.arguments.is_object())
             for (const auto& [key, value] : step.arguments.items())
-                args += (args.empty() ? " " : ", ") + key + "=" + value.dump (-1, ' ', false, Json::error_handler_t::replace);
+            {
+                auto text = value.dump (-1, ' ', false, Json::error_handler_t::replace);
+                // A whole part written as text would push every other step off the screen.
+                if (step.tool == "write_midi_clip" && key == "notes" && value.is_string() && text.size() > 60)
+                    text = std::to_string (std::count (text.begin(), text.end(), ' ') + 1) + " notes";
+                args += (args.empty() ? " " : ", ") + key + "=" + text;
+            }
         return step.tool + args;
     }
 }

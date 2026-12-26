@@ -1276,6 +1276,26 @@ private:
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("月亮有多远？")).wasOk() && ! panel.hasSuggestedCommand(), "switched off, nothing is offered");
                 controller->setWebLookupAllowed (true);
                 check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
+                {
+                    // Aurora writes a part, checks it herself, and one undo takes it away.
+                    const auto tracksBefore = editSession->getNumAudioTracks();
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("写四小节 C G Am F 的和弦加鼓")).wasOk() && panel.hasPreview()
+                             && editSession->getNumAudioTracks() == tracksBefore, "her own part is shown first and changes nothing");
+                    check (controller->applyAiChange().wasOk() && editSession->getNumAudioTracks() == tracksBefore + 2
+                             && panel.getLastAnswer().contains (juce::String::fromUTF8 ("检查过")), "the part is written, checked and reported");
+                    check (controller->undoAiChange().wasOk() && editSession->getNumAudioTracks() == tracksBefore, "one undo takes the whole part away");
+
+                    // While music plays she writes, does not stop it, and says what she could not check.
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("写四小节 C G Am F 的和弦")).wasOk() && controller->applyAiChange().wasOk(), "something to play");
+                    check (commands.invokeDirectly (AppController::playStop, false) && editSession->isPlaying(), "play it");
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("来一段舞曲的鼓")).wasOk() && controller->applyAiChange().wasOk()
+                             && editSession->isPlaying() && panel.getLastAnswer().contains (juce::String::fromUTF8 ("正在播放")), "writing does not stop the music");
+                    check (commands.invokeDirectly (AppController::playStop, false) && ! editSession->isPlaying(), "stop");
+                    check (controller->applyAiChange().failed() && editSession->getNumAudioTracks() == tracksBefore + 2, "a second press writes nothing twice");
+                    for (int i = 0; i < 2; ++i)
+                        check (commands.invokeDirectly (AppController::undo, false), "undo the parts");
+                    check (editSession->getNumAudioTracks() == tracksBefore, "as it was");
+                }
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
                 panel.triggerSuggestedCommand();
                 check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");

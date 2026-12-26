@@ -21,6 +21,7 @@ struct AssistantPreview
         juce::String explanation;         ///< the plan's own words, shown after it, dimmed
     };
 
+    juce::String plain;                  ///< the same in plain words, for the small popup (Aurora's own parts only)
     juce::String from;      ///< the AI app that proposes it; empty: the user asked for it here
     juce::String summary;
     std::vector<Step> steps;
