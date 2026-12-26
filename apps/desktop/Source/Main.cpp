@@ -27,6 +27,14 @@
 #include <string_view>
 #include <vector>
 
+#if JUCE_WINDOWS
+ #define WIN32_LEAN_AND_MEAN
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 namespace aurora::desktop
 {
 namespace
@@ -77,6 +85,11 @@ public:
         smokeMode = smoke;
         if (smoke)
         {
+           #if JUCE_WINDOWS
+            // Long steps keep the message thread busy. After 5 s Windows would lay a "not responding"
+            // stand-in over the window, and the presses in the check would land on that.
+            DisableProcessWindowsGhosting();
+           #endif
             smokeLogFile = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {});
             writeSmokeLogLine ("AURORA smoke test: starting", true);
             std::set_terminate (smokeTerminateHandler);
