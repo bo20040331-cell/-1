@@ -40,6 +40,7 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | Aurora 寫的東西只說「改好了」，沒人確認是不是要的 | `PartWork` 重新讀工程來比；`AgentDawToolsTests.cpp` 故意寫錯和弦、少大鼓、偏離拍子、沒聲音，都要抓得到 |
 | 離線量聲音會停掉正在播放的歌 | 自我檢查邊播邊寫鼓，歌不能停，並且要說這次沒量聲音 |
 | 說明太長，重要的一句被捲到看不見 | 看彈出框的圖；預覽五行以內 |
+| MIDI 選「不送」，勾選的樂手在 AURORA 裡照樣被關成靜音，只有選了 Microsoft GS 才有聲音 | `MidiTapTests.cpp`：沒開埠時四個都勾著也要量得到聲音；開了再關，聲音要回來 |
 
 ## 還沒解決的弱點
 
