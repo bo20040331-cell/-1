@@ -64,6 +64,7 @@ LightInstrument::Shown LightInstrument::getShown() const noexcept
     s.playing = shownPlaying.load (std::memory_order_relaxed);
     s.step = shownStep.load (std::memory_order_relaxed);
     s.speaker = shownSpeaker.load (std::memory_order_relaxed);
+    s.guest = shownGuest.load (std::memory_order_relaxed);
     s.spokenNote = shownNote.load (std::memory_order_relaxed);
     s.loudness = shownLoudness.load (std::memory_order_relaxed);
     const auto e = shownExchange.load (std::memory_order_relaxed);
@@ -149,6 +150,9 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         band.hear (note, loudest, seconds);
     }
 
+    if (const auto answer = guest.takeAnswer())
+        band.hearGuest (*answer);
+
     // The players: every step on its very sample.
     std::size_t done = 0;
     while (done < count)
@@ -160,6 +164,11 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
             {
                 const auto now = seconds + (double) done / sampleRate;
                 const auto list = band.step (now);
+                if (const auto& yours = band.getYours(); yours.count != yoursTold)
+                {
+                    yoursTold = yours.count;
+                    guest.tellYours ({ yours.phrase, yours.count, band.getStep(), band.getBpm(), getKey(), band.getDegree() });
+                }
                 auto* const out = tap.load (std::memory_order_acquire);
                 for (const auto& s : list.view())
                 {
@@ -195,6 +204,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     shownPlaying.store (band.isRunning(), std::memory_order_relaxed);
     shownStep.store (band.getStep(), std::memory_order_relaxed);
     shownSpeaker.store (band.getSpeaker(), std::memory_order_relaxed);
+    shownGuest.store (band.isGuestSpeaking(), std::memory_order_relaxed);
     shownNote.store (band.getSpokenNote(), std::memory_order_relaxed);
     const auto e = band.getLastExchange();
     shownExchange.store (((std::uint64_t) e.count << 32) | ((std::uint64_t) (e.from + 2) << 8) | (std::uint64_t) (e.to + 2), std::memory_order_relaxed);

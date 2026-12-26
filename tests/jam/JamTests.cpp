@@ -445,3 +445,110 @@ TEST_CASE ("Jam: the players begin with you, stop when told and are silent when 
     render (0.5);
     CHECK (std::all_of (out.begin(), out.end(), [] (float v) { return std::isfinite (v); }));
 }
+
+//==============================================================================
+TEST_CASE ("Guest: your phrase goes out, his answer sounds, the others make way", "[jam][guest]")
+{
+    Session s;
+    s.run (0.4, 67); s.run (0.4, 69); s.run (0.4, 71);
+    s.run (0.9);
+    REQUIRE (s.band.getYours().count == 1);
+    CHECK (s.band.getYours().phrase.count == 3);
+    CHECK (s.band.getYours().phrase.notes[0].pitch == 67);
+
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+    his.add ({ 76, 4, 4 });
+    s.band.hearGuest (his);
+    for (int i = 0; i < 100 && ! s.band.isGuestSpeaking(); ++i)
+        s.run (0.05);
+    REQUIRE (s.band.isGuestSpeaking());
+    CHECK (s.band.getLastPhrase().notes[0].pitch == 72);   // as he played it
+    s.run (0.1, 67);
+    CHECK_FALSE (s.band.isGuestSpeaking());                 // you play: he makes way too
+}
+
+TEST_CASE ("Guest: he waits while you play, and an old answer is forgotten", "[jam][guest]")
+{
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+    Session s;
+    s.run (0.5, 67);
+    s.band.hearGuest (his);
+    s.run (2.0, 69);
+    CHECK_FALSE (s.band.isGuestSpeaking());
+    s.run (20.0, 69);
+    bool spoke = false;
+    for (int i = 0; i < 200; ++i)
+    {
+        s.run (0.05);
+        spoke = spoke || s.band.isGuestSpeaking();
+    }
+    CHECK_FALSE (spoke);
+    s.band.stop();
+    s.band.hearGuest (his);
+    s.band.start();
+    s.run (3.0);
+    CHECK_FALSE (s.band.isGuestSpeaking());
+}
+
+TEST_CASE ("Guest: nobody hears or sounds without an invitation", "[jam][guest]")
+{
+    auto light = std::make_unique<LightInstrument>();
+    light->prepare (48000.0);
+    light->setOpen (true);
+    std::vector<float> block (480);
+    const auto play = [&] (double seconds, int note)
+    {
+        for (int i = 0; i < (int) (seconds * 100.0); ++i)
+        {
+            light->sing (0, { (float) note, note }, 0.5f, note > 0 ? 0.6f : 0.0f);
+            light->render (block.data(), block.size());
+        }
+    };
+    Phrase his;
+    his.add ({ 72, 0, 4 });
+
+    play (0.5, 67); play (0.5, 69); play (1.5, 0);
+    CHECK_FALSE (light->getGuest().takeYours().has_value());
+    CHECK_FALSE (light->getGuest().answer (his));
+
+    light->getGuest().setInvited (true);
+    play (0.5, 67); play (0.5, 69); play (1.5, 0);
+    const auto yours = light->getGuest().takeYours();
+    REQUIRE (yours.has_value());
+    CHECK (yours->phrase.count == 2);
+    CHECK (yours->bpm == Catch::Approx (92.0));
+    REQUIRE (light->getGuest().answer (his));
+    bool heard = false;
+    for (int i = 0; i < 60; ++i)
+    {
+        play (0.05, 0);
+        heard = heard || light->getShown().guest;
+    }
+    CHECK (heard);
+
+    REQUIRE (light->getGuest().answer (his));
+    light->getGuest().setInvited (false);
+    play (3.0, 0);
+    CHECK_FALSE (light->getShown().guest);
+}
+
+TEST_CASE ("Guest: phrases as text, there and back, and nonsense is refused", "[jam][guest]")
+{
+    std::string error;
+    const auto p = phraseFromText ("60:0:1 64:1.25:0.5", error);
+    REQUIRE (p.count == 2);
+    CHECK (p.notes[1].at == 5);
+    CHECK (phraseToText (p) == "60:0:1 64:1.25:0.5");
+    std::string many;
+    for (int i = 0; i < 25; ++i)
+        many += "60:0:1 ";
+    for (const auto& bad : std::vector<std::string> { "", "  ", "60", "60:0", "60:0:1:90", "60:0:0", "60:-1:1", "128:0:1", "-1:0:1", "60.5:0:1", "60:15.5:1", "60:nan:1", "a:b:c", "60:0:1e400", many })
+    {
+        error.clear();
+        INFO (bad);
+        CHECK (phraseFromText (bad, error).empty());
+        CHECK_FALSE (error.empty());
+    }
+}

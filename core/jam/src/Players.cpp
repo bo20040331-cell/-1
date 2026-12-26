@@ -75,14 +75,14 @@ void Players::start() noexcept
 {
     running = true;
     position = 0;
-    speaking = seconding = false;
+    speaking = seconding = guestWaiting = false;
     answers = room = 0;
     sectionEnd = 0;
 }
 
 void Players::stop() noexcept
 {
-    running = speaking = seconding = false;
+    running = speaking = seconding = guestWaiting = false;
 }
 
 //==============================================================================
@@ -109,6 +109,7 @@ void Players::hear (int note, float loudness, double now) noexcept
     if (singing)
         weights[(std::size_t) (note % 12)] += (float) std::clamp (gap, 0.0, 0.1);
     lastHeard = now;
+    yoursTold = false;
     singing = true;
     energy += (std::clamp (loudness * 1.1f, 0.15f, 1.0f) - energy) * (float) std::clamp (gap, 0.0, 0.1) * 1.2f;
     answers = room = 0;
@@ -266,6 +267,7 @@ void Players::speak (int to, const Phrase& phrase) noexcept
         line.count = 2 + (std::size_t) oneOf (2);   // only a few notes this time
     const auto& last = line.notes[line.count - 1];
     speaking = everSaid = true;
+    guestSpeaking = false;
     speaker = (int) who;
     spokenFrom = position;
     spokenEnd = last.at + last.length + 2;
@@ -320,10 +322,55 @@ void Players::joinIn() noexcept
     seconding = true;
 }
 
+void Players::hearGuest (const Phrase& p) noexcept
+{
+    guestLine = {};
+    for (const auto& n : p.view())
+        guestLine.add ({ std::clamp (n.pitch, 36, 96), std::clamp (n.at, 0, 63), std::clamp (n.length, 1, 64) });
+    guestWaiting = running && ! guestLine.empty();
+    guestSince = position;
+}
+
+/** Asked on every beat, after converse(). */
+void Players::letGuestSpeak() noexcept
+{
+    if (! guestWaiting)
+        return;
+    if (position - guestSince > 4 * stepsPerBar)
+    {
+        guestWaiting = false;   // too late, it would answer something long gone
+        return;
+    }
+    if (singing && ! together)
+        return;
+    if (speaking && ! guestSpeaking && position > spokenFrom && spokenEnd - (position - spokenFrom) <= 8)
+        return;   // the one before him is about to end
+
+    guestWaiting = seconding = false;
+    line = said = guestLine;
+    speaking = guestSpeaking = everSaid = true;
+    speaker = (int) Player::strings;
+    spokenFrom = position;
+    spokenEnd = 0;
+    for (const auto& n : line.view())
+        spokenEnd = std::max (spokenEnd, n.at + n.length);
+    spokenEnd += 2;
+    spokenNote = line.notes[0].pitch;
+    ++answers;
+    exchange = { you, speaker, exchange.count + 1 };
+}
+
 /** Who talks next? Asked on every beat. */
 void Players::converse (double now) noexcept
 {
     const auto quiet = now - lastHeard;
+    // Told as soon as you pause, also while they are still talking.
+    if (! yoursTold && ! singing && quiet >= pauseSeconds && heardCount > 0)
+        if (const auto phrase = yourPhrase(); ! phrase.empty())
+        {
+            yours = { phrase, yours.count + 1 };
+            yoursTold = true;
+        }
     if (together)
     {
         const auto at = position - spokenFrom;
@@ -380,7 +427,10 @@ SoundList Players::step (double now) noexcept
     if (manner == Manner::mixed && s == 0 && position >= sectionEnd)
         nextSection();
     if (s % 4 == 0)
+    {
         converse (now);
+        letGuestSpeak();
+    }
     if (! running)
         return out;
     if (! singing)

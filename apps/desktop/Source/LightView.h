@@ -73,6 +73,8 @@ public:
 
     /** Somebody else (an AI app) changed the key or the players: show it. */
     void settingsChanged();
+    /** Lets the connected AI players hear what you play here and answer with sound. Only the user does this. */
+    void inviteGuest (bool come);
 
     /** Brings the picture up to date; the timer does it, tests do it themselves. */
     void refresh();

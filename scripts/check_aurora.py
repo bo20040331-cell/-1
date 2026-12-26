@@ -124,6 +124,7 @@ class Check:
             self.check("the start screen can go to the song an AI wrote, and the studio opens", self.open_studio)
             self.check("talking about GPT calls nobody", lambda: self.calls("剛剛 GPT 彈得不錯", False))
             self.check("calling GPT brings it in, with the user's words", lambda: self.calls("GPT 來，彈 \"貝斯\" & rm -rf *", True))
+            self.check("an AI that nobody invited cannot sound in the studio", lambda: self.refuses(au, "answer_light_instrument", "Not invited", notes="72:0:1"))
             self.check("nonsense changes nothing and stops nothing", lambda: self.nonsense(au))
             self.check("an AI that vanishes in the middle does no harm", lambda: self.vanish(au))
             self.check("starting AURORA again does not make a second one", lambda: self.twice(au))

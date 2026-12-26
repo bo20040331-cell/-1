@@ -1447,6 +1447,53 @@ void AppController::registerBodyTools()
              return core::Result::ok();
          });
 
+    // For a player with a model of its own. The user's invitation is the permission:
+    // no tool can give it, and all these two do is hear and sound.
+    agent::Tool hear;
+    hear.spec.name = "hear_light_instrument";
+    hear.spec.description = "What the user just played on the light instrument, as phrases since your last call. Answers at once: call it again every quarter of a second. "
+                            "Only while invited is true; the user invites in the improvisation studio.";
+    hear.spec.modifiesProject = false;
+    hear.read = [this] (const agent::Json&, agent::Json& answer)
+    {
+        auto& instrument = view.getLightInstrument();
+        const auto shown = instrument.getShown();
+        const juce::StringArray names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
+                   { "now_beat", shown.step / 4.0 }, { "phrases", agent::Json::array() } };
+        while (const auto p = instrument.getGuest().takeYours())
+            answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "heard_at_beat", p->endStep / 4.0 },
+                                           { "bpm", p->bpm }, { "key", names[p->key.tonic].toStdString() + (p->key.minor ? " minor" : " major") },
+                                           { "chord_degree", p->degree } });
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (hear)).failed())
+        jassertfalse;
+
+    agent::Tool answerIt;
+    answerIt.spec.name = "answer_light_instrument";
+    answerIt.spec.description = "Plays your phrase in the improvisation studio from the next beat on, when the user leaves room. Sound only, nothing is written into the project. Works only while the user has invited you.";
+    answerIt.spec.modifiesProject = false;
+    answerIt.spec.parameters = { { "notes", Type::string, "pitch:start:length in beats, separated by spaces; at most 24 notes and 16 beats", true, std::nullopt, std::nullopt, {} } };
+    answerIt.read = [this] (const agent::Json& args, agent::Json& answer)
+    {
+        auto& instrument = view.getLightInstrument();
+        if (! instrument.getGuest().isInvited())
+            return core::Result::fail ("Not invited: the user turns this on in the improvisation studio");
+        if (! instrument.isOpen() || ! instrument.getShown().playing)
+            return core::Result::fail ("Nobody is improvising at the moment");
+        std::string error;
+        const auto phrase = jam::phraseFromText (args.at ("notes").get<std::string>(), error);
+        if (phrase.empty())
+            return core::Result::fail (error);
+        if (! instrument.getGuest().answer (phrase))
+            return core::Result::fail ("Too many phrases are waiting");
+        answer = { { "ok", true }, { "notes", phrase.count } };
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (answerIt)).failed())
+        jassertfalse;
+
     // What the user wants changed in AURORA itself. Stays on this computer.
     add ("write_down_feedback", "Write down what the user finds hard, wrong or missing in AURORA itself, in their words, for the developer to read later.",
          { { "text", Type::string, "One wish or complaint", true, std::nullopt, std::nullopt, {} } },
@@ -3251,6 +3298,8 @@ namespace
         if (a.tool == "write_midi_clip" && a.secondsAgo < 20.0)
             return (a.track > 0 ? zh ("第 ") + juce::String (a.track) + zh (" 轨") : juce::String())
                  + zh ("写到 ") + juce::String (juce::roundToInt (a.untilBeat)) + zh (" 拍");
+        if (a.tool.ends_with ("_light_instrument") && a.secondsAgo < 20.0)
+            return zh (a.tool.starts_with ("hear") ? "在听你弹" : "在接你的话");
         if (a.listening || (a.tool == "studio_talk" && a.secondsAgo < 5.0))   // it asks again and again
             return zh ("在等人打字");   // it reads the conversation; it cannot hear the light instrument
         if (a.secondsAgo < 20.0)

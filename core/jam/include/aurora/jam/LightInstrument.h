@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/jam/GuestLink.h"
 #include "aurora/jam/MidiTap.h"
 #include "aurora/jam/Players.h"
 #include "aurora/jam/Synth.h"
@@ -66,10 +67,14 @@ public:
         bool playing = false;
         int step = 0;                                   ///< sixteenth notes since they began
         int speaker = nobody, spokenNote = 0;
+        bool guest = false;                             ///< the speaker is the player from outside
         Players::Exchange exchange;
         float loudness = 0.0f;                          ///< of what is heard, 0..1
     };
     Shown getShown() const noexcept;
+
+    /** The player from outside AURORA, once the user invites one. */
+    GuestLink& getGuest() noexcept                      { return guest; }
 
     /** Sends the players' sounds out as MIDI too (see MidiTap). Set before the
         audio starts or while it runs; nullptr stops it. The tap must outlive its use. */
@@ -94,9 +99,10 @@ private:
     std::atomic<bool> minor { false };
     std::atomic<std::uint32_t> chords { 0 };
     std::atomic<float> mood { 0.5f };
+    GuestLink guest;
     std::atomic<MidiTap*> tap { nullptr };
 
-    std::atomic<bool> shownPlaying { false };
+    std::atomic<bool> shownPlaying { false }, shownGuest { false };
     std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };
     std::atomic<std::uint64_t> shownExchange { 0 };     ///< count, from and to together, so that they belong together
     std::atomic<float> shownLoudness { 0.0f };
@@ -105,6 +111,7 @@ private:
     double sampleRate = 48000.0, seconds = 0.0, untilStep = 0.0;
     float gate = 0.0f, loudness = 0.0f;
     bool waitForStart = false;
+    std::uint32_t yoursTold = 0;
     Players band;
     PlayerSounds sounds;
     std::array<SingingVoice, numHands> voices;

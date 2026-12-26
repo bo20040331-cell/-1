@@ -6,11 +6,13 @@ add_library(aurora_jam STATIC
     include/aurora/jam/Synth.h
     include/aurora/jam/LightInstrument.h
     include/aurora/jam/MidiTap.h
+    include/aurora/jam/GuestLink.h
     src/Harmony.cpp
     src/Players.cpp
     src/Synth.cpp
     src/LightInstrument.cpp
-    src/MidiTap.cpp)
+    src/MidiTap.cpp
+    src/GuestLink.cpp)
 add_library(aurora::jam ALIAS aurora_jam)
 target_include_directories(aurora_jam PUBLIC include)
 target_compile_features(aurora_jam PUBLIC cxx_std_20)

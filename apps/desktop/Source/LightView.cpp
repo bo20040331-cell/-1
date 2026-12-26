@@ -185,12 +185,23 @@ void LightView::showBandMenu()
     for (const auto& [manner, name] : { std::pair { jam::Manner::mixed, "自由变化" }, { jam::Manner::together, "一起合奏" }, { jam::Manner::turns, "一问一答" } })
         menu.addItem (zh (name), true, instrument.getManner() == manner, [this, m = manner] { instrument.setManner (m); });
     menu.addSeparator();
+    const bool invited = instrument.getGuest().isInvited();
+    menu.addItem (zh ("请接上的 AI 乐手来即兴"), true, invited, [this, invited] { inviteGuest (! invited); });
+    menu.addSeparator();
     for (size_t i = 0; i < jam::numPlayers; ++i)
         menu.addItem (zh (playerNames[i]), true, instrument.getPlayer ((jam::Player) i), [this, i]
         {
             instrument.setPlayer ((jam::Player) i, ! instrument.getPlayer ((jam::Player) i));
         });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&bandButton));
+}
+
+void LightView::inviteGuest (bool come)
+{
+    instrument.getGuest().setInvited (come);
+    if (come && ! instrument.getShown().playing)
+        instrument.startBand();   // the clock both sides count by
+    caption.setText (zh (come ? "AI 乐手听得到你弹的音了，想好就接你的话。只出声音，不会写进专案。" : "AI 乐手听不到你弹的了。"), juce::dontSendNotification);
 }
 
 void LightView::settingsChanged() { showSettings(); }
@@ -423,7 +434,9 @@ void LightView::refresh()
         exchanges = shown.exchange.count;
         const auto from = shown.exchange.from, to = shown.exchange.to;
         threads.push_back ({ from, to, time });
-        if (to >= 0)
+        if (shown.guest)
+            caption.setText (zh ("AI 乐手接你的话。"), juce::dontSendNotification);
+        else if (to >= 0)
             caption.setText (zh ("伴奏的") + zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
                              juce::dontSendNotification);
     }

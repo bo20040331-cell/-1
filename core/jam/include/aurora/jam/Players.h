@@ -122,6 +122,16 @@ public:
 
     const Phrase& getLastPhrase() const noexcept        { return said; }
 
+    /** The phrase of yours they last understood; count goes up with each. */
+    struct Yours { Phrase phrase; std::uint32_t count = 0; };
+    const Yours& getYours() const noexcept              { return yours; }
+
+    /** A player from outside answers: his phrase sounds as it is, from the next
+        beat on, as soon as you leave room (Manner::together: at once). The others
+        make way and then answer him. Dropped when there is no room for four bars. */
+    void hearGuest (const Phrase&) noexcept;
+    bool isGuestSpeaking() const noexcept               { return speaking && guestSpeaking; }
+
     /** A phrase given back: same rhythm and outline, but turned over, moved or
         decorated, in the player's own range, ending on a note of the chord. */
     Phrase reply (const Phrase&, Player who) noexcept;
@@ -137,6 +147,7 @@ private:
     void converse (double now) noexcept;
     void speak (int to, const Phrase&) noexcept;
     void joinIn() noexcept;
+    void letGuestSpeak() noexcept;
     void nextSection() noexcept;
     Phrase longer (const Phrase&, const Phrase&, Player who) noexcept;
     float chance() noexcept;
@@ -170,6 +181,10 @@ private:
     int second = nobody, secondFrom = 0, secondEnd = 0;
     Phrase secondLine;
     Exchange exchange;
+    Yours yours;
+    Phrase guestLine;
+    bool guestWaiting = false, guestSpeaking = false, yoursTold = true;
+    int guestSince = 0;
 
     std::uint32_t random;
 };

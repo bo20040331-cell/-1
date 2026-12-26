@@ -1495,6 +1495,22 @@ private:
                                           { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
                             check (page.getConversation().contains ("E minor, 90 BPM?") && page.getConversation().contains (juce::String::fromUTF8 ("小夜")),
                                    "the user sees what it says, under the name of its planet");
+                            const auto ask = [&] (const char* tool, agent::Json arguments)
+                            {
+                                mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 72 }, { "method", "tools/call" },
+                                              { "params", { { "name", tool }, { "arguments", std::move (arguments) } } } }, collect);
+                                return mcpReplies.back().dump();
+                            };
+                            const agent::Json phrase { { "notes", "72:0:1 76:1:1" } };
+                            check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos
+                                     && ask ("hear_light_instrument", agent::Json::object()).find ("60:") == std::string::npos,
+                                   "an AI neither hears nor sounds before the user invites it");
+                            page.inviteGuest (true);
+                            check (view.getLightInstrument().getGuest().isInvited()
+                                     && ask ("answer_light_instrument", phrase).find ("Not invited") == std::string::npos, "the user lets it in");
+                            page.inviteGuest (false);
+                            view.getLightInstrument().stopBand();
+                            check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos, "and out again");
                             mcpReplies.resize (before);   // the checks after this count the answers about changes
                         }
                         const auto sing = [&] (float left, float right)
