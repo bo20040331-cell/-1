@@ -10,7 +10,11 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <iomanip>
+#include <locale>
 #include <optional>
+#include <sstream>
 
 namespace aurora::theory
 {
@@ -149,9 +153,22 @@ std::string degreeLabel (int midiPitch, Key key, const std::array<int, 7>& refer
 
 std::string formatNumber (double v)
 {
-    char buf[64];
-    const auto r = std::to_chars (buf, buf + sizeof (buf), v);
-    return std::string (buf, r.ptr);
+    // Older macOS has no std::to_chars/from_chars for floating point.
+    std::string text;
+    for (int digits = 6; digits <= 17; ++digits)
+    {
+        std::ostringstream out;
+        out.imbue (std::locale::classic());
+        out << std::setprecision (digits) << v;
+        text = out.str();
+
+        std::istringstream in (text);
+        in.imbue (std::locale::classic());
+        double back = 0.0;
+        if (in >> back && std::equal_to<> {} (back, v))
+            break;
+    }
+    return text;
 }
 
 bool isFiniteNumber (double v) noexcept { return std::isfinite (v); }
@@ -590,11 +607,12 @@ std::string toCompactString (const Clip& c)
 
 namespace
 {
-bool parseNumber (std::string_view t, double& out) noexcept
+bool parseNumber (std::string_view t, double& out)
 {
-    if (t.empty()) return false;
-    const auto r = std::from_chars (t.data(), t.data() + t.size(), out);
-    return r.ec == std::errc() && r.ptr == t.data() + t.size();
+    if (t.empty() || t.find_first_not_of ("0123456789.eE+-") != std::string_view::npos || t.front() == '+') return false;
+    std::istringstream in { std::string (t) };
+    in.imbue (std::locale::classic());
+    return (in >> out) && in.peek() == std::istringstream::traits_type::eof();
 }
 
 bool parseInt (std::string_view t, int& out) noexcept
