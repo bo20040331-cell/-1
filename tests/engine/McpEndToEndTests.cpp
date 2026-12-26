@@ -538,3 +538,46 @@ TEST_CASE ("aurora-mcp introduces the AI app again when AURORA was started again
     CHECK (findReply (replies, 1) != nullptr);
     CHECK (findReply (replies, 2) != nullptr);
 }
+
+TEST_CASE ("A port that AURORA closed is closed, also when a program it started still runs", "[agent][mcp][engine]")
+{
+    // The players inherited the listening socket: after the connections were switched off
+    // and on they came to the old port, where nobody answered (2026-12-26).
+    commands::CommandBus bus;
+    agent::ToolRegistry registry;
+    agent::Agent agentCore (registry, bus);
+    Approvals approvals;
+    TestDispatcher dispatcher;
+    TempFile connection;
+    agent::McpServer mcp (agentCore, approvals, "test");
+    agent::McpSocketServer server (mcp, [&dispatcher] (std::function<void()> f) { dispatcher.post (std::move (f)); });
+    REQUIRE (server.start (connection.file).wasOk());
+    const auto oldPort = server.getPort();
+
+    juce::ChildProcess player;
+   #if JUCE_WINDOWS
+    REQUIRE (player.start (juce::StringArray { "ping", "-n", "30", "127.0.0.1" }, 0));
+   #else
+    REQUIRE (player.start (juce::StringArray { "sleep", "30" }, 0));
+   #endif
+    std::this_thread::sleep_for (std::chrono::milliseconds (300));
+
+    const auto before = std::chrono::steady_clock::now();
+    server.stop();
+    CHECK (std::chrono::steady_clock::now() - before < std::chrono::seconds (2));   // the window must not freeze
+    CHECK_FALSE (connection.file.existsAsFile());
+    CHECK (player.isRunning());
+    {
+        juce::StreamingSocket late;
+        CHECK_FALSE (late.connect ("127.0.0.1", oldPort, 1000));
+    }
+
+    // Switched on again: clients are served again.
+    REQUIRE (server.start (connection.file).wasOk());
+    RawClient client;
+    REQUIRE (client.connectAndAuth (server));
+    REQUIRE (client.send (R"({"jsonrpc":"2.0","id":1,"method":"ping"})" "\n"));
+    CHECK (waitFor ([&client] { return client.socket.waitUntilReady (true, 0) == 1; }, &dispatcher));
+    server.stop();
+    player.kill();
+}

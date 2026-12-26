@@ -117,6 +117,12 @@ HomeScreen::HomeScreen()
     setUp (spokenLine, 18.0f, theme::dimText, juce::Justification::centred);
     setUp (brainLine, 15.0f, theme::dimText, juce::Justification::centred);
 
+    setUp (connectionLine, 14.0f, theme::dimText, juce::Justification::centred);
+    connectButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    connectButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    connectButton.onClick = [this] { if (onConnect) onConnect(); };
+    addChildComponent (connectButton);
+
     newButton.onClick = [this] { if (onNew) onNew(); };
     openButton.onClick = [this] { if (onOpen) onOpen(); };
     recentButton.onClick = [this] { showRecentMenu(); };
@@ -179,6 +185,31 @@ void HomeScreen::setAgents (const std::vector<AgentInfo>& agents)
         planets.push_back (std::move (p));
     }
     placePlanets();
+}
+
+void HomeScreen::setConnections (const juce::String& line, bool canConnect)
+{
+    if (line == connectionLine.getText() && canConnect == connectButton.isVisible())
+        return;
+    connectionLine.setText (line, juce::dontSendNotification);
+    connectionLine.setTooltip (line);
+    connectButton.setVisible (canConnect);
+    placeConnections();
+}
+
+/** One row between Aurora's own line and the dock: the words, then the button. */
+void HomeScreen::placeConnections()
+{
+    auto row = juce::Rectangle<int> (0, dock.getY() - 32, getWidth(), 28).reduced (16, 0);
+    if (! connectButton.isVisible())
+    {
+        connectionLine.setBounds (row);
+        return;
+    }
+    const auto words = juce::roundToInt (juce::GlyphArrangement::getStringWidth (connectionLine.getFont(), connectionLine.getText())) + 24;
+    row = row.withSizeKeepingCentre (juce::jmin (row.getWidth(), words + 96), 28);
+    connectButton.setBounds (row.removeFromRight (90));
+    connectionLine.setBounds (row.withTrimmedRight (6));
 }
 
 void HomeScreen::setReducedMotion (bool reduced)
@@ -266,11 +297,12 @@ void HomeScreen::resized()
     const auto top = juce::jlimit (8, 48, h / 20);
     clock.setBounds (0, top, w, 56);
     greeting.setBounds (0, top + 54, w, 26);
-    spokenLine.setBounds (0, juce::roundToInt ((float) h * 0.78f), w, 28);
     resumeButton.setBounds (16, 44, 120, 36);
 
     dock = juce::Rectangle<int> (juce::jmin (720, w), 88).withPosition ((w - juce::jmin (720, w)) / 2, h - 88);
-    brainLine.setBounds (0, juce::jmin (spokenLine.getBottom(), dock.getY() - 24), w, 24);
+    spokenLine.setBounds (0, juce::jmin (juce::roundToInt ((float) h * 0.78f), dock.getY() - 86), w, 28);
+    brainLine.setBounds (0, spokenLine.getBottom(), w, 24);
+    placeConnections();
     const auto each = juce::jmin (110, dock.getWidth() / 6);
     auto row = dock.withSizeKeepingCentre (each * 6, 76);
     for (auto* b : { &newButton, &openButton, &recentButton, &lightButton, &claudeButton, &settingsButton })

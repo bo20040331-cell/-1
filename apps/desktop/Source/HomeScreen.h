@@ -19,7 +19,7 @@ class HomeScreen final : public juce::Component,
 public:
     HomeScreen();
 
-    std::function<void()> onNew, onOpen, onLight, onClaude, onSettings, onResume;
+    std::function<void()> onNew, onOpen, onLight, onClaude, onSettings, onResume, onConnect;
     std::function<void (const juce::File&)> onRecent;
 
     ParticleOrb& getOrb() noexcept { return orb; }
@@ -37,6 +37,11 @@ public:
     /** Every other connected AI is a small planet around the orb. */
     void setAgents (const std::vector<AgentInfo>&);
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
+    /** Who is connected, who is coming, who is not and why; empty: no line.
+        @param canConnect somebody is missing: offers the button that connects them */
+    void setConnections (const juce::String& line, bool canConnect);
+    juce::String getConnectionLine() const { return connectionLine.getText(); }
+    juce::Button& getConnectButton() noexcept { return connectButton; }
     void setReducedMotion (bool);
     /** A small planet was clicked. */
     std::function<void (const juce::String& id)> onAgent;
@@ -62,6 +67,7 @@ private:
     };
 
     void placePlanets();
+    void placeConnections();
     void showBrain();
     void timerCallback() override;
     void updateClock();
@@ -70,9 +76,10 @@ private:
 
     juce::Image background;
     ParticleOrb orb { false };
-    juce::Label clock, greeting, spokenLine, brainLine;
+    juce::Label clock, greeting, spokenLine, brainLine, connectionLine;
     DockButton newButton, openButton, recentButton, lightButton, claudeButton, settingsButton;
     juce::TextButton resumeButton { juce::String::fromUTF8 ("← 回到专案") };
+    juce::TextButton connectButton { juce::String::fromUTF8 ("重新连接") };
     std::vector<std::unique_ptr<PlanetButton>> planets;
     bool reducedMotion = false;
     juce::Rectangle<int> dock;

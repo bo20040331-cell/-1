@@ -106,6 +106,31 @@ TEST_CASE ("Start screen: the big planet shows whether Aurora is connected", "[u
     CHECK (juce::exactlyEqual (home.getOrb().getAlpha(), dim));
 }
 
+TEST_CASE ("Start screen: one line says who is connected; the button is there while somebody is missing", "[ui][planets][stay]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    HomeScreen home;
+    home.setVisible (true);
+    int pressed = 0;
+    home.onConnect = [&pressed] { ++pressed; };
+    CHECK_FALSE (home.getConnectButton().isVisible());
+    const auto line = juce::String::fromUTF8 ("已接上：Aurora　连不上：Magenta（这台电脑上找不到它的程式）");
+    for (const auto size : { juce::Point<int> (1600, 900), juce::Point<int> (800, 520) })
+    {
+        home.setSize (size.x, size.y);
+        home.setConnections (line, true);
+        REQUIRE (home.getConnectButton().isVisible());
+        CHECK (home.getConnectionLine() == line);
+        CHECK (home.getLocalBounds().contains (home.getConnectButton().getBounds()));
+        // Nothing lies over it: a click arrives at the button.
+        CHECK (home.getComponentAt (home.getConnectButton().getBounds().getCentre()) == &home.getConnectButton());
+    }
+    home.getConnectButton().onClick();
+    CHECK (pressed == 1);
+    home.setConnections (juce::String::fromUTF8 ("都接上了：Aurora、Magenta"), false);
+    CHECK_FALSE (home.getConnectButton().isVisible());
+}
+
 TEST_CASE ("Planets: random looks that stay the same, scattered without overlap", "[ui][planets]")
 {
     const auto look = [] (juce::int64 seed) { return ParticleOrb::Style::planet (seed); };

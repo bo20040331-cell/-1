@@ -72,6 +72,7 @@ class Check:
             player("GPT", "codex-mcp-client"),
             player("Player", "check player", stays=True, with_aurora=True,
                    with_aurora_arguments=[me, "--play-as", "check player", "--bridge", bridge, "--app", "-"]),
+            {"name": "Ghost", "client": "ghost", "program": ["/does/not/exist"], "stays": True, "with_aurora": True},
             {"name": "Nobody", "program": ["/does/not/exist"]}]}))
 
     # ---- helpers
@@ -116,6 +117,8 @@ class Check:
         au = self.start()
         try:
             self.check("the player that comes with AURORA comes in by itself", lambda: self.until(lambda: "check player" in self.players(), 25))
+            self.check("a player that dies comes back by itself", self.comes_back)
+            self.check("taking the permission back disconnects nobody", lambda: self.permission(au))
             self.check("listening back before anything was played says so", lambda: self.refuses(au, "listen_back", "Nothing was played"))
             self.check("a song can be written, is signed, and shows its chords", lambda: self.song(au))
             self.check("the start screen can go to the song an AI wrote, and the studio opens", self.open_studio)
@@ -158,6 +161,24 @@ class Check:
         try: r = au.tool(tool, **arguments)
         except RuntimeError as e: self.expect(words in str(e), f"it said: {e}")
         else: raise AssertionError(f"it answered {r}")
+
+    def comes_back(self):
+        old = subprocess.run(["pgrep", "-f", "play-as check player"], capture_output=True, text=True).stdout.split()
+        subprocess.run(["pkill", "-9", "-f", "play-as check player"]); time.sleep(1.5); self.shot("0-player-died")
+        self.until(lambda: "check player" in self.players(), 40, "it was not started again")
+        new = subprocess.run(["pgrep", "-f", "play-as check player"], capture_output=True, text=True).stdout.split()
+        self.expect(not set(old) & set(new), "it had not died")
+        time.sleep(3); self.shot("0-player-back")
+
+    def permission(self, au):
+        """The start screen's button that lets Claude act: off and on again (the user did this on 2026-12-26)."""
+        port = json.loads((self.home / ".config/AURORA/mcp.json").read_text())["port"]
+        for allowed in ("0", "1"):
+            self.click(965, 805); time.sleep(1); au.tool("get_project")
+            self.expect(f'name="mcpActsUnasked" val="{allowed}"' in (self.home / ".config/AURORA/Assistant.settings").read_text(), "the button was not pressed")
+        self.shot("0-permission")
+        self.expect(json.loads((self.home / ".config/AURORA/mcp.json").read_text())["port"] == port, "the connection was opened anew")
+        self.expect("check player" in self.players(), "the player went")
 
     def song(self, au):
         au.tool("add_track", kind="instrument"); au.tool("add_track", kind="instrument"); au.tool("set_instrument", track=2, instrument="drum_kit")

@@ -206,6 +206,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onOpen = [this] { openProjectWithChooser(); };
     home.onSettings = [this] { openAudioSettings(); };
     home.onClaude = [this] { commandManager.invokeDirectly (letAiAct, true); };
+    home.onConnect = [this] { connectBand(); };
     home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
@@ -2993,6 +2994,16 @@ void AppController::updateDrummerStrip()
     }
 }
 
+void AppController::connectBand()
+{
+    if (band == nullptr)
+        return;
+    if (! isMcpEnabled())
+        (void) setMcpEnabled (true, true);   // the players come in through it; it says so itself when it cannot
+    band->connectNow();
+    refreshAgents();
+}
+
 void AppController::enableBand (const juce::File& list)
 {
     band = std::make_unique<BandCaller> ([this] (const agent::BandMember& m)
@@ -3025,7 +3036,7 @@ void AppController::enableBand (const juce::File& list)
     juce::Timer::callAfterDelay (12000, [this, stillThere]
     {
         if (! stillThere.expired() && band != nullptr)
-            band->startThoseWithAurora (isMcpEnabled());
+            band->keepThoseWithAurora ([this] { return isMcpEnabled(); });
     });
 }
 
@@ -3300,8 +3311,11 @@ void AppController::refreshAgents()
                 if (juce::String::fromUTF8 (name.c_str()).substring (0, 40) == p.ai.substring (4))
                     agents.back().doing = describeActivity (activity);
         if (! on && p.ai.startsWith ("app:"))
-            agents.back().doing = zh (isMcpEnabled() ? "离线，在即兴工作室喊它的名字" : "AI 连线关着");
+            agents.back().doing = zh (isMcpEnabled() ? "没接上，在即兴工作室喊它的名字" : "AI 连线关着");
     }
+    const auto states = band != nullptr ? band->getStates() : std::vector<agent::BandState>();
+    view.getHomeScreen().setConnections (juce::String::fromUTF8 (agent::describeBand (states).c_str()),
+                                         std::any_of (states.begin(), states.end(), [] (const auto& s) { return s.state != agent::StayConnected::State::here; }));
     view.getHomeScreen().setAgents (agents);
     view.getLightView().setAgents (agents);
     view.getWorkspaces().getAIStudio().setAgents (std::move (agents), std::move (choices), [this] (const juce::String& id)
@@ -3840,13 +3854,14 @@ bool AppController::perform (const InvocationInfo& info)
     }
     if (info.commandID == letAiAct)
     {
+        // Taking the permission back disconnects nobody: from then on every change is asked for.
         const bool on = ! (aiActsUnasked && isMcpEnabled());
-        const auto result = setMcpEnabled (on, true);
+        const auto result = on ? setMcpEnabled (true, true) : core::Result::ok();
         setAiActsUnasked (on && result.wasOk(), true);
         if (result.failed())
             view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
         else
-            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了，AI 应用现在连不进来。"));
+            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了：AI 要改东西会先问你。连线没有断。"));
         return true;
     }
     if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)

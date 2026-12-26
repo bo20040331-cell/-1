@@ -127,6 +127,8 @@ public:
 
     /** Shows which AIs are connected (the planets in AI Studio and on the start screen). */
     void refreshAgents();
+    /** The user wants the players that come with AURORA connected, now. */
+    void connectBand();
     /** Makes a new, empty planet and opens it; returns its id. */
     juce::String createPlanet();
 

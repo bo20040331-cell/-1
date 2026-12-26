@@ -237,6 +237,9 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 AI 程式連進 AURORA 之後，AURORA 沒辦法反過來叫醒它們；但它們多半有指令版，本機的樂手也是程式。`BandRoster`（`core/agent`，純 C++）讀使用者的名單，`BandCaller`（桌面版）負責開程式。
 
 - **名單**：`%APPDATA%\AURORA\band.json`，或 AURORA 資料夾旁邊的 `樂手名單.json`。每位：`name`、`call`（別名）、`client`（連進來時的名字）、`program`（由上往下找，第一個存在的就用；可用 `%LOCALAPPDATA%` 等和一個 `*`）、`arguments`（`{prompt}` 換成交代的話）、`folder`、`stays`（本機樂手，留著不走）、`with_aurora`＋`with_aurora_arguments`（跟 AURORA 一起開，先坐著等）、`brain`。
+- **自己保持連線**（`core/agent/StayConnected`、`BandCaller`）：`with_aurora` 而且 `stays` 或 `brain` 的成員，AURORA 每秒看一次在不在。程式結束就再開，程式開著卻一直沒接進來（樂手 60 秒、大腦 120 秒）就關掉重開；連續失敗時間隔越來越長，最長 5 分鐘，不會放棄。AI 連線關著時不叫樂手，大腦走自己的連線所以照樣接。首頁一句話寫誰接上、誰正在連、誰連不上和原因；有人不在就有「重新连接」，按下去會把 AI 連線打開並馬上去叫。在即興工作室喊名字效果一樣。
+- **「交给 Claude」只管准不准直接動手**：收回時 AI 要改東西會先問，連線不會斷。
+- **AURORA 開的程式拿不到 AURORA 的連線口**（`core::keepSocketFromChildren`，Windows 另外只交給它兩個檔案）：否則關掉的連線口會被它們留著，別人連得上卻沒人回答。
 - **怎麼叫**：在即興工作室打名字開頭，或名字加「來／叫／進／找／請」；「大家進來」叫全部。只是提到名字不會叫。
 - **安全**：只有使用者自己打的字能叫人，AI 說的話不行，也沒有工具能改名單。只開 `.exe`，不經過命令列殼層，使用者的話是一個完整參數。開起來的程式跟 AURORA 一起結束（Windows job object），輸出寫在名單旁的 `樂手紀錄`。
 - 名單含個人電腦路徑，不放進 repo。

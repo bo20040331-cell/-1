@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/McpSocketServer.h"
 
+#include "aurora/core/OwnSocket.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -160,10 +162,20 @@ struct McpSocketServer::State
     {
         while (! stopping)
         {
-            std::unique_ptr<juce::StreamingSocket> client (listener->waitForNextConnection());
-
-            if (client == nullptr || stopping)
+            // Never waits in accept(): on Windows closing the socket does not always end that wait.
+            const auto ready = listener->waitUntilReady (true, pollMs);
+            if (stopping)
                 break;
+            if (ready == 0)
+                continue;
+
+            std::unique_ptr<juce::StreamingSocket> client (ready > 0 ? listener->waitForNextConnection() : nullptr);
+            if (client == nullptr)
+            {
+                std::this_thread::sleep_for (std::chrono::milliseconds (pollMs));
+                continue;
+            }
+            core::keepSocketFromChildren (client->getRawSocketHandle());
 
             auto connection = std::make_shared<Connection>();
             connection->socket = std::move (client);
@@ -428,6 +440,7 @@ Result McpSocketServer::start (const juce::File& fileToWrite, int requestedPort)
     auto listener = std::make_unique<juce::StreamingSocket>();
     if (! listener->createListener (requestedPort, "127.0.0.1"))
         return Result::fail ("Could not open a local port for MCP clients");
+    core::keepSocketFromChildren (listener->getRawSocketHandle());   // the players AURORA starts must not hold this port
 
     const auto port = listener->getBoundPort();
     const auto token = (juce::Uuid().toString() + juce::Uuid().toString()).toStdString();
@@ -465,9 +478,13 @@ void McpSocketServer::stop()
         s.stopping = true;
     }
 
-    s.listener->close();   // makes waitForNextConnection() return
+    // First of all nobody new is sent to this port.
+    if (s.writtenFile != juce::File())
+        s.writtenFile.deleteFile();
+
     if (s.acceptThread.joinable())
-        s.acceptThread.join();
+        s.acceptThread.join();   // looks at `stopping` every pollMs
+    s.listener->close();
 
     std::vector<std::shared_ptr<Connection>> connections;
     {
@@ -482,9 +499,6 @@ void McpSocketServer::stop()
     }
 
     const std::lock_guard<std::mutex> l (s.lock);
-    if (s.writtenFile != juce::File())
-        s.writtenFile.deleteFile();
-
     s.listener.reset();
     s.writtenFile = juce::File();
     s.running = false;
