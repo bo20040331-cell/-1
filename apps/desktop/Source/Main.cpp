@@ -1262,6 +1262,19 @@ private:
                            "everyday talk gets an answer: " + said);
                 }
                 check (panel.getLastAnswer().contains ("1925"), "a user in distress is told where to find help");
+                // Looking up: only when asked, and nothing listens at this address (nothing leaves this machine).
+                controller->webLookupSite = "http://127.0.0.1:9";
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("月亮有多远？")).wasOk() && ! panel.isThinking() && panel.suggestsLookup(),
+                       "an unknown question offers to look it up and waits");
+                panel.triggerSuggestedCommand();
+                check (panel.isThinking() && ! panel.hasPreview() && ! panel.hasSuggestedCommand(), "the press starts the look-up");
+                controller->cancelAiChange();
+                check (! panel.isThinking(), "Cancel stops the look-up");
+                controller->setWebLookupAllowed (false);
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("上网查蓝调")).wasOk() && ! panel.isThinking() && panel.getLastAnswer().contains (juce::String::fromUTF8 ("关着")),
+                       "switched off, nothing goes online");
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("月亮有多远？")).wasOk() && ! panel.hasSuggestedCommand(), "switched off, nothing is offered");
+                controller->setWebLookupAllowed (true);
                 check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
                 panel.triggerSuggestedCommand();

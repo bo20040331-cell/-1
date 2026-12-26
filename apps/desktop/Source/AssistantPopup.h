@@ -34,7 +34,7 @@ private:
     AssistantPanel& panel;
     juce::Label asked;
     juce::TextEditor reply, input;
-    juce::TextButton applyButton, notNowButton, sendButton, closeButton, doItButton, undoButton;
+    juce::TextButton applyButton, notNowButton, sendButton, closeButton, doItButton, sourceButton, undoButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AssistantPopup)
 };

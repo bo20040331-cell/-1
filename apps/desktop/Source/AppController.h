@@ -97,6 +97,8 @@ public:
     static constexpr int recordingInputMenuBase = 0x3000;
     /** View menu: fetch the helper that understands free wording, or stop fetching it. */
     static constexpr int helperMenuId = 0x3200;
+    /** View menu: whether "look it up" may go online. */
+    static constexpr int webLookupMenuId = 0x3201;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
@@ -276,6 +278,13 @@ public:
     agent::cloud::CloudUsage getCloudUsage() const    { return cloudUsage->read (agent::cloud::currentMonth()); }
     /** Where cloud requests go (the smoke test points it at a local fake). */
     std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
+
+    /** Whether the assistant may look something up on Wikipedia when the user asks
+        (docs/AI_AGENT.md). Kept in the user's settings. */
+    void setWebLookupAllowed (bool);
+    bool isWebLookupAllowed() const noexcept    { return webLookupAllowed; }
+    /** Replaces Wikipedia's address (the smoke test never goes online). */
+    std::string webLookupSite;
 
     /** Lets the user call the players of their list into the studio, and starts
         those that come with AURORA a little later (not called by the smoke test). */
@@ -486,6 +495,8 @@ private:
     agent::cloud::CloudSettings cloudSettings;
     std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
     bool cloudSettingsPersist = false;
+    bool webLookupAllowed = true;
+    void lookUp (const juce::String& request);
     PlanetList planets;
     void savePlanets();
    #if AURORA_HAND_VISION

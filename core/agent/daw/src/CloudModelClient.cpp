@@ -11,8 +11,10 @@ namespace aurora::agent::cloud
 
 using core::Result;
 
-Result postJson (const HttpRequest& request, int timeoutMs, const std::atomic<bool>* cancel,
-                 int& httpStatus, std::string& body)
+namespace
+{
+Result send (const HttpRequest& request, bool post, int timeoutMs, const std::atomic<bool>* cancel,
+             int& httpStatus, std::string& body)
 {
     httpStatus = 0;
     body.clear();
@@ -21,13 +23,17 @@ Result postJson (const HttpRequest& request, int timeoutMs, const std::atomic<bo
     for (const auto& [name, value] : request.headers)
         headers << juce::String::fromUTF8 (name.c_str()) << ": " << juce::String::fromUTF8 (value.c_str()) << "\r\n";
 
-    const auto url = juce::URL (juce::String::fromUTF8 (request.url.c_str()))
-                         .withPOSTData (juce::MemoryBlock (request.body.data(), request.body.size()));
+    // The address is complete and escaped already; JUCE must not take it apart.
+    auto url = juce::URL::createWithoutParsing (juce::String::fromUTF8 (request.url.c_str()));
+    if (post)
+        url = url.withPOSTData (juce::MemoryBlock (request.body.data(), request.body.size()));
 
     // WebInputStream rather than URL::createInputStream: on an HTTP error the
     // latter returns nothing, and the error body says why (e.g. no credit).
-    juce::WebInputStream stream (url, true);
+    juce::WebInputStream stream (url, post);
     stream.withExtraHeaders (headers).withConnectionTimeout (timeoutMs);
+    if (! post)
+        stream.withNumRedirectsToFollow (0);   // only the site that was asked
 
     // Cancel (or AURORA closing) must not wait for a slow network: a watcher
     // aborts the connection as soon as the flag is set.
@@ -77,12 +83,23 @@ Result postJson (const HttpRequest& request, int timeoutMs, const std::atomic<bo
         received.write (buffer, static_cast<size_t> (n));
 
         if (received.getDataSize() > 4 * 1024 * 1024)   // a plan is a few KB
-            return Result::fail ("The cloud model's answer was far too large");
+            return Result::fail ("The answer was far too large");
     }
 
     httpStatus = status;
     body.assign (static_cast<const char*> (received.getData()), received.getDataSize());
     return Result::ok();
+}
+}
+
+Result postJson (const HttpRequest& request, int timeoutMs, const std::atomic<bool>* cancel, int& httpStatus, std::string& body)
+{
+    return send (request, true, timeoutMs, cancel, httpStatus, body);
+}
+
+Result getText (const HttpRequest& request, int timeoutMs, const std::atomic<bool>* cancel, int& httpStatus, std::string& body)
+{
+    return send (request, false, timeoutMs, cancel, httpStatus, body);
 }
 
 Result askForPlan (const CloudSettings& settings, const std::string& systemPrompt, const std::string& sentence,

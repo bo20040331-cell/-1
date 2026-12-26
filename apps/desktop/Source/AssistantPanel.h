@@ -82,7 +82,10 @@ public:
     /** One line under the steps: a result (accent colour) or an error (red). */
     void showMessage (const juce::String&, bool isError);
     void showAnswer (const juce::String& question, const juce::String& answer);
-    void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand);
+    /** `source`: the web page the answer comes from; opened only when the user presses its button. */
+    void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand,
+                     const juce::String& source = {});
+    const juce::String& getSource() const noexcept         { return answerSource; }
     /** The answer to the last request, empty when that was no question. */
     const juce::String& getLastAnswer() const noexcept     { return lastAnswer; }
     juce::String getMessage() const                        { return message.getText(); }
@@ -97,6 +100,8 @@ public:
     juce::String getRequestText() const                    { return requestText; }
     /** The command that would do what the last answer explains, if any. */
     bool hasSuggestedCommand() const                       { return answerCommand.isNotEmpty(); }
+    /** ... and that command would go online. */
+    bool suggestsLookup() const                            { return answerCommand.startsWith (juce::String::fromUTF8 ("上网查：")); }
     void triggerSuggestedCommand();
 
     /** An AI that can be put on a planet: its key (PlanetList) and name. */
@@ -137,7 +142,7 @@ private:
     juce::ComboBox cloudModel;
     juce::Label cloudLimitLabel, cloudStatus;
     bool thinking = false;
-    juce::String answerCommand, lastAnswer;
+    juce::String answerCommand, answerSource, lastAnswer;
     void stateChanged()                                    { if (onStateChanged) onStateChanged(); }
     AssistantPreview preview;
 

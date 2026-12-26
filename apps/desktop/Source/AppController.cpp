@@ -9,6 +9,7 @@
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/HelpKnowledge.h"
 #include "aurora/agent/SmallTalk.h"
+#include "aurora/agent/WebLookup.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -742,7 +743,19 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::answer (talk).c_str()));
         return core::Result::ok();
     }
+    // Looking something up goes online only when the user asks for it.
+    if (agent::WebLookup::isAskedFor (request.toStdString()))
+    {
+        lookUp (request);
+        return core::Result::ok();
+    }
+
     const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
+
+    // A question nobody here can answer: offer to look it up, and wait for the user's press.
+    const auto lookUpCommand = webLookupAllowed ? juce::String::fromUTF8 (agent::WebLookup::commandFor (request.toStdString()).c_str()) : juce::String();
+    const auto offer = lookUpCommand.isEmpty() ? juce::String()
+                                               : juce::String::fromUTF8 ("\n\n要我上网查吗？按「上网查」，我只把这句话送给维基百科。");
 
     if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
     {
@@ -752,13 +765,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         if (agent::HelpKnowledge::answer (request.toStdString(), answer))
             panel.showAnswer (request, juce::String::fromUTF8 (answer.answer.c_str()), juce::String::fromUTF8 (answer.suggestedCommand.c_str()));
         else if (! aboutWork)
-            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
+            panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()) + offer, lookUpCommand);
         else
         {
             juce::StringArray available;
             for (const auto& topic : agent::HelpKnowledge::topics())
                 available.add (juce::String::fromUTF8 (topic.c_str()));
-            panel.showAnswer (request, juce::String::fromUTF8 ("我暂时找不到相关说明。你可以问：") + available.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 ("。"));
+            panel.showAnswer (request, juce::String::fromUTF8 ("我暂时找不到相关说明。你可以问：") + available.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 ("。") + offer, lookUpCommand);
         }
         return core::Result::ok();
     }
@@ -803,6 +816,43 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     showAiPreview ({});
     return result;
+}
+
+void AppController::lookUp (const juce::String& request)
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    const auto show = [&] (const std::string& text) { panel.showAnswer (request, juce::String::fromUTF8 (text.c_str())); };
+    if (! webLookupAllowed)
+        return show (agent::WebLookup::switchedOff());
+    const auto query = agent::WebLookup::queryFrom (request.toStdString());
+    if (query.empty())
+        return show (agent::WebLookup::whatToLookUp());
+    if (agent::WebLookup::isTooLong (query))
+        return show (agent::WebLookup::tooLong());
+
+    const auto serial = ++aiRequestSerial;
+    auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
+    aiThinkingCancel = cancelFlag;
+    panel.setThinking (true);
+    panel.showMessage (juce::String::fromUTF8 ("正在维基百科查「") + juce::String::fromUTF8 (query.c_str()) + juce::String::fromUTF8 ("」……"), false);
+
+    std::weak_ptr<bool> stillThere = aliveToken;
+    aiWorker.addJob ([this, stillThere, serial, cancelFlag, request, query, web = agent::WebLookup::request (query, webLookupSite)]
+    {
+        int status = 0;
+        std::string body;
+        const auto sent = agent::cloud::getText (web, 15000, cancelFlag.get(), status, body);
+        const auto found = agent::WebLookup::answer (query, sent.failed() ? 0 : status, body);
+        juce::MessageManager::callAsync ([this, stillThere, serial, request, found]
+        {
+            if (stillThere.expired() || serial != aiRequestSerial)
+                return;
+            aiThinkingCancel = nullptr;
+            auto& p = view.getWorkspaces().getAssistantPanel();
+            p.setThinking (false);
+            p.showAnswer (request, juce::String::fromUTF8 (found.text.c_str()), {}, juce::String::fromUTF8 (found.source.c_str()));
+        });
+    });
 }
 
 //==============================================================================
@@ -1269,10 +1319,24 @@ namespace
     constexpr const char* mcpEnabledKey = "mcpEnabled";
     constexpr const char* aiActsKey = "mcpActsUnasked";
     constexpr const char* planetsKey = "planets";
+    constexpr const char* webLookupKey = "webLookupAllowed";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
     constexpr const char* cloudLimitKey = "cloudMonthlyRequestLimit";
+}
+
+void AppController::setWebLookupAllowed (bool allowed)
+{
+    webLookupAllowed = allowed;
+    if (! allowed)
+        cancelAiChange();   // one on its way is stopped too
+    if (cloudSettingsPersist)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (webLookupKey, allowed);
+        (void) settings.saveIfNeeded();
+    }
 }
 
 void AppController::saveCloudSettings()
@@ -1542,6 +1606,7 @@ void AppController::restoreAssistantSettings()
         (void) setMcpEnabled (true, false);
     setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
+    webLookupAllowed = settings.getBoolValue (webLookupKey, true);
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
     cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
     if (const auto model = settings.getValue (cloudModelKey).trim(); model.isNotEmpty())
@@ -4082,6 +4147,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, handControl);
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
+            menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（你叫它查才查，只连维基百科）"), true, webLookupAllowed);
            #if AURORA_HAS_LOCAL_LLM
             if (modelDownload != nullptr && modelDownload->isRunning())
                 menu.addItem (helperMenuId, juce::String::fromUTF8 ("停止下载 Aurora 的小助手"));
@@ -4123,6 +4189,8 @@ void AppController::menuItemSelected (int menuItemID, int)
 {
     if (menuItemID == helperMenuId)
         downloadOrCancelLocalModel();
+    if (menuItemID == webLookupMenuId)
+        setWebLookupAllowed (! webLookupAllowed);
     if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
     {
         setRecordingInput (menuItemID - recordingInputMenuBase);

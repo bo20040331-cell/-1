@@ -168,6 +168,7 @@ void AssistantPanel::triggerSuggestedCommand()
 void AssistantPanel::requestPreview()
 {
     answerCommand = {};
+    answerSource = {};
     lastAnswer.clear();
     if (onPreview)
         onPreview (requestText.trim());
@@ -179,6 +180,7 @@ void AssistantPanel::showPreview (const AssistantPreview& p)
     thinking = false;
     lastAnswer.clear();
     answerCommand = {};
+    answerSource = {};
     stateChanged();
 }
 
@@ -187,10 +189,12 @@ void AssistantPanel::showAnswer (const juce::String& question, const juce::Strin
     showAnswer (question, answer, {});
 }
 
-void AssistantPanel::showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand)
+void AssistantPanel::showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand,
+                                 const juce::String& source)
 {
     juce::ignoreUnused (question);
     answerCommand = suggestedCommand;
+    answerSource = source;
     lastAnswer = answer;
     showMessage (juce::String::fromUTF8 ("回答完成。"), false);
 }
