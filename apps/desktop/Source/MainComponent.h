@@ -26,8 +26,8 @@ public:
     void showHomeScreen (bool visible = true);
     bool isHomeScreenVisible() const noexcept    { return home.isVisible(); }
 
-    /** What both orbs show, and whether a brain is connected. Cheap: called for every frame. */
-    void setBodyState (ParticleOrb::State, float level, double beat, bool playing, bool brainConnected);
+    /** What both orbs show, and how much of Aurora is here. Cheap: called for every frame. */
+    void setBodyState (ParticleOrb::State, float level, double beat, bool playing, AuroraPresence);
 
     void setOrbPreferences (bool hidden, bool reducedMotion);
     bool isOrbHidden() const noexcept            { return orbHidden; }

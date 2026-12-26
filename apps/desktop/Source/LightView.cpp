@@ -48,7 +48,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     setUp (brainLine, 15.0f, theme::dimText);
     setUp (youLine, 15.0f, theme::text);
     youLine.setText (zh ("● 你"), juce::dontSendNotification);
-    setBrainConnected (false);
+    setPresence (AuroraPresence::away);
 
     lowerButton.setTitle (zh ("降半音"));
     higherButton.setTitle (zh ("升半音"));
@@ -243,14 +243,12 @@ void LightView::addMessage (const juce::String& from, const juce::String& text, 
     conversation.insertTextAtCaret (text);
 }
 
-void LightView::setBrainConnected (bool connected)
+void LightView::setPresence (AuroraPresence newPresence)
 {
-    if (brainConnected == connected && brainLine.getText().isNotEmpty())
+    if (presence == newPresence && brainLine.getText().isNotEmpty())
         return;
-    brainConnected = connected;
-    orb.setAlpha (connected ? 1.0f : 0.5f);
-    brainLine.setText (zh (connected ? "● Aurora，已接上" : "○ Aurora，还没接上"), juce::dontSendNotification);
-    brainLine.setColour (juce::Label::textColourId, connected ? theme::wineSoft : theme::dimText);
+    presence = newPresence;
+    showAuroraPresence (presence, brainLine, orb);
 }
 
 /** Around Aurora in a half circle, open towards you; further ones in a wider one. */

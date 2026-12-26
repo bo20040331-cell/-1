@@ -411,8 +411,6 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
         panel.onAutoApplyToggled = [this] (bool on) { setAiActsUnasked (on, true); };
-        panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
-        refreshLocalModelState();
         panel.onCloudChanged = [this] (bool enabled, const juce::String& key, int limit, const juce::String& model)
         {
             setCloudSettings (enabled, key, limit, model);
@@ -814,8 +812,7 @@ void AppController::askLocalModel (const juce::String& request)
     auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
     aiThinkingCancel = cancelFlag;
     panel.setThinking (true);
-    panel.showMessage (! localPlannerLoaded ? "The built-in rules don't know this one; asking the local model (loading it the first time takes a while)..."
-                                               : "The built-in rules don't know this one; asking the local model...", false);
+    panel.showMessage (juce::String::fromUTF8 (localPlannerLoaded ? "Aurora 在想……" : "Aurora 在想……第一次要等久一点。"), false);
 
     const auto text = request.toStdString();
     // The project's own assistant first, else the general model.
@@ -829,7 +826,7 @@ void AppController::askLocalModel (const juce::String& request)
         options.adapterFile = std::filesystem::path (brain.adapter.getFullPathName().toWideCharPointer());
         options.adapterPrompt = brain.systemPrompt;
     }
-    const auto who = brain.isValid() ? brain.name : juce::String ("Local model");
+    const juce::String who ("Aurora");   // whichever model answers, to the user it is Aurora
     std::weak_ptr<bool> alive = aliveToken;
     auto* tools = &aiTools;
     auto* plannerSlot = &localPlanner;
@@ -870,7 +867,6 @@ void AppController::askLocalModel (const juce::String& request)
             {
                 // A file that does not load is offered for download again.
                 agent::forgetLocalModel (modelFile);
-                refreshLocalModelState();
             }
 
             if (serial != aiRequestSerial)
@@ -889,12 +885,12 @@ void AppController::askLocalModel (const juce::String& request)
                 if (! own && cloudSettings.isUsable())   // its own questions are for the user
                 {
                     (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
-                                   "The local model could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
+                                   "Aurora could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
                     return;
                 }
 
                 p.showMessage (who + ": " + juce::String::fromUTF8 (r.getError().c_str())
-                                   + (loadFailed && ! own ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                                   + (loadFailed && ! own ? juce::String::fromUTF8 (" 请在 View 菜单重新下载 Aurora 的小助手。") : juce::String()), true);
                 return;
             }
 
@@ -906,29 +902,6 @@ void AppController::askLocalModel (const juce::String& request)
    #endif
 }
 
-void AppController::refreshLocalModelState()
-{
-    auto& panel = view.getWorkspaces().getAssistantPanel();
-
-   #if AURORA_HAS_LOCAL_LLM
-    const auto& info = agent::defaultLocalModel();
-    const auto sizeText = juce::String (static_cast<double> (info.approxBytes) / 1.0e9, 1) + " GB";
-
-    if (modelDownload != nullptr && modelDownload->isRunning())
-        panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
-    else if (const auto brain = agent::findAssistantBrain(); brain.isValid())
-        panel.setLocalModelState (brain.name + juce::String::fromUTF8 ("：在这台电脑上，内建规则听不懂的时候由它来听。"), {});
-    else if (isLocalModelInstalled (info))
-        panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
-                                  + "): used, on this computer, when the built-in rules don't understand.", {});
-    else
-        panel.setLocalModelState ("Local model not installed: only the built-in phrasings are understood. Free, works offline.",
-                                  "Download (" + sizeText + ")");
-   #else
-    panel.setLocalModelState ({}, {});
-   #endif
-}
-
 void AppController::downloadOrCancelLocalModel()
 {
     if (modelDownload != nullptr && modelDownload->isRunning())
@@ -937,32 +910,27 @@ void AppController::downloadOrCancelLocalModel()
         return;
     }
 
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     const auto& info = agent::defaultLocalModel();
     modelDownload = std::make_unique<agent::LocalModelDownload> (info, agent::localModelFile (info),
                                                                 [] (std::function<void()> f) { juce::MessageManager::callAsync (std::move (f)); });
     std::weak_ptr<bool> alive = aliveToken;
-    modelDownloadStatus = "Downloading the local model...";
+    view.showStatusMessage (zh ("正在下载 Aurora 的小助手……"));
 
-    modelDownload->start ([this, alive] (double progress)
+    modelDownload->start ([this, alive, zh] (double progress)
                           {
-                              if (alive.expired())
-                                  return;
-                              modelDownloadStatus = progress >= 0.0 ? "Downloading the local model: " + juce::String (juce::roundToInt (progress * 100.0)) + "%"
-                                                                    : juce::String ("Downloading the local model...");
-                              refreshLocalModelState();
+                              if (! alive.expired() && progress >= 0.0)
+                                  view.showStatusMessage (zh ("正在下载 Aurora 的小助手：") + juce::String (juce::roundToInt (progress * 100.0)) + "%");
                           },
-                          [this, alive] (core::Result result)
+                          [this, alive, zh] (core::Result result)
                           {
                               if (alive.expired())
                                   return;
-                              modelDownloadStatus = {};
-                              refreshLocalModelState();
-                              view.getWorkspaces().getAssistantPanel().showMessage (
-                                  result.wasOk() ? juce::String ("The local model is ready.")
-                                                 : "Local model: " + juce::String::fromUTF8 (result.getError().c_str()),
-                                  result.failed());
+                              view.showStatusMessage (result.wasOk() ? zh ("Aurora 的小助手好了，现在听得懂更多说法。")
+                                                                     : zh ("Aurora 的小助手没有下载好：") + juce::String::fromUTF8 (result.getError().c_str()),
+                                                      result.failed());
+                              refreshAgents();
                           });
-    refreshLocalModelState();
 }
 
 void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange change, const std::string& clientName,
@@ -2957,7 +2925,7 @@ void AppController::updateBody()
 
     // RMS of speech and playing is small: scale it so the orb visibly follows.
     const auto level = juce::jmin (1.0f, 4.0f * juce::jmax (connected ? audioBridge->inputRms() : 0.0f, audioBridge->outputRms()));
-    view.setBodyState (shown, level, beat, playing, connected);
+    view.setBodyState (shown, level, beat, playing, connected ? AuroraPresence::here : presenceWithoutBrain);
 }
 
 void AppController::setDrummerEnabled (bool shouldPlay)
@@ -3025,8 +2993,8 @@ void AppController::enableBand (const juce::File& list)
     std::weak_ptr<bool> stillThere = aliveToken;
     juce::Timer::callAfterDelay (12000, [this, stillThere]
     {
-        if (! stillThere.expired() && band != nullptr && isMcpEnabled())
-            band->startThoseWithAurora();
+        if (! stillThere.expired() && band != nullptr)
+            band->startThoseWithAurora (isMcpEnabled());
     });
 }
 
@@ -3260,10 +3228,8 @@ void AppController::refreshAgents()
 
     const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     juce::StringArray connected;
-   #if AURORA_HAS_LOCAL_LLM
-    if (isLocalModelInstalled (agent::defaultLocalModel()))
-        connected.add ("local");
-   #endif
+    // Aurora's helper and its brain are the big planet, not one of these.
+    presenceWithoutBrain = auroraPresence (false, band != nullptr && band->isBrainWaking(), isLocalModelAvailable());
     if (cloudSettings.enabled && ! cloudSettings.apiKey.empty())
         connected.add ("cloud");
     if (isMcpEnabled())
@@ -3275,9 +3241,6 @@ void AppController::refreshAgents()
     const auto activities = isMcpEnabled() ? mcpServer->getActivities() : std::map<std::string, agent::McpServer::Activity>();
 
     std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") } };
-   #if AURORA_HAS_LOCAL_LLM
-    choices.push_back ({ "local", zh ("本机模型") });
-   #endif
     choices.push_back ({ "cloud", zh ("云端 Claude") });
     choices.push_back ({ "apps", zh ("AI 应用（MCP）") });
     const auto addApp = [&choices] (const juce::String& ai)
@@ -4017,6 +3980,13 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, handControl);
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
+           #if AURORA_HAS_LOCAL_LLM
+            if (modelDownload != nullptr && modelDownload->isRunning())
+                menu.addItem (helperMenuId, juce::String::fromUTF8 ("停止下载 Aurora 的小助手"));
+            else if (! isLocalModelAvailable())
+                menu.addItem (helperMenuId, juce::String::fromUTF8 ("下载 Aurora 的小助手（")
+                                              + juce::String (static_cast<double> (agent::defaultLocalModel().approxBytes) / 1.0e9, 1) + juce::String::fromUTF8 (" GB，免费，离线能用）"));
+           #endif
             menu.addSeparator();
             for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
@@ -4049,6 +4019,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
 
 void AppController::menuItemSelected (int menuItemID, int)
 {
+    if (menuItemID == helperMenuId)
+        downloadOrCancelLocalModel();
     if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
     {
         setRecordingInput (menuItemID - recordingInputMenuBase);

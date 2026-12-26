@@ -136,7 +136,7 @@ HomeScreen::HomeScreen()
     updateClock();
 }
 
-void HomeScreen::setState (ParticleOrb::State newState, bool brainConnected)
+void HomeScreen::setState (ParticleOrb::State newState, AuroraPresence newPresence)
 {
     orb.setState (newState);
     if (state != newState)
@@ -144,18 +144,16 @@ void HomeScreen::setState (ParticleOrb::State newState, bool brainConnected)
         state = newState;
         spokenLine.setText (lineFor (state), juce::dontSendNotification);
     }
-    if (connected != brainConnected)
+    if (presence != newPresence)
     {
-        connected = brainConnected;
+        presence = newPresence;
         showBrain();
     }
 }
 
 void HomeScreen::showBrain()
 {
-    orb.setAlpha (connected ? 1.0f : 0.5f);
-    brainLine.setText (zh (connected ? "● Aurora，已接上" : "○ Aurora，还没接上"), juce::dontSendNotification);
-    brainLine.setColour (juce::Label::textColourId, connected ? theme::wineSoft : theme::dimText);
+    showAuroraPresence (presence, brainLine, orb);
 }
 
 void HomeScreen::setAgents (const std::vector<AgentInfo>& agents)

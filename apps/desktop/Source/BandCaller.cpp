@@ -129,7 +129,9 @@ core::Result BandCaller::load (const juce::File& list)
     if (! list.existsAsFile())
         return core::Result::ok();
     folder = list.getParentDirectory();
-    return agent::parseBandRoster (list.loadFileAsString().toStdString(), members);
+    const auto r = agent::parseBandRoster (list.loadFileAsString().toStdString(), members);
+    startIsDue = r.wasOk();
+    return r;
 }
 
 juce::File BandCaller::findProgram (const agent::BandMember& member) const
@@ -184,14 +186,28 @@ bool BandCaller::isRunning (std::size_t member) const
     return std::any_of (running.begin(), running.end(), [member] (const Running& r) { return r.member == member && r.program->isRunning(); });
 }
 
+bool BandCaller::isBrainWaking() const
+{
+    if (startIsDue && std::any_of (members.begin(), members.end(), [] (const agent::BandMember& m) { return m.brain && m.withAurora; }))
+        return true;
+    return std::any_of (running.begin(), running.end(), [this] (const Running& r)
+    {
+        return members[r.member].brain && r.program->isRunning()
+            && juce::Time::getMillisecondCounter() - r.startedMs < longestWakingMs;
+    });
+}
+
 void BandCaller::userSaid (const std::string& words)
 {
     for (const auto i : agent::whoIsCalled (words, members))
         start (i, words);
 }
 
-void BandCaller::startThoseWithAurora()
+void BandCaller::startThoseWithAurora (bool allowed)
 {
+    startIsDue = false;
+    if (! allowed)
+        return;
     for (std::size_t i = 0; i < members.size(); ++i)
         if (members[i].withAurora)
             start (i, {});
@@ -220,7 +236,7 @@ void BandCaller::start (std::size_t index, const std::string& words)
     if (started == nullptr)
         return tell (name + zh (" 叫不到：它的程式开不起来"));
 
-    running.push_back ({ index, std::move (started), log });
+    running.push_back ({ index, std::move (started), log, juce::Time::getMillisecondCounter() });
     startTimer (1000);
     if (! words.empty())
         tell (zh ("去叫 ") + name + zh (" 了，等它一下"));

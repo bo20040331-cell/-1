@@ -32,15 +32,21 @@ public:
 
     /** The user said something: starts whoever is called and not here. */
     void userSaid (const std::string& words);
-    /** Starts those that come with AURORA, unless they are here. */
-    void startThoseWithAurora();
+    /** Starts those that come with AURORA, unless they are here.
+        @param allowed false: this time nobody comes (AI connections are off) */
+    void startThoseWithAurora (bool allowed);
+
+    /** Aurora's brain is about to be started, or was a moment ago and needs a while before it connects.
+        False again when it ended, or when it takes so long that something is wrong. */
+    bool isBrainWaking() const;
 
     /** News for the user: who is being called, who did not make it and why. */
     std::function<void (const juce::String&)> onNews;
 
 private:
     class Program;
-    struct Running { std::size_t member; std::unique_ptr<Program> program; juce::File log; };
+    struct Running { std::size_t member; std::unique_ptr<Program> program; juce::File log; juce::uint32 startedMs; };
+    static constexpr juce::uint32 longestWakingMs = 120000;
 
     void start (std::size_t member, const std::string& words);
     bool isRunning (std::size_t member) const;
@@ -51,6 +57,7 @@ private:
     juce::File folder;
     std::vector<agent::BandMember> members;
     std::vector<Running> running;
+    bool startIsDue = false;   ///< those with AURORA have not been started yet
 };
 
 } // namespace aurora::desktop

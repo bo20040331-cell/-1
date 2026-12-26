@@ -59,10 +59,11 @@ void MainComponent::showLightView (bool visible)
         grabKeyboardFocus();
 }
 
-void MainComponent::setBodyState (ParticleOrb::State state, float level, double beat, bool playing, bool connected)
+void MainComponent::setBodyState (ParticleOrb::State state, float level, double beat, bool playing, AuroraPresence presence)
 {
-    home.setState (state, connected);
-    lightView.setBrainConnected (connected);
+    const auto connected = presence == AuroraPresence::here;
+    home.setState (state, presence);
+    lightView.setPresence (presence);
     orb.setState (state);
     for (auto* o : { &orb, &home.getOrb() })
     {

@@ -27,6 +27,9 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 關掉 AURORA 後本機樂手還在跑 | 結束後找有沒有留下來的程式 |
 | 只是提到 GPT 就把它叫進來 | 「剛剛 GPT 彈得不錯」不能叫人 |
 | AURORA 縮小時再點一次會開出第二個，兩個搶連線，看起來像「還沒接上」 | 再開一次，第二個要自己結束，第一個照樣回答 |
+| 使用者看到一顆「本机模型」星球，不知道是誰：同一個 Aurora 被拆成兩個 | `PlanetTests.cpp`：`brain`、`local` 都不能有自己的小星球，舊設定留下的也會消失 |
+| 大腦還在啟動的十幾秒，畫面說「还没接上」，看起來像壞了 | 狀態列分成四種，`PlanetTests.cpp` 檢查每一種的字 |
+| 小助手沒聽懂時，模型可能猜一個東西去刪 | `AdapterAgentTests.cpp`：沒說「刪掉」不能刪，片段編號不能用猜的 |
 
 ## 還沒解決的弱點
 

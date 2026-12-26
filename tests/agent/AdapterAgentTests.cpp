@@ -31,6 +31,8 @@ namespace
         const agent::ToolParameter track { "track", P::integer, "", false, 1.0, std::nullopt, {} };
         const auto number = [] (const char* n, bool required) { return agent::ToolParameter { n, P::number, "", required, std::nullopt, std::nullopt, {} }; };
         add ("delete_track", { track });
+        add ("delete_clip", { number ("clip", true) });
+        add ("duplicate_clip", { track, number ("clip", false) });
         add ("set_track_volume", { track, number ("db", true) });
         add ("set_track_pan", { track, number ("pan", true) });
         add ("set_track_mute", { track, { "muted", P::boolean, "", true, std::nullopt, std::nullopt, {} } });
@@ -79,6 +81,29 @@ TEST_CASE ("Own assistant: it never guesses which track", "[agent][adapter]")
     CHECK (r.getError().find ("哪一轨") != std::string::npos);
     CHECK (plan.steps.empty());
     CHECK (ask (R"({"action": "set_track_volume", "params": {"track": 1, "volume_db": -3}})", "主唱小聲一點", plan).failed());
+}
+
+TEST_CASE ("Own assistant: it asks before deleting what the user did not ask to delete", "[agent][adapter]")
+{
+    agent::Plan plan;
+    for (const char* request : { "鼓太吵了", "drums please", "鼓" })
+    {
+        const auto r = ask (R"({"action": "delete_track", "params": {"track": 2}})", request, plan);
+        REQUIRE (r.failed());
+        CHECK (r.getError().find ("删掉") != std::string::npos);
+    }
+    for (const char* request : { "把鼓删掉", "刪掉鼓", "不要鼓了", "Delete the drums" })
+        CHECK (arguments (R"({"action": "delete_track", "params": {"track": 1}})", request).at ("track") == 2);
+    CHECK (ask (R"({"action": "delete_track", "params": {}})", "删掉那个", plan).failed());   // which one?
+
+    // The model does not see the clips: a clip's number must be the user's own.
+    CHECK (ask (R"({"action": "delete_clip", "params": {"clip": 12}})", "把那段删掉", plan).failed());
+    CHECK (ask (R"({"action": "delete_clip", "params": {"clip": 12}})", "删掉片段 123", plan).failed());
+    CHECK (ask (R"({"action": "delete_clip", "params": {}})", "删掉片段 12", plan).failed());
+    CHECK (arguments (R"({"action": "delete_clip", "params": {"clip": 12}})", "删掉片段 12").at ("clip") == 12);
+    const auto again = arguments (R"({"action": "duplicate_clip", "params": {"clip": 12}})", "把贝斯再重复一次");
+    CHECK (again.at ("track") == 1);
+    CHECK_FALSE (again.contains ("clip"));
 }
 
 TEST_CASE ("Own assistant: the named track wins over the model's number", "[agent][adapter]")

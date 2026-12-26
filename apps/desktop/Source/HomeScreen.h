@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AgentPlanets.h"
+#include "AuroraPresence.h"
 #include "ParticleOrb.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -23,9 +24,9 @@ public:
 
     ParticleOrb& getOrb() noexcept { return orb; }
     void setRecentProjects (const juce::StringArray& paths) { recentPaths = paths; }
-    /** The orb is Aurora's planet: bright while its brain is connected, dim while
-        it is not. Its state decides the line under it. */
-    void setState (ParticleOrb::State, bool brainConnected);
+    /** The orb is Aurora's planet: bright while its brain is connected, dimmer
+        while it is not. Its state decides the line under it. */
+    void setState (ParticleOrb::State, AuroraPresence);
     /** Offers the way back; not at launch, when there is nothing to go back to. */
     void setCanResume (bool can) { resumeButton.setVisible (can); }
     juce::Button& getResumeButton() noexcept { return resumeButton; }
@@ -77,7 +78,7 @@ private:
     juce::Rectangle<int> dock;
     juce::StringArray recentPaths;
     ParticleOrb::State state = ParticleOrb::State::rest;
-    bool connected = false;
+    AuroraPresence presence = AuroraPresence::away;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HomeScreen)
 };

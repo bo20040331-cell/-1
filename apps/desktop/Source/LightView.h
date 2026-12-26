@@ -2,6 +2,7 @@
 #pragma once
 
 #include "AgentPlanets.h"
+#include "AuroraPresence.h"
 #include "MidiBandOutput.h"
 #include "ParticleOrb.h"
 #include "aurora/jam/LightInstrument.h"
@@ -50,8 +51,8 @@ public:
     void addMessage (const juce::String& from, const juce::String& text, bool byUser);
     juce::String getConversation() const        { return conversation.getText(); }
     juce::TextEditor& getSayBox() noexcept      { return sayBox; }
-    /** Whether Aurora's brain is connected: its planet is bright or dim. */
-    void setBrainConnected (bool);
+    /** How much of Aurora is here: its planet is bright or dim. */
+    void setPresence (AuroraPresence);
 
     std::function<void()> onClose, onCamera;
     /** The user says something to everybody; returns whether it was said. */
@@ -105,7 +106,8 @@ private:
     std::vector<std::unique_ptr<PlanetButton>> planets;
     std::array<juce::Colour, jam::numPlayers> colours;
     juce::Label caption, tempo, brainLine, youLine;
-    bool brainConnected = false, reducedMotion = false;
+    AuroraPresence presence = AuroraPresence::away;
+    bool reducedMotion = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation, sayBox;
     juce::String speaking;                              ///< the planet (AI key) that has just said something
