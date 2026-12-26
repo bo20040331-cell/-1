@@ -3080,7 +3080,7 @@ void AppController::enableBand (const juce::File& list)
 
     // Players that were started by hand reconnect by themselves within seconds: they are not started twice.
     std::weak_ptr<bool> stillThere = aliveToken;
-    juce::Timer::callAfterDelay (12000, [this, stillThere]
+    juce::Timer::callAfterDelay (5000, [this, stillThere]
     {
         if (! stillThere.expired() && band != nullptr)
             band->keepThoseWithAurora ([this] { return isMcpEnabled(); });

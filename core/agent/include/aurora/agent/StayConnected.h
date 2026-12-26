@@ -47,6 +47,7 @@ private:
     State state = State::off;
     int failures = 0;
     double awaySince = 0.0, hereSince = 0.0, nextStart = 0.0;
+    bool ownProgram = false;   ///< it was here with the program that AURORA started
     bool started = false;   ///< its program was started and its end not yet noticed
 };
 

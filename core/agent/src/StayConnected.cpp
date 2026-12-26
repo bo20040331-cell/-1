@@ -30,6 +30,7 @@ bool StayConnected::update (double now, bool isHere, bool isRunning)
         else if (now - hereSince >= settledSeconds)
             failures = 0;
         state = State::here;
+        ownProgram = isRunning;
         return false;
     }
 
@@ -42,8 +43,9 @@ bool StayConnected::update (double now, bool isHere, bool isRunning)
     else if (state == State::here)
     {
         awaySince = now;
-        nextStart = now + (isRunning ? 0.0 : returnSeconds);
-        started = isRunning;
+        // Ours has ended: nobody else will bring it back. One started by hand may return.
+        started = isRunning || ownProgram;
+        nextStart = now + (started ? 0.0 : returnSeconds);
     }
 
     bool start = false;

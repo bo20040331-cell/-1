@@ -49,9 +49,22 @@ TEST_CASE ("A player that ends comes back by itself", "[agent][stay]")
     World w;
     w.run (100);
     w.startedAt = -1.0;   // its program ended
-    w.run (60);
+    w.run (12);           // soon, not after a long wait
     CHECK (w.keeper.getState() == State::here);
     CHECK (w.starts == 2);
+}
+
+TEST_CASE ("A player started by hand gets time to come back before AURORA starts another", "[agent][stay]")
+{
+    StayConnected keeper (60.0);
+    CHECK_FALSE (keeper.update (0.0, true, false));
+    for (int s = 1; s < 14; ++s)
+        CHECK_FALSE (keeper.update (s, false, false));
+    CHECK_FALSE (keeper.update (14.0, true, false));
+    int starts = 0;
+    for (int s = 15; s < 40; ++s)
+        starts += keeper.update (s, false, starts > 0) ? 1 : 0;
+    CHECK (starts == 1);
 }
 
 TEST_CASE ("A player that reconnects by itself is not started twice", "[agent][stay]")
