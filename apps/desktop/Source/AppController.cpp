@@ -694,7 +694,7 @@ void AppController::refreshAssistant()
         aiPending = {};
         declineMcpRequest ("The project changed before the user approved it; read the project again and propose the change again");
         panel.clearPreview();
-        panel.showMessage ("The project changed after the preview. Press Preview again.", true);
+        panel.showMessage (juce::String::fromUTF8 ("工程在预览之后变过了，请再说一次。"), true);
     }
 
     // Like Apply, undoing an AI change waits until a recording is stopped.

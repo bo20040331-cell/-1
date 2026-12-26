@@ -439,6 +439,9 @@ Plan plan (const Goal& goal, const Json& project, int attempt)
         p.steps.push_back ({ "add_track", { { "kind", "instrument" } }, "开一个新轨，不动你原来的东西" });
         p.steps.push_back ({ "rename_track", { { "track", track }, { "name", name } }, "" });
         p.steps.push_back ({ "set_instrument", { { "track", track }, { "instrument", sound } }, "" });
+        // At 0 dB four piano notes or a kit alone already pass full scale (measured: chords up to
+        // 1.8, drums up to 1.25). These leave room for both together.
+        p.steps.push_back ({ "set_track_volume", { { "track", track }, { "db", (drums ? -7.0 : -14.0) - 3.0 * attempt } }, "" });
         p.steps.push_back ({ "write_midi_clip",
                              { { "track", track }, { "start_beat", 0.0 }, { "length_beats", goal.lengthBeats() }, { "name", name },
                                { "notes", toText (drums ? writeDrums (goal, attempt) : writeChords (goal, attempt)) } },
@@ -464,6 +467,7 @@ std::vector<Finding> check (const Goal& goal, const Agent& agent, int firstTrack
     }
 
     auto number = firstTrack - 1;
+    double together = 0.0;
     for (const bool drums : tracksOf (goal))
     {
         ++number;
@@ -538,11 +542,15 @@ std::vector<Finding> check (const Goal& goal, const Agent& agent, int firstTrack
         // More would freeze the window: every listening costs about half a second.
         const auto end = goal.lengthBeats();
         const auto peak = listen ? listen (number, end - goal.beatsPerBar, end) : -1.0;
+        together += std::max (0.0, peak);
         if (peak >= 0.0 && peak < 0.001)
             findings.push_back ({ false, who + "没有声音" });
         else
             findings.back().text += ! findings.back().good ? "" : peak < 0.0 ? "；正在播放，我没打断去量声音" : "，有声音";
     }
+
+    if (together > 1.0)
+        findings.push_back ({ false, "写的东西太大声，会破音" });
 
     // Each new track was heard by itself: somebody else's solo would still hide it.
     const auto& tracks = project.at ("tracks");
