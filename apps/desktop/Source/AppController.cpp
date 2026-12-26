@@ -1462,7 +1462,7 @@ void AppController::registerBodyTools()
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
                    { "now_beat", shown.step / 4.0 }, { "phrases", agent::Json::array() } };
         while (const auto p = instrument.getGuest().takeYours())
-            answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "heard_at_beat", p->endStep / 4.0 },
+            answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "ended_at_beat", p->endStep / 4.0 },
                                            { "bpm", p->bpm }, { "key", names[p->key.tonic].toStdString() + (p->key.minor ? " minor" : " major") },
                                            { "chord_degree", p->degree } });
         return core::Result::ok();

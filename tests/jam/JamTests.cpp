@@ -455,6 +455,7 @@ TEST_CASE ("Guest: your phrase goes out, his answer sounds, the others make way"
     REQUIRE (s.band.getYours().count == 1);
     CHECK (s.band.getYours().phrase.count == 3);
     CHECK (s.band.getYours().phrase.notes[0].pitch == 67);
+    CHECK (std::abs (s.band.getYours().endStep * s.band.sixteenth() - 1.2) < 0.25);   // when you stopped, not when they noticed
 
     Phrase his;
     his.add ({ 72, 0, 4 });

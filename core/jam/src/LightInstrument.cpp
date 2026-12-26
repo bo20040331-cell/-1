@@ -167,7 +167,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
                 if (const auto& yours = band.getYours(); yours.count != yoursTold)
                 {
                     yoursTold = yours.count;
-                    guest.tellYours ({ yours.phrase, yours.count, band.getStep(), band.getBpm(), getKey(), band.getDegree() });
+                    guest.tellYours ({ yours.phrase, yours.count, yours.endStep, band.getBpm(), getKey(), band.getDegree() });
                 }
                 auto* const out = tap.load (std::memory_order_acquire);
                 for (const auto& s : list.view())

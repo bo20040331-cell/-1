@@ -18,7 +18,7 @@ struct YourPhrase
 {
     Phrase phrase;               ///< sixteenth notes from its beginning
     std::uint32_t count = 0;     ///< goes up with each phrase
-    int endStep = 0;             ///< when it was heard, sixteenth notes since the accompaniment began
+    int endStep = 0;             ///< when its last note ended, sixteenth notes since the accompaniment began
     double bpm = 92.0;
     Key key;
     int degree = 1;              ///< the chord underneath

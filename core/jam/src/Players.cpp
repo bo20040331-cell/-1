@@ -368,7 +368,7 @@ void Players::converse (double now) noexcept
     if (! yoursTold && ! singing && quiet >= pauseSeconds && heardCount > 0)
         if (const auto phrase = yourPhrase(); ! phrase.empty())
         {
-            yours = { phrase, yours.count + 1 };
+            yours = { phrase, yours.count + 1, std::max (0, position - (int) std::lround (quiet / sixteenth())) };
             yoursTold = true;
         }
     if (together)

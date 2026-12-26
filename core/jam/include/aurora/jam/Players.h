@@ -123,7 +123,7 @@ public:
     const Phrase& getLastPhrase() const noexcept        { return said; }
 
     /** The phrase of yours they last understood; count goes up with each. */
-    struct Yours { Phrase phrase; std::uint32_t count = 0; };
+    struct Yours { Phrase phrase; std::uint32_t count = 0; int endStep = 0; };
     const Yours& getYours() const noexcept              { return yours; }
 
     /** A player from outside answers: his phrase sounds as it is, from the next
