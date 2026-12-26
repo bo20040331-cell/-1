@@ -524,6 +524,10 @@ public:
         final mix). Blocks the calling thread; never call it from the audio thread. */
     float measureOutputPeak (double startSeconds, double endSeconds);
 
+    /** The same for one track alone (its volume, mute and the others' solo count);
+        0 when there is no such track. Stops playback, like every offline render. */
+    float measureTrackPeak (TrackId, double startSeconds, double endSeconds);
+
     //==============================================================================
     // Track volume and pan (M4a, set by SetTrackVolumeCommand / SetTrackPanCommand only)
 

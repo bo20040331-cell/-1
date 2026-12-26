@@ -154,6 +154,7 @@ std::string SmallTalk::answer (TalkKind kind)
         case TalkKind::whatCanYouDo:
             return "我现在会：\n"
                    "・加、改名、删掉音轨，换乐器\n"
+                   "・写和弦和鼓，例如「写四小节 C G Am F 的和弦加鼓」，写完自己检查\n"
                    "・调音量、左右、静音、独奏、速度\n"
                    "・大脑接上时，在「即兴工作室」陪你弹\n"
                    "改之前都会先问你。闲聊我还在学。" + fixed;

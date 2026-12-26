@@ -4,6 +4,7 @@
 
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/DawTools.h"
+#include "aurora/agent/PartWork.h"
 #include "aurora/agent/RuleBasedIntentParser.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
@@ -781,4 +782,163 @@ TEST_CASE ("DAW tools: AIs that play along see the playhead, how far each track 
     CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", "  " } }));
     CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", std::string (61, 'x') } }));
     CHECK_FALSE (apply ("rename_track", { { "track", 9 }, { "name", "x" } }));
+}
+
+//==============================================================================
+// Aurora writes a part, looks at it again, and tries another way (PartWork).
+
+namespace
+{
+    struct Workshop : Project
+    {
+        agent::parts::Listen ears = [this] (int track, double from, double to) -> double
+        {
+            ++listened;
+            const auto tracks = session.getAudioTracks();
+            return session.measureTrackPeak (tracks.at (static_cast<std::size_t> (track) - 1).trackId, session.beatsToSeconds (from), session.beatsToSeconds (to));
+        };
+        int listened = 0;
+
+        agent::parts::Outcome work (const std::string& text, const agent::parts::Listen& listen)
+        {
+            const auto before = readProject();
+            const auto wish = agent::parts::read (text, before);
+            INFO (text << " " << wish.question);
+            REQUIRE (wish.goal);
+            agent::PendingChange change;
+            const auto r = agent.prepare (agent::parts::plan (*wish.goal, before, 0), change);
+            INFO (r.getError());
+            REQUIRE (r.wasOk());
+            for (const auto& line : change.describeSteps())
+                CHECK (line.size() < 200);
+            return agent::parts::workUntilRight (agent, *wish.goal, std::move (change), listen);
+        }
+    };
+}
+
+TEST_CASE ("A written part is right, in time and heard, and one undo takes it away", "[agent][parts][engine]")
+{
+    for (const auto* text : { "写 C G Am F 的和弦加鼓", "写八小节 Bb F Gm Eb 的和弦", "写 Dm7 G7 Cmaj7 的和弦", "写两小节 C G Am F 的和弦", "写A小调的和弦加鼓，速度 90",
+                              "来一段舞曲的鼓", "写一段慢歌的鼓", "写一段爵士和弦", "用电钢琴写 32 小节和弦", "写 F# B C#7 G#m 的和弦", "写和弦 BEmAbDbm7" })
+    {
+        Workshop w;
+        const auto before = w.readProject();
+        const auto done = w.work (text, w.ears);
+        INFO (text << "\n" << done.text);
+        CHECK (done.good);
+        CHECK (done.attempts == 1);
+        CHECK (w.listened > 0);
+        REQUIRE (w.agent.undoLastChange().wasOk());
+        CHECK (w.readProject().at ("tracks") == before.at ("tracks"));
+        CHECK (w.readProject().at ("tempo_bpm") == before.at ("tempo_bpm"));
+    }
+}
+
+TEST_CASE ("Parts are right in other time signatures", "[agent][parts][engine]")
+{
+    for (const auto* signature : { "3/4", "6/8", "5/4", "7/8", "2/4", "12/8" })
+    {
+        Workshop w;
+        const auto sig = std::string (signature);
+        const auto slash = sig.find ('/');
+        agent::PendingChange change;
+        REQUIRE (w.agent.prepare (w.plan ("set_time_signature", { { "numerator", std::stoi (sig.substr (0, slash)) }, { "denominator", std::stoi (sig.substr (slash + 1)) } }), change).wasOk());
+        REQUIRE (w.agent.approve (std::move (change)).succeeded);
+        const auto done = w.work ("写 C G Am F 的和弦加鼓", w.ears);
+        INFO (signature << "\n" << done.text);
+        CHECK (done.good);
+    }
+}
+
+TEST_CASE ("A silent attempt is taken back and written another way", "[agent][parts][engine]")
+{
+    Workshop w;
+    int calls = 0;
+    const auto done = w.work ("写 C G Am F 的和弦", [&] (int t, double a, double b) { return ++calls <= 1 ? 0.0 : w.ears (t, a, b); });
+    INFO (done.text);
+    CHECK (done.good);
+    CHECK (done.attempts == 2);
+    CHECK (done.text.find ("前面 1 次不对") != std::string::npos);
+    CHECK (w.readProject().at ("tracks").size() == 1);   // not one from each attempt
+}
+
+TEST_CASE ("After three failures the project is as it was, and Aurora says so", "[agent][parts][engine]")
+{
+    Workshop w;
+    const auto before = w.readProject();
+    const auto done = w.work ("写 C G Am F 的和弦加鼓，速度 90", [] (int, double, double) { return 0.0; });
+    CHECK_FALSE (done.good);
+    CHECK_FALSE (done.changed);
+    CHECK (done.attempts == agent::parts::maxAttempts);
+    CHECK (done.text.find ("没有声音") != std::string::npos);
+    auto after = w.readProject();
+    CHECK (after.at ("tracks") == before.at ("tracks"));
+    CHECK (after.at ("tempo_bpm") == before.at ("tempo_bpm"));
+}
+
+TEST_CASE ("The check finds wrong notes, not only silence", "[agent][parts][engine]")
+{
+    Workshop w;
+    const auto goal = *agent::parts::read ("写 C G Am F 的和弦加鼓", w.readProject()).goal;
+    auto wrong = goal;
+    wrong.chords[2] = { 2, theory::ChordQuality::minor };   // Dm where Am was asked for
+    const auto apply = [&] (const agent::Plan& p)
+    {
+        agent::PendingChange change;
+        REQUIRE (w.agent.prepare (p, change).wasOk());
+        REQUIRE (w.agent.approve (std::move (change)).succeeded);
+    };
+    const auto bad = [&] (int track)
+    {
+        std::string text;
+        for (const auto& f : agent::parts::check (goal, w.agent, track, w.ears))
+            if (! f.good) text += f.text + "\n";
+        return text;
+    };
+
+    apply (agent::parts::plan (wrong, w.readProject(), 0));
+    CHECK (bad (1).find ("第 3 小节该是 Am，写出来却是 Dm") != std::string::npos);
+
+    // Notes off the beat, a missing kick, an empty track, a track that is not there.
+    apply (agent::parts::plan (goal, w.readProject(), 0));
+    REQUIRE (bad (3).empty());
+    const auto clips = w.readProject().at ("midi_clips");
+    const auto drums = clips.at (3).at ("clip_id");
+    apply (w.plan ("remove_notes", { { "clip_id", drums }, { "pitch", 36 }, { "start_beat", 4.0 } }));
+    CHECK (bad (3).find ("第一拍没有大鼓") != std::string::npos);
+    apply (w.plan ("add_notes", { { "clip_id", drums }, { "pitch", 36 }, { "start_beat", 4.0 }, { "length_beats", 0.25 }, { "velocity", 100 } }));
+    REQUIRE (bad (3).empty());
+    apply (w.plan ("add_notes", { { "clip_id", clips.at (2).at ("clip_id") }, { "pitch", 60 }, { "start_beat", 1.3 }, { "length_beats", 0.25 }, { "velocity", 100 } }));
+    CHECK (bad (3).find ("不在拍子上") != std::string::npos);
+    apply (w.plan ("set_track_mute", { { "track", 4 }, { "muted", true } }));
+    CHECK (bad (3).find ("鼓没有声音") != std::string::npos);
+    CHECK (bad (9).find ("没有写进去") != std::string::npos);
+}
+
+TEST_CASE ("Another track's solo is explained, not blamed on the part", "[agent][parts][engine]")
+{
+    Workshop w;
+    REQUIRE (w.run ("加一条音轨").succeeded);
+    agent::PendingChange change;
+    REQUIRE (w.agent.prepare (w.plan ("set_track_solo", { { "track", 1 }, { "solo", true } }), change).wasOk());
+    REQUIRE (w.agent.approve (std::move (change)).succeeded);
+    const auto done = w.work ("写一段鼓", w.ears);
+    INFO (done.text);
+    CHECK (done.good);
+    CHECK (done.text.find ("独奏") != std::string::npos);
+}
+
+TEST_CASE ("A preview that no longer fits writes nothing", "[agent][parts][engine]")
+{
+    Workshop w;
+    const auto goal = *agent::parts::read ("写一段鼓", w.readProject()).goal;
+    agent::PendingChange old, other;
+    REQUIRE (w.agent.prepare (agent::parts::plan (goal, w.readProject(), 0), old).wasOk());
+    REQUIRE (w.agent.prepare (w.plan ("set_tempo", { { "bpm", 77 } }), other).wasOk());
+    REQUIRE (w.agent.approve (std::move (other)).succeeded);
+    const auto done = agent::parts::workUntilRight (w.agent, goal, std::move (old), w.ears);
+    CHECK_FALSE (done.good);
+    CHECK (done.attempts == 0);
+    CHECK (w.readProject().at ("tracks").empty());
+    CHECK (w.readProject().at ("tempo_bpm") == 77.0);
 }
