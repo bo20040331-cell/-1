@@ -82,6 +82,12 @@ public:
 
     /** Grid in beats (1 = quarter note). Default 1/4 beat (sixteenth notes). */
     double getGridBeats() const noexcept                        { return gridBeats; }
+
+    /** Quantize options next to the Quantize button (M3e): strength 0-1 and
+        whether note ends move too. The setters are for tests. */
+    double getQuantizeStrength() const noexcept   { return 1.0 - 0.25 * (strengthBox.getSelectedId() - 1); }
+    bool getQuantizeLengths() const noexcept      { return lengthsButton.getToggleState(); }
+    void setQuantizeOptions (double strength, bool lengths);
     void setGridBeats (double);
 
     /** Grid snapping of a beat position (down to the grid line before it). */
@@ -136,7 +142,8 @@ private:
 
     juce::Label titleLabel;
     juce::ComboBox gridBox;
-    juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, quantizeButton { "Quantize" };
+    juce::TextButton zoomOutButton { "-" }, zoomInButton { "+" }, quantizeButton { "Quantize" }, lengthsButton { "Lengths" };
+    juce::ComboBox strengthBox;
     std::unique_ptr<Grid> grid;
     std::unique_ptr<Keyboard> keyboard;
     std::unique_ptr<Ruler> ruler;

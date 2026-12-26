@@ -650,6 +650,19 @@ PianoRollView::PianoRollView()
     gridBox.onChange = [this] { setGridBeats (1.0 / (1 << (gridBox.getSelectedId() - 1))); };
     addAndMakeVisible (gridBox);
 
+    strengthBox.addItem ("100%", 1);
+    strengthBox.addItem ("75%", 2);
+    strengthBox.addItem ("50%", 3);
+    strengthBox.addItem ("25%", 4);
+    strengthBox.setSelectedId (1, juce::dontSendNotification);
+    strengthBox.setWantsKeyboardFocus (false);
+    strengthBox.setTooltip ("Quantize strength: how far notes move towards the grid");
+    addAndMakeVisible (strengthBox);
+
+    lengthsButton.setClickingTogglesState (true);
+    lengthsButton.setTooltip ("Quantize also moves note ends to the grid");
+    lengthsButton.setColour (juce::TextButton::buttonOnColourId, theme::accent);
+
     quantizeButton.setTooltip ("Move the selected notes (all notes if none is selected) to the grid (Q)");
     quantizeButton.onClick = [this]
     {
@@ -657,7 +670,7 @@ PianoRollView::PianoRollView()
             onQuantize (content.clipId, selected, gridBeats);
     };
 
-    for (auto* b : { &zoomOutButton, &zoomInButton, &quantizeButton })
+    for (auto* b : { &zoomOutButton, &zoomInButton, &quantizeButton, &lengthsButton })
     {
         setupButton (*b);
         addAndMakeVisible (*b);
@@ -786,6 +799,12 @@ void PianoRollView::scrollBarMoved (juce::ScrollBar* bar, double start)
     repaint();
 }
 
+void PianoRollView::setQuantizeOptions (double strength, bool lengths)
+{
+    strengthBox.setSelectedId (juce::jlimit (1, 4, 1 + juce::roundToInt ((1.0 - strength) / 0.25)), juce::dontSendNotification);
+    lengthsButton.setToggleState (lengths, juce::dontSendNotification);
+}
+
 void PianoRollView::resized()
 {
     auto area = getLocalBounds();
@@ -796,6 +815,10 @@ void PianoRollView::resized()
     toolbar.removeFromRight (10);
     gridBox.setBounds (toolbar.removeFromRight (110));
     toolbar.removeFromRight (6);
+    lengthsButton.setBounds (toolbar.removeFromRight (64));
+    toolbar.removeFromRight (4);
+    strengthBox.setBounds (toolbar.removeFromRight (72));
+    toolbar.removeFromRight (4);
     quantizeButton.setBounds (toolbar.removeFromRight (80));
     titleLabel.setBounds (toolbar);
 
