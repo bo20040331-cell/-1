@@ -827,6 +827,8 @@ void AppController::lookUp (const juce::String& request)
     const auto query = agent::WebLookup::queryFrom (request.toStdString());
     if (query.empty())
         return show (agent::WebLookup::whatToLookUp());
+    if (agent::WebLookup::isTooLong (query))
+        return show (agent::WebLookup::tooLong());
 
     const auto serial = ++aiRequestSerial;
     auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
