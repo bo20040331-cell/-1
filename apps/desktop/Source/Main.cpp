@@ -66,7 +66,10 @@ class AuroraApplication final : public juce::JUCEApplication
 public:
     const juce::String getApplicationName() override    { return JUCE_APPLICATION_NAME_STRING; }
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override          { return true; }
+    /** A second start only brings the first window back: two AURORAs would fight
+        over the AI connection and the players. Starts with arguments (smoke test,
+        plug-in scan, playtest) are their own thing. */
+    bool moreThanOneInstanceAllowed() override          { return getCommandLineParameters().trim().isNotEmpty(); }
 
     void initialise (const juce::String& commandLine) override
     {
@@ -201,7 +204,14 @@ public:
         controller->confirmDiscardChanges ([] { juce::JUCEApplication::quit(); });
     }
 
-    void anotherInstanceStarted (const juce::String&) override {}
+    void anotherInstanceStarted (const juce::String&) override
+    {
+        if (mainWindow == nullptr)
+            return;
+        if (mainWindow->isMinimised())
+            mainWindow->setMinimised (false);
+        mainWindow->toFront (true);
+    }
 
 private:
     /** Temporary folder for everything the smoke test writes; deleted at shutdown. */

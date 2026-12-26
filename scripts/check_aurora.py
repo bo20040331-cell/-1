@@ -123,6 +123,7 @@ class Check:
             self.check("calling GPT brings it in, with the user's words", lambda: self.calls("GPT 來，彈 \"貝斯\" & rm -rf *", True))
             self.check("nonsense changes nothing and stops nothing", lambda: self.nonsense(au))
             self.check("an AI that vanishes in the middle does no harm", lambda: self.vanish(au))
+            self.check("starting AURORA again does not make a second one", lambda: self.twice(au))
             self.check("many calls at once", lambda: [au.tool("get_project") for _ in range(300)] and None)
             self.sound(au)
             self.check("after a crash the work is still there", self.crash)
@@ -207,6 +208,12 @@ class Check:
             other = Mcp(self.a.bridge, self.env, f"gone {i}")
             other.raw({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "studio_talk", "arguments": {"wait_seconds": 30}}}); other.close()
         time.sleep(1); au.tool("get_project")
+
+    def twice(self, au):
+        second = subprocess.Popen([str(self.a.app)], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try: second.wait(15)
+        except subprocess.TimeoutExpired: second.kill(); second.wait(); raise AssertionError("two AURORAs were running")
+        au.tool("get_project"); Mcp(self.a.bridge, self.env, "after the second start").close()
 
     def sound(self, au):
         au.tool("transport", action="play", beat=0); time.sleep(4)
