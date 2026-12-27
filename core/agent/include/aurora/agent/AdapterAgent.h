@@ -5,6 +5,7 @@
 #include "aurora/agent/ToolRegistry.h"
 
 #include <string>
+#include <vector>
 
 /** The project's own small assistant model: an open base model plus a LoRA
     adapter trained for AURORA. It answers one flat JSON object:
@@ -35,6 +36,16 @@ std::string buildGrammar();
     a number changes the current level instead of setting it. */
 core::Result toPlan (const std::string& answer, const std::string& request,
                      const ToolRegistry&, const Json& project, Plan& out);
+
+/** The tracks (numbers from 1) that the request names: "第二轨", a track's name, or
+    a kind of instrument. Empty: none. Several: it fits more than one. */
+std::vector<int> namedTracks (const std::string& request, const Json& project);
+
+/** The words that delete something. */
+bool saysDelete (const std::string& request);
+
+/** The built-in sound a user's or model's word means ("鋼琴" -> piano), or empty. */
+std::string instrumentPreset (const std::string& said);
 
 /** Looks at the project again after a step was applied. What it finds, in the
     user's language ("第 2 轨 Bass：声像 1"), or a failure that says what is

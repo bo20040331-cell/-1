@@ -21,6 +21,7 @@
 #include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/body/BodyServer.h"
 #include "BandCaller.h"
+#include "BrainCaller.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -100,6 +101,8 @@ public:
     static constexpr int helperMenuId = 0x3200;
     /** View menu: whether "look it up" may go online. */
     static constexpr int webLookupMenuId = 0x3201;
+    /** View menu: whether Aurora talks with her new brain (BrainTalk.h) or as before. */
+    static constexpr int newBrainMenuId = 0x3202;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
@@ -290,6 +293,13 @@ public:
     /** Lets the user call the players of their list into the studio, and starts
         those that come with AURORA a little later (not called by the smoke test). */
     void enableBand (const juce::File& list);
+    /** Aurora's talking brain, a program of the user's (BrainTalk.h). It is started
+        when the conversation opens. Switched off, all is as it was without it. */
+    void enableBrain (const juce::File& setupFile);
+    void setNewBrain (bool on);
+    bool isNewBrainOn() const noexcept          { return newBrainOn; }
+    /** What the brain answered to `request`: talk, a preview, or one of a few buttons. */
+    core::Result hearBrain (const std::string& answerLine, const juce::String& request);
 
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
@@ -494,6 +504,15 @@ private:
     std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
     void askLocalModel (const juce::String& request);
+    BrainCaller brain;
+    agent::brain::Talk brainTalk;
+    bool newBrainOn = true;
+    juce::uint32 brainFailedMs = 0;   ///< 0: it did not; else it is left alone for a while
+    bool canBrainTalk() const;
+    void askBrain (const juce::String& request);
+    /** It is not there after all: says so once and answers the old way. */
+    void answerWithoutBrain (const juce::String& request, const std::string& why);
+    core::Result pressButton (agent::brain::Reply::Kind, const juce::String& request);
     core::Result askCloudModel (const juce::String& request, const juce::String& why);
     void refreshCloudState();
     void saveCloudSettings();

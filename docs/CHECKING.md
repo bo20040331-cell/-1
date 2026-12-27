@@ -42,6 +42,10 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | Aurora 寫的和弦加鼓一起播超過滿刻度 6 dB，它卻只說「有聲音」 | `AgentDawToolsTests.cpp`：每種樂器加鼓的峰值加起來要小於 1；太大聲就撤掉重寫小聲一點 |
 | 說明太長，重要的一句被捲到看不見 | 看彈出框的圖；預覽五行以內 |
 | MIDI 選「不送」，勾選的樂手在 AURORA 裡照樣被關成靜音，只有選了 Microsoft GS 才有聲音 | `MidiTapTests.cpp`：沒開埠時四個都勾著也要量得到聲音；開了再關，聲音要回來 |
+| 說「加一轨钢琴」只加了一條空的音訊軌；「把第二轨调小声」被退回 | `BrainTests.cpp`：在真的工程裡說這兩句，看音色、名字和音量 |
+| 用說的「復原」會離開首頁，對話框跟著不見 | `scripts/check_brain.py`：連續說「算了」「復原」「重做」 |
+| 大腦睡著後，打招呼只拿到固定回覆，而且不會叫醒它 | `scripts/check_brain.py`：過一分鐘再說話，要重新啟動 |
+| 繁體的「怎麼錄音」找不到說明；英文問調性（key）卻回答雲端金鑰 | `HelpKnowledgeTests.cpp` |
 
 ## 還沒解決的弱點
 

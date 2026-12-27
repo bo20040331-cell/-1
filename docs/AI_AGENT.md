@@ -196,6 +196,18 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 
 `McpServer::displayName()` 把技術名字換成大家認得的（`codex-mcp-client` → GPT）。AI 用 `write_midi_clip` 寫的片段名稱會簽上作者（「GPT｜貝斯」）。
 
+## 會聊天的大腦（外部程式）
+
+使用者自己的大腦是另一個程式，AURORA 只認得一個小接口；模型、提示和檢查程式都不在這個 repo，AURORA 也不下載、不上傳它們。
+
+- **設定檔**：`<使用者應用程式資料>/AURORA/aurora-brain.json`，或 AURORA 資料夾旁邊的 `Aurora新大腦/aurora-brain.json`：`{"name", "program": [第一個存在的], "arguments": []}`。沒有設定檔，一切照舊。
+- **開關**：打開對話時才啟動（`BrainCaller`），AURORA 關閉時一起結束。AURORA 在參數後面加 `--hello <檔案>`；程式準備好後寫入 `{"port", "token"}`，開不起來就寫 `{"error"}`。它可以自己睡著，下次說話會再叫醒。View 選單可以換回之前的大腦。
+- **一問一答**：連到 127.0.0.1，一行 JSON 過去（`token`、`said`、`history`、`project`），一行回來：`chat`／`ask`／`refuse`，或 `{"action", "params"}`。軌道用編號（可以是陣列）。
+- **AURORA 這邊的檢查（`BrainTalk`）**：不認得的動作不做；使用者說的軌比模型選的優先；刪除要使用者自己說過；「我昨天刪了…」「會不會…」這種話什麼都不改。通過後仍是 `Plan`：先給人看，按套用才做，一次復原。預覽上的白話由 AURORA 用真正要執行的數字寫。
+- **記得前文**：每句附上最近 40 句。之前改過的數字會換成專案現在的值，所以「再小 2 dB」從現在的音量算。只存在記憶體，關掉就忘。
+- **先後**：危急的話只用寫好的回覆，不給模型；存檔、播放、停、復原、重做是整句比對；再來是寫和弦／鼓、內建說明、內建規則，其他才問大腦。大腦開不起來或斷線時，改用下面的小模型或固定回覆，一分鐘後再試。
+- **測試**：`tests/agent/BrainTalkTests.cpp`、`tests/engine/BrainTests.cpp`、自我檢查，以及 `scripts/check_brain.py`（用假大腦開真的 AURORA 聊天）。這些不證明任何模型聽得懂。
+
 ## 本機小模型（M6d）
 
 **何時用**：按 Preview 時先給規則解析器；它回報「聽不懂」（`parse(text, notUnderstood)`）且模型已下載時，才交給本機模型。

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "ChildProgram.h"
 #include "aurora/agent/BandRoster.h"
 #include "aurora/agent/StayConnected.h"
 
@@ -50,8 +51,7 @@ public:
     std::function<void (const juce::String&)> onNews;
 
 private:
-    class Program;
-    struct Running { std::size_t member; std::unique_ptr<Program> program; juce::File log; juce::uint32 startedMs; };
+    struct Running { std::size_t member; std::unique_ptr<ChildProgram> program; juce::File log; juce::uint32 startedMs; };
     struct Kept { std::size_t member; agent::StayConnected keeper; juce::String reason; bool wasHere, told; };
     static constexpr juce::uint32 longestWakingMs = 120000;
 
@@ -60,7 +60,6 @@ private:
     juce::String launch (std::size_t member, const std::string& words);
     void keepConnected();
     bool isRunning (std::size_t member) const;
-    juce::File findProgram (const agent::BandMember&) const;
     void timerCallback() override;
 
     IsHere isHere;

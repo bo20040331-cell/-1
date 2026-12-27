@@ -22,6 +22,10 @@ target_sources(AuroraDesktop PRIVATE
     Source/LightView.cpp
     Source/BandCaller.h
     Source/BandCaller.cpp
+    Source/BrainCaller.h
+    Source/BrainCaller.cpp
+    Source/ChildProgram.h
+    Source/ChildProgram.cpp
     Source/MidiBandOutput.h
     Source/MidiBandOutput.cpp
     Source/AuroraPresence.h

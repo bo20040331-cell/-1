@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AppController.h"
 #include "aurora/agent/AdapterAgent.h"
+#include "aurora/agent/BrainClient.h"
 
 #include "AudioSettingsDialog.h"
 
@@ -731,15 +732,28 @@ void AppController::showAiPreview (const juce::String& from, const juce::String&
 core::Result AppController::previewAiRequest (const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
+    const bool wasShown = ! aiPending.isEmpty();
     declineMcpRequest ("The user typed another request in AURORA instead");
     aiPending = {};
     panel.clearPreview();
 
     stopThinking();
 
+    // "Leave it" is about what is shown, not about the change before that.
+    if (wasShown && agent::brain::saysLeaveIt (request.toStdString()))
+    {
+        brainTalk.lastWasNotDone();
+        panel.showAnswer (request, juce::String::fromUTF8 ("好，先不改。"));
+        return core::Result::ok();
+    }
+
     // Talk before anything else: "hello" is not a command AURORA cannot do, and
     // what a user in distress writes goes to no model and no cloud.
-    if (const auto talk = agent::SmallTalk::classify (request.toStdString()); talk != agent::TalkKind::none)
+    const bool brainTalks = canBrainTalk();
+    if (brainTalks)
+        brain.wake();   // it may have gone to sleep; written answers do not wait for it
+    if (const auto talk = agent::SmallTalk::classify (request.toStdString());
+        talk != agent::TalkKind::none && ! (brainTalks && brain.isAwake() && agent::brain::mayAnswer (talk)))
     {
         panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::answer (talk).c_str()));
         return core::Result::ok();
@@ -750,6 +764,8 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         lookUp (request);
         return core::Result::ok();
     }
+    if (const auto button = agent::brain::buttonFor (request.toStdString()))
+        return pressButton (*button, request);
 
     const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
 
@@ -781,7 +797,12 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
     {
-        if (cloudSettings.isUsable())
+        if (agent::HelpAnswer known; brainTalks && ! (agent::HelpKnowledge::asksHow (request.toStdString()) && agent::HelpKnowledge::answer (request.toStdString(), known)))
+        {
+            askBrain (request);
+            return core::Result::ok();
+        }
+        if (cloudSettings.isUsable() && ! brainTalks)
             return askCloudModel (request, "Answering a DAW question");
         agent::HelpAnswer answer;
         if (agent::HelpKnowledge::answer (request.toStdString(), answer))
@@ -801,6 +822,11 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     // "What happens if I delete the piano?" and "I deleted the piano yesterday" change nothing.
     if (aboutWork && agent::SmallTalk::isNotAnOrder (request.toStdString()))
     {
+        if (brainTalks)   // it may talk about it; Talk::read lets nothing happen
+        {
+            askBrain (request);
+            return core::Result::ok();
+        }
         panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::didNothing().c_str()));
         return core::Result::ok();
     }
@@ -808,6 +834,12 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     agent::Plan plan;
     bool notUnderstood = false;
     auto result = agent::RuleBasedIntentParser().parse (request.toStdString(), aiTools, plan, notUnderstood);
+
+    if (result.failed() && notUnderstood && brainTalks)
+    {
+        askBrain (request);
+        return core::Result::ok();
+    }
 
     // Three tiers (docs/AI_AGENT.md): the free rules first, then the local
     // model, then the cloud model. The preview appears when a model answers.
@@ -822,11 +854,21 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         return askCloudModel (request, "The built-in rules don't know this one");
     }
 
+    agent::Json project;
+    if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+        project = nullptr;
     if (result.wasOk())
+    {
+        agent::brain::finishRulePlan (plan, request.toStdString(), project);
         result = aiAgent->prepare (plan, aiPending);
+        if (result.wasOk())
+            brainTalk.remember (request.toStdString(), plan, project);
+    }
 
     if (result.failed())
     {
+        if (! notUnderstood)
+            brainTalk.rememberQuestion (request.toStdString(), result.getError());   // "速度要多少？" - "120"
         if (notUnderstood && ! aboutWork)
         {
             panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
@@ -915,15 +957,15 @@ void AppController::askLocalModel (const juce::String& request)
 
     const auto text = request.toStdString();
     // The project's own assistant first, else the general model.
-    const auto brain = agent::findAssistantBrain();
-    const auto modelFile = brain.isValid() ? brain.base : agent::localModelFile (agent::defaultLocalModel());
+    const auto ownBrain = agent::findAssistantBrain();
+    const auto modelFile = ownBrain.isValid() ? ownBrain.base : agent::localModelFile (agent::defaultLocalModel());
     agent::LocalLlmPlanner::Options options;
-    if (brain.isValid())
+    if (ownBrain.isValid())
     {
         options.contextTokens = 1536;
         options.maxOutputTokens = 160;
-        options.adapterFile = std::filesystem::path (brain.adapter.getFullPathName().toWideCharPointer());
-        options.adapterPrompt = brain.systemPrompt;
+        options.adapterFile = std::filesystem::path (ownBrain.adapter.getFullPathName().toWideCharPointer());
+        options.adapterPrompt = ownBrain.systemPrompt;
     }
     const juce::String who ("Aurora");   // whichever model answers, to the user it is Aurora
     std::weak_ptr<bool> alive = aliveToken;
@@ -957,7 +999,7 @@ void AppController::askLocalModel (const juce::String& request)
         if (result.wasOk() && ! *cancelFlag)
             result = std::static_pointer_cast<agent::LocalLlmPlanner> (*plannerSlot)->makePlan (text, *tools, project, plan, cancelFlag.get());
 
-        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile, who, own = brain.isValid()]
+        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile, who, own = ownBrain.isValid()]
         {
             if (alive.expired())
                 return;
@@ -1128,6 +1170,7 @@ core::Result AppController::applyAiChange()
         panel.clearPreview();
         refreshViews();
         const auto text = juce::String::fromUTF8 (outcome.text.c_str());
+        brainTalk.remember (goal->request, outcome.text);
         panel.showAnswer (juce::String::fromUTF8 (goal->request.c_str()), text);
         panel.showMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了。" : "没做成，看上面的说明。"), ! outcome.good);
         view.showStatusMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了" : "没做成，看 Aurora 的说明"), ! outcome.good);
@@ -1142,6 +1185,8 @@ core::Result AppController::applyAiChange()
 
     if (answer)
         answer (report);
+    else if (report.succeeded)
+        brainTalk.lastWasDone();
 
     if (! report.succeeded)
     {
@@ -1183,6 +1228,8 @@ core::Result AppController::applyAiChange()
 void AppController::cancelAiChange()
 {
     const bool wasThinking = view.getWorkspaces().getAssistantPanel().isThinking();
+    if (! aiPending.isEmpty() && ! mcpAnswer)
+        brainTalk.lastWasNotDone();
     stopThinking();
     aiPending = {};
     declineMcpRequest ("The user pressed Cancel");
@@ -1365,6 +1412,7 @@ namespace
     constexpr const char* aiActsKey = "mcpActsUnasked";
     constexpr const char* planetsKey = "planets";
     constexpr const char* webLookupKey = "webLookupAllowed";
+    constexpr const char* newBrainKey = "newBrain";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
@@ -1652,6 +1700,7 @@ void AppController::restoreAssistantSettings()
     setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
     webLookupAllowed = settings.getBoolValue (webLookupKey, true);
+    newBrainOn = settings.getBoolValue (newBrainKey, true);
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
     cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
     if (const auto model = settings.getValue (cloudModelKey).trim(); model.isNotEmpty())
@@ -1668,6 +1717,171 @@ void AppController::restoreAssistantSettings()
     refreshCloudState();
 }
 
+//==============================================================================
+// Aurora's talking brain (BrainTalk.h)
+
+void AppController::enableBrain (const juce::File& setupFile)
+{
+    if (const auto r = brain.load (setupFile); r.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+    view.onAssistantOpened = [this] { if (canBrainTalk()) brain.wake(); };   // it needs a while: start before the first word
+}
+
+bool AppController::canBrainTalk() const
+{
+    return newBrainOn && brain.isThere() && (brainFailedMs == 0 || juce::Time::getMillisecondCounter() - brainFailedMs > 60000);
+}
+
+void AppController::setNewBrain (bool on)
+{
+    cancelAiChange();
+    newBrainOn = on;
+    brainFailedMs = 0;
+    if (! on)
+        brain.sleep();   // frees its memory
+    if (cloudSettingsPersist)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (newBrainKey, on);
+        (void) settings.saveIfNeeded();
+    }
+    view.showStatusMessage (juce::String::fromUTF8 (on ? "Aurora 换上新大脑了" : "Aurora 换回之前的大脑了"));
+}
+
+void AppController::askBrain (const juce::String& request)
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    const auto serial = ++aiRequestSerial;
+    auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
+    aiThinkingCancel = cancelFlag;
+    panel.showMessage (juce::String::fromUTF8 (brain.isAwake() ? "让我想一下……" : "我正在醒来，大概要几十秒，醒了就回你……"), false);
+    panel.setThinking (true);
+
+    std::weak_ptr<bool> alive = aliveToken;
+    brain.whenAwake ([=, this] (const agent::brain::Hello& hello)
+    {
+        if (alive.expired() || serial != aiRequestSerial)
+            return;
+        if (! hello.error.empty())
+            return answerWithoutBrain (request, hello.error);
+
+        agent::Json project;
+        if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+            project = nullptr;
+        const auto selected = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+        const auto tracks = session.getAudioTracks();
+        const auto at = std::find_if (tracks.begin(), tracks.end(), [selected] (const auto& t) { return t.trackId == selected; });
+        const auto line = brainTalk.request (hello.token, request.toStdString(), project,
+                                             at == tracks.end() ? 0 : static_cast<int> (at - tracks.begin()) + 1);
+        aiWorker.addJob ([this, alive, serial, cancelFlag, request, line, port = hello.port]
+        {
+            std::string answer;
+            const auto result = agent::brain::ask (port, line, 60000, cancelFlag.get(), answer);
+            juce::MessageManager::callAsync ([this, alive, serial, request, result, answer]
+            {
+                if (alive.expired() || serial != aiRequestSerial)
+                    return;
+                if (result.failed())
+                    return answerWithoutBrain (request, result.getError());
+                aiThinkingCancel = nullptr;
+                view.getWorkspaces().getAssistantPanel().setThinking (false);
+                (void) hearBrain (answer, request);
+            });
+        });
+    });
+}
+
+void AppController::answerWithoutBrain (const juce::String& request, const std::string& why)
+{
+    brain.sleep();   // one that hangs is ended; it starts afresh next time
+    brainFailedMs = juce::jmax (juce::uint32 { 1 }, juce::Time::getMillisecondCounter());
+    view.showStatusMessage (juce::String::fromUTF8 (why.c_str()) + juce::String::fromUTF8 ("，先用之前的大脑回答"), true);
+    (void) previewAiRequest (request);
+}
+
+core::Result AppController::hearBrain (const std::string& answerLine, const juce::String& request)
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    agent::Json project;
+    if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
+        project = nullptr;
+
+    const auto reply = brainTalk.read (answerLine, request.toStdString(), aiTools, project);
+    using Kind = agent::brain::Reply::Kind;
+    if (reply.kind == Kind::say)
+    {
+        // Where it does not know, the encyclopedia may: only after the user's press.
+        const bool unsure = reply.text.find ("不知道") != std::string::npos;
+        panel.showAnswer (request, juce::String::fromUTF8 (reply.text.c_str()),
+                          unsure && webLookupAllowed ? juce::String::fromUTF8 (agent::WebLookup::commandFor (request.toStdString()).c_str()) : juce::String());
+        return core::Result::ok();
+    }
+    if (reply.kind != Kind::change)
+        return pressButton (reply.kind, request);
+
+    if (const auto r = aiAgent->prepare (reply.plan, aiPending); r.failed())
+    {
+        aiPending = {};
+        brainTalk.lastWasNotDone();
+        panel.showAnswer (request, juce::String::fromUTF8 ("这个我做不了：") + juce::String::fromUTF8 (r.getError().c_str()));
+        return r;
+    }
+    // Each step's words are written by Talk::read from the very values that run, not by the model.
+    auto plain = juce::String::fromUTF8 ("我打算这样改：");
+    for (const auto& step : reply.plan.steps)
+        plain << "\n" << juce::String::fromUTF8 ("・") << juce::String::fromUTF8 (step.explanation.c_str());
+    showAiPreview ({}, plain);
+    return core::Result::ok();
+}
+
+core::Result AppController::pressButton (agent::brain::Reply::Kind kind, const juce::String& request)
+{
+    using Kind = agent::brain::Reply::Kind;
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    const auto answer = [&] (const char* words)
+    {
+        panel.showAnswer (request, juce::String::fromUTF8 (words));
+        return core::Result::ok();
+    };
+    if (session.isRecording())
+        return answer ("正在录音，先按 R 停下来再说。");   // only the user ends a take
+
+    auto& bus = document.getCommandBus();
+    switch (kind)
+    {
+        case Kind::undo:
+            if (! bus.canUndo()) return answer ("没有可以退的步骤。");
+            endMasterVolumeDrag();
+            reportResult (bus.undo(), "Undo");   // not through the command: that leaves the start screen and this conversation
+            return answer ("好，退回上一步了。想要回来就说「重做」。");
+        case Kind::redo:
+            if (! bus.canRedo()) return answer ("没有可以重做的步骤。");
+            endMasterVolumeDrag();
+            reportResult (bus.redo(), "Redo");
+            return answer ("好，又做回去了。");
+        case Kind::play:
+            if (! session.isPlaying()) togglePlayPause();
+            return answer (session.isPlaying() ? "放给你听。" : "现在放不出来，看看声音设定。");
+        case Kind::stop:
+            if (session.isPlaying()) togglePlayPause();
+            return answer ("停了。");
+        case Kind::save:
+            if (document.hasFile())
+            {
+                saveProjectThen ({});
+                return answer (document.hasUnsavedChanges() ? "没存成，看下面那行字。" : "存好了。");
+            }
+            (void) answer ("这首还没存过，选一个地方，取个名字就好。");
+            saveProjectThen ({});
+            return core::Result::ok();
+        case Kind::say:
+        case Kind::change:
+            break;
+    }
+    return core::Result::ok();
+}
+
+//==============================================================================
 void AppController::refreshMcpState()
 {
     const bool on = isMcpEnabled();
@@ -3437,7 +3651,7 @@ void AppController::refreshAgents()
     const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     juce::StringArray connected;
     // Aurora's helper and its brain are the big planet, not one of these.
-    presenceWithoutBrain = auroraPresence (false, band != nullptr && band->isBrainWaking(), isLocalModelAvailable());
+    presenceWithoutBrain = auroraPresence (false, band != nullptr && band->isBrainWaking(), canBrainTalk() || isLocalModelAvailable());
     if (cloudSettings.enabled && ! cloudSettings.apiKey.empty())
         connected.add ("cloud");
     if (isMcpEnabled())
@@ -4193,6 +4407,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
             menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（你叫它查才查，只连维基百科）"), true, webLookupAllowed);
+            if (brain.isThere())
+                menu.addItem (newBrainMenuId, juce::String::fromUTF8 ("Aurora 用新大脑（不勾就换回之前的）"), true, newBrainOn);
            #if AURORA_HAS_LOCAL_LLM
             if (modelDownload != nullptr && modelDownload->isRunning())
                 menu.addItem (helperMenuId, juce::String::fromUTF8 ("停止下载 Aurora 的小助手"));
@@ -4234,6 +4450,8 @@ void AppController::menuItemSelected (int menuItemID, int)
 {
     if (menuItemID == helperMenuId)
         downloadOrCancelLocalModel();
+    if (menuItemID == newBrainMenuId)
+        setNewBrain (! newBrainOn);
     if (menuItemID == webLookupMenuId)
         setWebLookupAllowed (! webLookupAllowed);
     if (menuItemID >= recordingInputMenuBase && menuItemID < recordingInputMenuBase + 256)
