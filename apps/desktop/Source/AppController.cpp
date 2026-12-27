@@ -751,7 +751,7 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     // what a user in distress writes goes to no model and no cloud.
     const bool brainTalks = canBrainTalk();
     if (brainTalks)
-        brain.wake();   // it may have gone to sleep; written answers do not wait for it
+        wakeBrain();   // it may have gone to sleep; written answers do not wait for it
     if (const auto talk = agent::SmallTalk::classify (request.toStdString());
         talk != agent::TalkKind::none && ! (brainTalks && brain.isAwake() && agent::brain::mayAnswer (talk)))
     {
@@ -1724,7 +1724,24 @@ void AppController::enableBrain (const juce::File& setupFile)
 {
     if (const auto r = brain.load (setupFile); r.failed())
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
-    view.onAssistantOpened = [this] { if (canBrainTalk()) brain.wake(); };   // it needs a while: start before the first word
+    view.onAssistantOpened = [this] { if (canBrainTalk()) wakeBrain(); };   // it needs a while: start before the first word
+}
+
+void AppController::wakeBrain()
+{
+    auto& popup = view.getAssistantPopup();
+    if (brain.isAwake())
+        return popup.setStatus (juce::String::fromUTF8 ("醒着"));
+    popup.setStatus (juce::String::fromUTF8 ("正在醒来，大约 20 秒，可以先打字"));
+    if (std::exchange (brainIsWaking, true))
+        return;   // already waited for
+    brain.whenAwake ([this, alive = std::weak_ptr<bool> (aliveToken)] (const agent::brain::Hello& hello)
+    {
+        if (alive.expired())
+            return;
+        brainIsWaking = false;
+        view.getAssistantPopup().setStatus (juce::String::fromUTF8 (hello.error.empty() ? "醒着" : ""));
+    });
 }
 
 bool AppController::canBrainTalk() const
@@ -1738,7 +1755,10 @@ void AppController::setNewBrain (bool on)
     newBrainOn = on;
     brainFailedMs = 0;
     if (! on)
+    {
         brain.sleep();   // frees its memory
+        view.getAssistantPopup().setStatus ({});
+    }
     if (cloudSettingsPersist)
     {
         juce::PropertiesFile settings (assistantSettingsOptions());
@@ -1794,6 +1814,7 @@ void AppController::askBrain (const juce::String& request)
 void AppController::answerWithoutBrain (const juce::String& request, const std::string& why)
 {
     brain.sleep();   // one that hangs is ended; it starts afresh next time
+    view.getAssistantPopup().setStatus ({});
     brainFailedMs = juce::jmax (juce::uint32 { 1 }, juce::Time::getMillisecondCounter());
     view.showStatusMessage (juce::String::fromUTF8 (why.c_str()) + juce::String::fromUTF8 ("，先用之前的大脑回答"), true);
     (void) previewAiRequest (request);

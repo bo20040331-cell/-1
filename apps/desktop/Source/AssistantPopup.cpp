@@ -76,6 +76,14 @@ void AssistantPopup::submit (const juce::String& request)
     panel.submit();
 }
 
+void AssistantPopup::setStatus (const juce::String& words)
+{
+    if (status == words)
+        return;
+    status = words;
+    repaint();
+}
+
 void AssistantPopup::refresh()
 {
     juce::String text;
@@ -139,7 +147,7 @@ void AssistantPopup::paint (juce::Graphics& g)
 
     g.setColour (theme::dimText);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("AURORA", getLocalBounds().removeFromTop (36).withTrimmedLeft (16), juce::Justification::centredLeft, false);
+    g.drawText (status.isEmpty() ? juce::String ("AURORA") : "AURORA" + zh (" · ") + status, getLocalBounds().removeFromTop (36).withTrimmedLeft (16).withTrimmedRight (44), juce::Justification::centredLeft, false);
 }
 
 void AssistantPopup::resized()

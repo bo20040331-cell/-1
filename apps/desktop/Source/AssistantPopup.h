@@ -21,6 +21,10 @@ public:
     /** Shows the panel's current state; called when the panel changes. */
     void refresh();
 
+    /** A few words beside the title, e.g. that Aurora is still waking up; empty: none. */
+    void setStatus (const juce::String&);
+    juce::String getStatus() const { return status; }
+
     juce::String getReplyText() const { return reply.getText(); }
     bool isOfferingChange() const { return applyButton.isVisible(); }
     void clickApply()    { applyButton.onClick(); }
@@ -32,6 +36,7 @@ public:
 
 private:
     AssistantPanel& panel;
+    juce::String status;
     juce::Label asked;
     juce::TextEditor reply, input;
     juce::TextButton applyButton, notNowButton, sendButton, closeButton, doItButton, sourceButton, undoButton;

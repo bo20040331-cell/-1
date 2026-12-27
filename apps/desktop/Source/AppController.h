@@ -507,7 +507,9 @@ private:
     BrainCaller brain;
     agent::brain::Talk brainTalk;
     bool newBrainOn = true;
+    bool brainIsWaking = false;
     juce::uint32 brainFailedMs = 0;   ///< 0: it did not; else it is left alone for a while
+    void wakeBrain();   ///< starts it if it sleeps, and says so in the conversation
     bool canBrainTalk() const;
     void askBrain (const juce::String& request);
     /** It is not there after all: says so once and answers the old way. */
