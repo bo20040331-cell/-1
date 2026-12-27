@@ -46,6 +46,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 用說的「復原」會離開首頁，對話框跟著不見 | `scripts/check_brain.py`：連續說「算了」「復原」「重做」 |
 | 大腦睡著後，打招呼只拿到固定回覆，而且不會叫醒它 | `scripts/check_brain.py`：過一分鐘再說話，要重新啟動 |
 | 繁體的「怎麼錄音」找不到說明；英文問調性（key）卻回答雲端金鑰 | `HelpKnowledgeTests.cpp` |
+| AURORA 重開後，GPT 要等有人用它才會出現 | `McpEndToEndTests.cpp`：重開三次，AI 沒開口也要自己回來，而且只報到一次 |
+| 大腦要醒十幾秒，剛打開對話看不出來 | 標題旁寫「正在醒来」和「醒着」，看 `brain-1-open` 那張圖 |
 
 ## 還沒解決的弱點
 

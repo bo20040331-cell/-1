@@ -203,10 +203,28 @@ namespace
     public:
         Bridge (std::ostream& o, std::ostream& l, const BridgeOptions& opts) : out (o), log (l), options (opts) {}
 
-        ~Bridge() { disconnect(); }
+        ~Bridge() { stopWatching(); disconnect(); }
+
+        /** Comes back to an AURORA that was started again without waiting for the
+            AI app to ask for something: otherwise the user sees it missing. */
+        void watch()
+        {
+            watcher = std::thread ([this]
+            {
+                std::unique_lock<std::mutex> l (watchLock);
+                while (! watchEnds.wait_for (l, std::chrono::milliseconds (options.comeBackMs), [this] { return stopWatch; }))
+                {
+                    l.unlock();
+                    comeBack();
+                    l.lock();
+                }
+            });
+        }
 
         void forward (const std::string& line)
         {
+            const std::lock_guard<std::mutex> one (lineLock);
+
             // AURORA may have been started again since the client introduced itself:
             // then the new one has to be told who is there.
             const auto introduction = helloAgain (line);
@@ -257,6 +275,7 @@ namespace
         /** After stdin ended: wait for the answers still owed, then stop. */
         void drain()
         {
+            stopWatching();
             std::unique_lock<std::mutex> l (lock);
             changed.wait_for (l, std::chrono::seconds (options.drainSeconds),
                               [this] { return owed.empty() || ! readerRunning; });
@@ -270,12 +289,51 @@ namespace
         BridgeOptions options;
 
         std::mutex lock, outLock;
+        std::mutex lineLock;   ///< connecting and sending: the client's lines, or coming back
+        std::mutex watchLock;
+        std::condition_variable watchEnds;
+        std::thread watcher;
+        bool stopWatch = false;
+        std::string deadEnd;   ///< the last port and key that nobody answered
+        int skipped = 0;
         std::condition_variable changed;
         std::set<std::string> owed;
         std::string hello;   ///< what to tell an AURORA that was started later; reader thread never touches it
         SocketHandle socket = invalidSocket;
         std::thread reader;
         bool readerRunning = false;
+
+        void stopWatching()
+        {
+            {
+                const std::lock_guard<std::mutex> l (watchLock);
+                stopWatch = true;
+            }
+            watchEnds.notify_all();
+            if (watcher.joinable())
+                watcher.join();
+        }
+
+        void comeBack()
+        {
+            const std::lock_guard<std::mutex> one (lineLock);
+            if (hello.empty() || connected())
+                return;
+
+            // Windows takes two seconds to say that a port is closed; a file left by an
+            // AURORA that is gone is tried only now and then, so no request waits for it.
+            ConnectionInfo info;
+            if (! readConnectionFile (options.connectionFile, info))
+                return;
+            const auto place = std::to_string (info.port) + " " + info.token;
+            if (place == deadEnd && ++skipped < 10)
+                return;
+            skipped = 0;
+            connect();
+            deadEnd = connected() ? std::string() : place;
+            if (connected())
+                (void) sendAll (socket, hello + "\n");
+        }
 
         bool connected()
         {
@@ -470,6 +528,7 @@ int runBridge (std::istream& in, std::ostream& out, std::ostream& log, const Bri
 {
     [[maybe_unused]] SocketLibrary sockets;   // WSAStartup on Windows
     Bridge bridge (out, log, options);
+    bridge.watch();
     std::string line;
 
     for (;;)

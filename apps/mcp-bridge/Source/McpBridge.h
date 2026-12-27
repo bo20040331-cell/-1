@@ -18,6 +18,8 @@ namespace aurora::mcpbridge
 
     - If AURORA is not running (or MCP is off in AI Studio), each request is
       answered with an error saying so; the next request tries again.
+    - When AURORA was started again, it comes back and introduces the client
+      by itself, so the user sees the AI there without asking it something.
     - A message longer than maxLineBytes is not forwarded (error -32600).
     - After notifications/cancelled no answer is awaited for that request.
     - When stdin ends, it waits (up to `drainSeconds`) for answers still
@@ -25,6 +27,7 @@ namespace aurora::mcpbridge
 struct BridgeOptions
 {
     std::filesystem::path connectionFile;
+    int comeBackMs = 3000;    ///< how often to look for an AURORA that was started again
     int drainSeconds = 600;   ///< a change can wait for the user's Apply this long
     std::size_t maxLineBytes = 1 << 20;   ///< longer messages are skipped and answered with an error (same limit as AURORA)
 };

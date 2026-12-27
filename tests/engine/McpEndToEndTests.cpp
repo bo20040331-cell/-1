@@ -539,6 +539,61 @@ TEST_CASE ("aurora-mcp introduces the AI app again when AURORA was started again
     CHECK (findReply (replies, 2) != nullptr);
 }
 
+TEST_CASE ("aurora-mcp comes back to an AURORA that was started again, before the AI app asks for anything", "[agent][mcp][engine]")
+{
+    // GPT stayed away after a restart until it was used (2026-12-27).
+    commands::CommandBus bus;
+    agent::ToolRegistry registry;
+    agent::Agent agentCore (registry, bus);
+    Approvals approvals;
+    TestDispatcher dispatcher;
+    TempFile connection;
+
+    LineFeed feed;
+    std::istream in (&feed);
+    std::ostringstream out, log;
+    mcpbridge::BridgeOptions options;
+    options.connectionFile = std::filesystem::path (connection.file.getFullPathName().toStdString());
+    options.drainSeconds = 5;
+    options.comeBackMs = 50;
+    auto bridge = std::async (std::launch::async, [&] { return mcpbridge::runBridge (in, out, log, options); });
+
+    for (int start = 0; start < 3; ++start)
+    {
+        agent::McpServer mcp (agentCore, approvals, "test");
+        agent::McpSocketServer server (mcp, [&dispatcher] (std::function<void()> f) { dispatcher.post (std::move (f)); });
+        REQUIRE (server.start (connection.file).wasOk());
+        if (start == 0)
+        {
+            std::this_thread::sleep_for (std::chrono::milliseconds (200));
+            dispatcher.runPending();
+            CHECK (mcp.getConnectedClients().empty());   // nobody has introduced itself yet
+            feed.write (R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"GPT"}}})");
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
+        while (mcp.getConnectedClients().empty() && std::chrono::steady_clock::now() < deadline)
+        {
+            dispatcher.runPending();
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        }
+        CHECK (mcp.getConnectedClients() == std::vector<std::string> { "GPT" });
+        for (int i = 0; i < 40; ++i)
+        {
+            dispatcher.runPending();
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        }
+        CHECK (mcp.getConnectedClients().size() == 1);   // once, not again and again
+        server.stop();
+        dispatcher.runPending();
+        std::this_thread::sleep_for (std::chrono::milliseconds (200));   // tries in vain meanwhile
+    }
+    feed.end();
+    CHECK (bridge.get() == 0);
+    const auto replies = parseLines (out.str());
+    INFO (out.str());
+    CHECK (replies.size() == 1);   // coming back is the bridge's own business
+}
+
 TEST_CASE ("A port that AURORA closed is closed, also when a program it started still runs", "[agent][mcp][engine]")
 {
     // The players inherited the listening socket: after the connections were switched off
