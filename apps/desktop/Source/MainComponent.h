@@ -36,6 +36,7 @@ public:
     std::function<void()> onOrbPreferencesChanged;
 
     void showAssistantPopup (bool visible);
+    std::function<void()> onAssistantOpened;
 
     TransportBar& getTransportBar() noexcept     { return transportBar; }
     WorkspaceTabs& getWorkspaces() noexcept      { return workspaces; }

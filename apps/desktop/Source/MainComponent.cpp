@@ -120,6 +120,8 @@ void MainComponent::showAssistantPopup (bool visible)
     {
         placeAssistant();
         popup.open();
+        if (onAssistantOpened)
+            onAssistantOpened();
     }
     else
     {

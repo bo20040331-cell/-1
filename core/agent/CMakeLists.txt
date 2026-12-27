@@ -14,6 +14,7 @@ add_library(aurora_agent STATIC
     include/aurora/agent/LlmPlanPrompt.h
     include/aurora/agent/AdapterAgent.h
     include/aurora/agent/BandRoster.h
+    include/aurora/agent/BrainTalk.h
     include/aurora/agent/CloudModel.h
     include/aurora/agent/HelpKnowledge.h
     include/aurora/agent/PartWork.h
@@ -30,6 +31,7 @@ add_library(aurora_agent STATIC
     src/LlmPlanPrompt.cpp
     src/AdapterAgent.cpp
     src/BandRoster.cpp
+    src/BrainTalk.cpp
     src/CloudModel.cpp
     src/HelpKnowledge.cpp
     src/PartWork.cpp

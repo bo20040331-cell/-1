@@ -161,6 +161,7 @@ public:
             controller->offerRecovery();
             controller->restoreAssistantSettings();   // MCP on, if the user left it on
             controller->enableBand (BandCaller::findList());
+            controller->enableBrain (BrainCaller::findSetup());
         }
     }
 
@@ -1328,6 +1329,31 @@ private:
                          && ! panel.hasPreview(), "AI apply");
                 check (document->getCommandBus().getNumUndoSteps() == steps + 1, "AI change is one undo step");
                 check (controller->undoAiChange().wasOk() && editSession->getNumAudioTracks() == 0, "Undo AI change");
+
+                {
+                    // The talking brain (no program here: its answers are given by hand).
+                    const auto hear = [&] (const char* answer, const char* words) { return controller->hearBrain (answer, juce::String::fromUTF8 (words)); };
+                    const auto before = document->getCommandBus().getNumUndoSteps();
+                    check (controller->addTrack().wasOk() && hear (R"({"action":"chat","reply":"辛苦了"})", "今天好累").wasOk() && ! panel.hasPreview()
+                             && panel.getLastAnswer() == juce::String::fromUTF8 ("辛苦了"), "the brain talks");
+                    check (hear (R"({"action":"set_track_volume","params":{"track":1,"db":-8}})", "第一軌 -8").wasOk() && panel.hasPreview()
+                             && editSession->getAudioTracks()[0].volumeDb > -0.1f, "the brain's change is only shown");
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("算了")).wasOk() && ! panel.hasPreview()
+                             && document->getCommandBus().getNumUndoSteps() == before + 1, "'never mind' leaves it and undoes nothing");
+                    check (hear (R"({"action":"set_track_volume","params":{"track":1,"db":-8}})", "第一軌 -8").wasOk() && controller->applyAiChange().wasOk()
+                             && editSession->getAudioTracks()[0].volumeDb < -7.9f, "Apply does the brain's change");
+                    for (const char* bad : { "", "[]", R"({"action":"format_disk"})", R"({"action":"set_tempo","params":{"bpm":100000}})", R"({"action":"delete_track","params":{"track":1}})" })
+                    {
+                        (void) hear (bad, "弄一下第一軌");
+                        check (! panel.hasPreview() && ! panel.isThinking() && panel.getLastAnswer().isNotEmpty() && editSession->getNumAudioTracks() == 1,
+                               "an answer that makes no sense does nothing: " + juce::String (bad));
+                    }
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("復原")).wasOk() && editSession->getAudioTracks()[0].volumeDb > -0.1f, "undo by word");
+                    check (controller->previewAiRequest (juce::String::fromUTF8 ("重做")).wasOk() && editSession->getAudioTracks()[0].volumeDb < -7.9f, "redo by word");
+                    for (int i = 0; i < 2; ++i)
+                        (void) controller->previewAiRequest ("undo");
+                    check (document->getCommandBus().getNumUndoSteps() == before && editSession->getNumAudioTracks() == 0, "as it was before the talk");
+                }
 
                 check (controller->previewAiRequest ("write me a song").failed() && ! panel.hasPreview()
                          && panel.getMessage().isNotEmpty(), "AI refuses what it does not understand");

@@ -13,6 +13,7 @@ add_executable(aurora_tests
     agent/LlmPromptTests.cpp
     agent/AdapterAgentTests.cpp
     agent/BandRosterTests.cpp
+    agent/BrainTalkTests.cpp
     agent/CloudModelTests.cpp
     agent/HelpKnowledgeTests.cpp
     agent/PartWorkTests.cpp
@@ -80,6 +81,9 @@ if(AURORA_BUILD_APP)
         engine/ThemeTests.cpp
         engine/ParticleOrbTests.cpp
         engine/PlanetTests.cpp
+        engine/BrainTests.cpp
+        ../apps/desktop/Source/BrainCaller.cpp
+        ../apps/desktop/Source/ChildProgram.cpp
         ../apps/desktop/Source/AgentPlanets.cpp
         ../apps/desktop/Source/PlanetList.cpp
         ../apps/desktop/Source/HomeScreen.cpp

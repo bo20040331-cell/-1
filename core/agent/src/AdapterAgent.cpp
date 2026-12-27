@@ -77,52 +77,6 @@ namespace
         return {};
     }
 
-    /** The tracks (numbers from 1) the request talks about. */
-    std::vector<int> namedTracks (const std::string& request, const Json& project)
-    {
-        const auto text = lower (request);
-        if (auto n = spokenTrackNumber (text))
-            return { *n };
-
-        const auto* tracks = trackList (project);
-        if (tracks == nullptr)
-            return {};
-
-        // The full name first ("GPT bass"), then the kind of instrument.
-        std::vector<int> found;
-        std::size_t longest = 0;
-        int number = 0;
-        for (const auto& t : *tracks)
-        {
-            ++number;
-            const auto name = lower (trackName (t));
-            if (name.empty() || ! has (text, name.c_str()) || name.size() < longest)
-                continue;
-            if (name.size() > longest) found.clear();
-            longest = name.size();
-            found.push_back (number);
-        }
-        if (! found.empty())
-            return found;
-
-        for (const auto& words : instrumentWords())
-        {
-            if (std::none_of (words.begin(), words.end(), [&text] (const char* w) { return has (text, w); }))
-                continue;
-            number = 0;
-            for (const auto& t : *tracks)
-            {
-                ++number;
-                const auto what = lower (trackName (t) + " " + (t.contains ("instrument") && t.at ("instrument").is_string()
-                                                                    ? t.at ("instrument").get<std::string>() : std::string()));
-                if (std::any_of (words.begin(), words.end(), [&what] (const char* w) { return has (what, w); }))
-                    found.push_back (number);
-            }
-            break;   // "electric piano" must not also mean "piano"
-        }
-        return found;
-    }
-
     std::string listTracks (const Json& project, const std::vector<int>& only = {})
     {
         std::string out;
@@ -167,11 +121,6 @@ namespace
             || hasAny (request, std::array { "最", "中间", "中間", "正中", "置中", "半" });
     }
 
-    bool saysDelete (const std::string& request)
-    {
-        return hasAny (lower (request), std::array { "删", "刪", "去掉", "拿掉", "移除", "丢掉", "丟掉", "不要", "清掉", "清空", "delete", "remove" });
-    }
-
     /** Whether the user typed this number themselves. */
     bool saysNumber (const std::string& request, double wanted)
     {
@@ -187,25 +136,75 @@ namespace
         return false;
     }
 
-    std::string instrumentPreset (const std::string& said)
-    {
-        const auto s = lower (said);
-        if (hasAny (s, std::array { "electric", "电钢", "電鋼" }))   return "electric_piano";
-        if (hasAny (s, std::array { "piano", "钢琴", "鋼琴" }))       return "piano";
-        if (hasAny (s, std::array { "bass", "贝斯", "貝斯" }))        return "bass";
-        if (hasAny (s, std::array { "drum", "鼓" }))                  return "drum_kit";
-        if (hasAny (s, std::array { "pad", "铺底", "鋪底" }))         return "pad";
-        if (hasAny (s, std::array { "lead", "主奏", "主音" }))        return "lead";
-        if (hasAny (s, std::array { "pluck", "拨", "撥" }))           return "pluck";
-        return {};
-    }
-
     Json currentTrack (const Json& project, int track)
     {
         const auto* tracks = trackList (project);
         return tracks != nullptr && track >= 1 && track <= static_cast<int> (tracks->size())
                  ? tracks->at (static_cast<std::size_t> (track) - 1) : Json::object();
     }
+}
+
+std::vector<int> namedTracks (const std::string& request, const Json& project)
+{
+    const auto text = lower (request);
+    if (auto n = spokenTrackNumber (text))
+        return { *n };
+
+    const auto* tracks = trackList (project);
+    if (tracks == nullptr)
+        return {};
+
+    // The full name first ("GPT bass"), then the kind of instrument.
+    std::vector<int> found;
+    std::size_t longest = 0;
+    int number = 0;
+    for (const auto& t : *tracks)
+    {
+        ++number;
+        const auto name = lower (trackName (t));
+        if (name.empty() || ! has (text, name.c_str()) || name.size() < longest)
+            continue;
+        if (name.size() > longest) found.clear();
+        longest = name.size();
+        found.push_back (number);
+    }
+    if (! found.empty())
+        return found;
+
+    for (const auto& words : instrumentWords())
+    {
+        if (std::none_of (words.begin(), words.end(), [&text] (const char* w) { return has (text, w); }))
+            continue;
+        number = 0;
+        for (const auto& t : *tracks)
+        {
+            ++number;
+            const auto what = lower (trackName (t) + " " + (t.contains ("instrument") && t.at ("instrument").is_string()
+                                                                ? t.at ("instrument").get<std::string>() : std::string()));
+            if (std::any_of (words.begin(), words.end(), [&what] (const char* w) { return has (what, w); }))
+                found.push_back (number);
+        }
+        break;   // "electric piano" must not also mean "piano"
+    }
+    return found;
+}
+
+bool saysDelete (const std::string& request)
+{
+    return hasAny (lower (request), std::array { "删", "刪", "去掉", "拿掉", "移除", "丢掉", "丟掉", "不要", "清掉", "清空", "delete", "remove" });
+}
+
+std::string instrumentPreset (const std::string& said)
+{
+    const auto s = lower (said);
+    if (hasAny (s, std::array { "electric", "电钢", "電鋼" }))   return "electric_piano";
+    if (hasAny (s, std::array { "piano", "钢琴", "鋼琴" }))       return "piano";
+    if (hasAny (s, std::array { "bass", "贝斯", "貝斯" }))        return "bass";
+    if (hasAny (s, std::array { "drum", "鼓" }))                  return "drum_kit";
+    if (hasAny (s, std::array { "pad", "铺底", "鋪底" }))         return "pad";
+    if (hasAny (s, std::array { "lead", "主奏", "主音" }))        return "lead";
+    if (hasAny (s, std::array { "pluck", "拨", "撥" }))           return "pluck";
+    return {};
 }
 
 std::string fillSystemPrompt (std::string text, const Json& project)

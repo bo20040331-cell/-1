@@ -81,7 +81,7 @@ void AssistantPopup::refresh()
     juce::String text;
     if (panel.isThinking())
     {
-        text = zh ("让我想一下……");
+        text = panel.getMessage().isNotEmpty() ? panel.getMessage() : zh ("让我想一下……");
     }
     else if (panel.hasPreview())
     {

@@ -17,3 +17,4 @@ Thumbs.db
 graphify-out/
 
 .codex-task-index
+__pycache__/
