@@ -47,6 +47,11 @@ public:
     void setRememberedPanelHeight (int h) noexcept { savedHeight = juce::jlimit (120, 900, h); }
     void setPanelHeight (int);
     std::function<void (Workspace)> onWorkspaceChanged;
+    /** The Jam tab was clicked. The studio covers everything, so it is not a page here. */
+    std::function<void()> onJam;
+    /** What a click on the Jam tab does (for the self-checks). */
+    void pressJamTab() { tabs.setCurrentTabIndex (jamTab, true); }
+    juce::StringArray getTabNames() const { return tabs.getTabNames(); }
     ArrangeView& getArrangeView() noexcept { return *arrangeView; }
     PianoRollView& getPianoRoll() noexcept { return *pianoRoll; }
     MixView& getMixView() noexcept { return *mixView; }
@@ -59,7 +64,15 @@ private:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
-    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
+    static constexpr int jamTab = 1, studioTab = 2;
+    struct Tabs final : juce::TabbedComponent
+    {
+        Tabs() : juce::TabbedComponent (juce::TabbedButtonBar::TabsAtTop) {}
+        void currentTabChanged (int, const juce::String&) override;
+        std::function<void()> onJam;
+        int last = 0;
+    };
+    Tabs tabs;
     ArrangeView* arrangeView = nullptr;
     PianoRollView* pianoRoll = nullptr;
     MixView* mixView = nullptr;

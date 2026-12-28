@@ -45,6 +45,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 說「加一轨钢琴」只加了一條空的音訊軌；「把第二轨调小声」被退回 | `BrainTests.cpp`：在真的工程裡說這兩句，看音色、名字和音量 |
 | 用說的「復原」會離開首頁，對話框跟著不見 | `scripts/check_brain.py`：連續說「算了」「復原」「重做」 |
 | 即興工作室的大星球點了沒反應（它自己收走點擊），而檢查還是過，因為比的是上一句一樣的話 | `scripts/check_voice.py`：每一步說不同的話，再看圖 |
+| 錄下的即興沒對齊小節：交易裡先改了速度，換算拍子卻還用舊的速度 | 自我檢查放一段 90 拍的，第二小節要剛好在第 4 拍；`scripts/check_jam.py` 看和弦有沒有落在小節上 |
+| 測試只在 Windows 失敗：大括號裡只有一個 JSON，MSVC 當成複製，GCC 當成清單 | 清單一律寫 `Json::array` |
 | 送給 GPT 的東西夾帶了電腦裡的說明檔和資料夾名稱 | 用假的網路端把整份請求印出來看；`aurora_gpt.py` 的 `QUIET` 和 `isolatedDynamicTools` |
 | 大腦睡著後，打招呼只拿到固定回覆，而且不會叫醒它 | `scripts/check_brain.py`：過一分鐘再說話，要重新啟動 |
 | 繁體的「怎麼錄音」找不到說明；英文問調性（key）卻回答雲端金鑰 | `HelpKnowledgeTests.cpp` |

@@ -325,6 +325,7 @@ void Players::joinIn() noexcept
 void Players::hearGuest (const Phrase& p) noexcept
 {
     guestLine = {};
+    guestLine.guest = std::max (0, p.guest);
     for (const auto& n : p.view())
         guestLine.add ({ std::clamp (n.pitch, 36, 96), std::clamp (n.at, 0, 63), std::clamp (n.length, 1, 64) });
     guestWaiting = running && ! guestLine.empty();
@@ -480,7 +481,7 @@ SoundList Players::step (double now) noexcept
             {
                 spokenNote = n.pitch;
                 out.add ({ speaker == (int) Player::bass ? K::soloBass : speaker == (int) Player::piano ? K::soloPiano : K::soloStrings,
-                           n.pitch, six * (float) n.length, singing ? 0.2f : 0.44f });
+                           n.pitch, six * (float) n.length, singing ? 0.2f : 0.44f, guestSpeaking ? line.guest : 0 });
             }
         if (at >= spokenEnd)
             speaking = false;

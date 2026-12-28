@@ -87,6 +87,8 @@ public:
 
     /** The name of the client of a session, from initialize ("an MCP client" before that). */
     std::string getClientName (std::uint64_t session = 0) const;
+    /** Whose read tool is running right now; empty at any other time. */
+    const std::string& getCaller() const noexcept   { return caller; }
 
     /** AI apps introduce themselves with technical names; people know them by
         these ("codex-mcp-client" -> "GPT"). Others keep their name. */
@@ -146,6 +148,7 @@ private:
     std::map<std::uint64_t, std::uint64_t> heard;         ///< last message number each session has got
     double time = 0.0;
     std::map<std::uint64_t, std::string> clients;   ///< by session
+    std::string caller;
     struct LastCall { std::string tool; int track = 0; double untilBeat = 0.0, at = 0.0; };
     std::map<std::uint64_t, LastCall> lastCalls;    ///< by session
     std::shared_ptr<WaitingMap> waiting = std::make_shared<WaitingMap>();   ///< weakly held by approval callbacks

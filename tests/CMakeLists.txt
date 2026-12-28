@@ -28,7 +28,7 @@ target_sources(aurora_tests PRIVATE body/BodyLinkTests.cpp body/DrummerTests.cpp
 target_link_libraries(aurora_tests PRIVATE aurora::body)
 target_sources(aurora_tests PRIVATE hand/HandGesturesTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::hand)
-target_sources(aurora_tests PRIVATE jam/JamTests.cpp jam/MidiTapTests.cpp)
+target_sources(aurora_tests PRIVATE jam/JamTests.cpp jam/MidiTapTests.cpp jam/JamTapeTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::jam)
 target_sources(aurora_tests PRIVATE voice/SpeechTests.cpp)
 target_link_libraries(aurora_tests PRIVATE aurora::voice)

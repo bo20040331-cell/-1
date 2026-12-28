@@ -74,7 +74,7 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - 存檔：插件的完整狀態（包括參數以外的內部設定）由 Tracktion 存在 Edit 裡。開專案時插件沒有安裝：效果器仍在清單上，標示為不可用，聲音直接通過，狀態原封不動保存，回到有安裝的電腦就恢復。
 - 插件視窗：`EditSession::showEffectWindow` 開啟插件自己的編輯畫面（Tracktion 的 `UIBehaviour::createPluginWindow`，由 EngineHost 提供）。移除效果器或關閉專案時視窗自動關閉。在插件視窗裡改的設定不經過 AURORA 的命令：AppController 約每秒、以及在任何其他改動／Undo／存檔／關閉之前，比較開著視窗的插件狀態（`EditSession::getPluginState`），有變就記成一個 `SetPluginStateCommand`（`set_plugin_state`，「Change Plug-in Settings」），所以專案會顯示未存檔，Undo／Redo 會還原／恢復這些設定。
 - 即時安全：插件在音訊執行緒裡做什麼由插件決定（AURORA 管不到）；AURORA 自己不在音訊執行緒加任何程式碼。建立插件在訊息執行緒。
-- Mix 工作區：「+ FX」選單多了「Plug-ins」（依廠商分組，列出掃描到的效果器插件）與「Scan for Plug-ins...」。插件的設定面板顯示前 12 個參數的旋鈕與「Open Window」；更多參數在插件自己的視窗裡。
+- Mix 工作區：「+ FX」選單在內建效果器下面列出「你装的外挂」（依廠商分組）與「再找一次」。每次開 AURORA 後第一次打開混音器會自動在背景掃描，找到新的才說。插件的設定面板顯示前 12 個參數的旋鈕與「Open Window」；更多參數在插件自己的視窗裡。
 
 ## 總線（Bus）路由（M4e）
 

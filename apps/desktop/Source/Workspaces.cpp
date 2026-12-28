@@ -36,6 +36,8 @@ WorkspaceTabs::WorkspaceTabs()
     auto assistant = std::make_unique<AssistantPanel>();
     assistantPanel = assistant.get();
     aiStudio->setSettingsPanel (std::move (assistant));
+    tabs.addTab ("Jam", theme::panel, nullptr, false);   // opens the improvisation studio over everything
+    tabs.onJam = [this] { if (onJam) onJam(); };
     tabs.addTab ("AI Studio", theme::panel, aiStudio, true);
     pianoRoll = new PianoRollView();
     mixView = new MixView();
@@ -59,18 +61,31 @@ WorkspaceTabs::WorkspaceTabs()
     setPanelHeight (0);
 }
 
+/** Jam is a door, not a page: the tab that was open stays open behind it. */
+void WorkspaceTabs::Tabs::currentTabChanged (int index, const juce::String&)
+{
+    if (index != jamTab)
+    {
+        last = index;
+        return;
+    }
+    setCurrentTabIndex (last, false);
+    if (onJam)
+        onJam();
+}
+
 void WorkspaceTabs::showWorkspace (Workspace w)
 {
     if (w == Workspace::mix) { showMixer(); return; }
     if (w == Workspace::compose) { showPianoRoll(); return; }
     setPanelHeight (0);
-    tabs.setCurrentTabIndex (w == Workspace::aiStudio ? 1 : 0, true);
+    tabs.setCurrentTabIndex (w == Workspace::aiStudio ? studioTab : 0, true);
     if (onWorkspaceChanged) onWorkspaceChanged (w);
 }
 Workspace WorkspaceTabs::getCurrentWorkspace() const
 {
     return targetHeight > 0 ? (mixView->isVisible() ? Workspace::mix : Workspace::compose)
-                           : (tabs.getCurrentTabIndex() == 1 ? Workspace::aiStudio : Workspace::arrange);
+                           : (tabs.getCurrentTabIndex() == studioTab ? Workspace::aiStudio : Workspace::arrange);
 }
 void WorkspaceTabs::showMixer() { tabs.setCurrentTabIndex (0, true); mixerTab.setToggleState (true, juce::dontSendNotification); pianoTab.setToggleState (false, juce::dontSendNotification); mixView->setVisible (true); pianoRoll->setVisible (false); setPanelHeight (savedHeight); if (onWorkspaceChanged) onWorkspaceChanged (Workspace::mix); }
 void WorkspaceTabs::showPianoRoll() { tabs.setCurrentTabIndex (0, true); mixerTab.setToggleState (false, juce::dontSendNotification); pianoTab.setToggleState (true, juce::dontSendNotification); mixView->setVisible (false); pianoRoll->setVisible (true); setPanelHeight (savedHeight); if (onWorkspaceChanged) onWorkspaceChanged (Workspace::compose); }
