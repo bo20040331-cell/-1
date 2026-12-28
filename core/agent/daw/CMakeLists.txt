@@ -19,7 +19,8 @@ add_library(aurora::agent_daw ALIAS aurora_agent_daw)
 target_include_directories(aurora_agent_daw PUBLIC include)
 target_link_libraries(aurora_agent_daw PUBLIC
     aurora::agent
-    aurora::engine)
+    aurora::engine
+    aurora::theory)
 target_compile_features(aurora_agent_daw PUBLIC cxx_std_20)
 aurora_set_warnings(aurora_agent_daw)
 set_target_properties(aurora_agent_daw PROPERTIES FOLDER "core")

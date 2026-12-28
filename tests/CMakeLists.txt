@@ -2,6 +2,7 @@ include(Catch)
 
 add_executable(aurora_tests
     core/BuildInfoTests.cpp
+    core/LaunchOptionsTests.cpp
     commands/CommandBusTests.cpp
     project/ProjectSettingsTests.cpp
     project/ProjectFileTests.cpp
@@ -10,11 +11,21 @@ add_executable(aurora_tests
     agent/IntentParserTests.cpp
     agent/McpServerTests.cpp
     agent/LlmPromptTests.cpp
+    agent/AdapterAgentTests.cpp
+    agent/BandRosterTests.cpp
     agent/CloudModelTests.cpp
+    agent/HelpKnowledgeTests.cpp
     analysis/TestSignals.h
     analysis/TempoDetectorTests.cpp
     analysis/KeyDetectorTests.cpp
     analysis/ClipAnalysisStoreTests.cpp)
+target_sources(aurora_tests PRIVATE body/BodyLinkTests.cpp body/DrummerTests.cpp)
+target_link_libraries(aurora_tests PRIVATE aurora::body)
+target_sources(aurora_tests PRIVATE hand/HandGesturesTests.cpp)
+target_link_libraries(aurora_tests PRIVATE aurora::hand)
+target_sources(aurora_tests PRIVATE jam/JamTests.cpp jam/MidiTapTests.cpp)
+target_link_libraries(aurora_tests PRIVATE aurora::jam)
+target_sources(aurora_tests PRIVATE theory/TheoryTests.cpp theory/AudioHarmonyTests.cpp theory/SongChordsTests.cpp analysis/ListenTests.cpp)
 
 target_link_libraries(aurora_tests PRIVATE
     aurora::foundation
@@ -23,6 +34,7 @@ target_link_libraries(aurora_tests PRIVATE
     aurora::agent
     aurora::mcp_bridge
     aurora::analysis
+    aurora::theory
     Catch2::Catch2WithMain)
 
 # Lets the test compare against the version CMake configured.
@@ -53,6 +65,7 @@ if(AURORA_BUILD_APP)
         engine/McpEndToEndTests.cpp
         engine/CloudModelClientTests.cpp
         engine/CloudUsageLedgerTests.cpp
+        body/BodyServerTests.cpp
         engine/LocalModelDownloadTests.cpp
         engine/MixerTests.cpp
         engine/EffectTests.cpp
@@ -60,14 +73,25 @@ if(AURORA_BUILD_APP)
         engine/PluginEffectTests.cpp
         engine/BusTests.cpp
         engine/AudioDecodingTests.cpp
+        engine/ThemeTests.cpp
+        engine/ParticleOrbTests.cpp
+        engine/PlanetTests.cpp
+        ../apps/desktop/Source/AgentPlanets.cpp
+        ../apps/desktop/Source/PlanetList.cpp
+        ../apps/desktop/Source/HomeScreen.cpp
+        ../apps/desktop/Source/LightView.cpp
+        ../apps/desktop/Source/MidiBandOutput.cpp
+        ../apps/desktop/Source/ParticleOrb.cpp
         engine/EngineTestUtils.h)
 
     # Own main(): JUCE and the engine must outlive the tests (EngineTestMain.cpp).
     target_link_libraries(aurora_engine_tests PRIVATE
         aurora::engine
         aurora::agent_daw
+        aurora::body_server
         aurora::mcp_bridge
         aurora::analysis
+        aurora::jam
         Catch2::Catch2)
 
     add_dependencies(aurora_engine_tests aurora_test_gain_VST3)

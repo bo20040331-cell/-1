@@ -39,6 +39,8 @@ namespace
         int requests = 0;
         std::uint64_t ticket = 0;
         std::vector<std::string> withdrawn;
+        bool autoApprove = false;
+        agent::Agent* agentToApprove = nullptr;
 
         void requestApproval (std::uint64_t t, agent::PendingChange change, const std::string& clientName,
                               std::function<void (const agent::ExecutionReport&)> callback) override
@@ -48,6 +50,12 @@ namespace
             done = std::move (callback);
             client = clientName;
             ++requests;
+            if (autoApprove && agentToApprove != nullptr)
+            {
+                auto report = agentToApprove->approve (std::move (*pending));
+                pending.reset();
+                std::exchange (done, nullptr) (report);
+            }
         }
 
         void withdrawApproval (std::uint64_t t, const std::string& reason) override
@@ -91,6 +99,7 @@ namespace
             get.spec.modifiesProject = false;
             get.read = [this] (const Json&, Json& answer) { answer = { { "value", value } }; return Result::ok(); };
             REQUIRE (tools.add (std::move (get)).wasOk());
+            approvals.agentToApprove = &agentCore;
         }
 
         void send (const Json& message, std::uint64_t session = 0)
@@ -111,6 +120,19 @@ namespace
         std::string lastText() const   { return replies.back()["result"]["content"][0]["text"].get<std::string>(); }
         bool lastIsError() const       { return replies.back()["result"]["isError"].get<bool>(); }
     };
+}
+
+TEST_CASE ("MCP: playtest auto-approval executes and reports through normal approval", "[agent][mcp]")
+{
+    Fixture f;
+    f.approvals.autoApprove = true;
+    f.send (f.call (9, "set_value", { { "value", 7 } }));
+    REQUIRE (f.replies.size() == 1);
+    CHECK_FALSE (f.lastIsError());
+    CHECK (f.lastText().find ("Applied") != std::string::npos);
+    CHECK (f.value == 7);
+    CHECK (f.bus.getNumUndoSteps() == 1);
+    CHECK_FALSE (f.approvals.pending.has_value());
 }
 
 TEST_CASE ("MCP: initialize negotiates the version and remembers the client", "[agent][mcp]")
@@ -145,7 +167,8 @@ TEST_CASE ("MCP: tools/list offers every tool and propose_change", "[agent][mcp]
     Fixture f;
     f.send ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "tools/list" } });
     const auto tools = f.replies.back()["result"]["tools"];
-    REQUIRE (tools.size() == 3);
+    REQUIRE (tools.size() == 4);
+    CHECK (tools[3]["name"] == "studio_talk");
     CHECK (tools[0]["name"] == "set_value");
     CHECK (tools[0]["inputSchema"]["properties"]["value"]["type"] == "integer");
     CHECK (tools[0]["description"].get<std::string>().find ("Apply") != std::string::npos);   // says the user must approve
@@ -341,6 +364,26 @@ TEST_CASE ("MCP: a client that goes away withdraws its waiting change", "[agent]
     CHECK (f.replies.size() == 1);
 }
 
+TEST_CASE ("MCP: connected clients are known by name until they leave", "[agent][mcp]")
+{
+    Fixture f;
+    CHECK (f.server.getConnectedClients().empty());
+    const auto hello = [] (int id, const char* name)
+    {
+        return Json { { "jsonrpc", "2.0" }, { "id", id }, { "method", "initialize" },
+                      { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", name } } } } } };
+    };
+    f.send (hello (1, "opencode"), 1);
+    f.send (hello (1, "codex"), 2);
+    f.send (hello (1, "codex"), 3);
+    CHECK (f.server.getConnectedClients() == std::vector<std::string> { "codex", "opencode" });
+    f.server.closeSession (2);
+    CHECK (f.server.getConnectedClients().size() == 2);   // the other codex is still there
+    f.server.closeSession (3);
+    f.server.closeSession (9);
+    CHECK (f.server.getConnectedClients() == std::vector<std::string> { "opencode" });
+}
+
 TEST_CASE ("aurora-mcp skips over-long messages", "[agent][mcp]")
 {
     std::istringstream in (std::string (R"({"jsonrpc":"2.0","id":1,"method":"ping","params":{"pad":")") + std::string (300, 'x') + "\"}}\n"
@@ -386,4 +429,134 @@ TEST_CASE ("aurora-mcp answers with a clear error when AURORA is not running", "
     CHECK (Json::parse (first)["id"] == 1);
     CHECK (Json::parse (first)["error"]["message"].get<std::string>().find ("not running") != std::string::npos);
     CHECK (Json::parse (second)["id"] == "b");
+}
+
+TEST_CASE ("MCP: the user and several AI apps talk in the studio, each heard at once", "[agent][mcp][studio]")
+{
+    Fixture f;
+    f.server.getRoom().onMessage = [&f] (const agent::StudioRoom::Message&) { f.server.answerListeners(); };
+    const auto join = [&f] (const char* name, std::uint64_t session)
+    {
+        f.send ({ { "jsonrpc", "2.0" }, { "id", 1 }, { "method", "initialize" },
+                  { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", name } } } } } }, session);
+    };
+    join ("codex", 1);
+    join ("gemini", 2);
+    f.replies.clear();
+    const auto last = [&f] { return Json::parse (f.lastText()); };
+
+    // Both wait; the user speaks; both hear it at once.
+    f.send (f.call (10, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    f.send (f.call (10, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    REQUIRE (f.replies.empty());
+    REQUIRE (f.server.getRoom().sayAsUser ("  hello\nthere "));
+    REQUIRE (f.replies.size() == 2);
+    REQUIRE (last().size() == 1);
+    CHECK (last()[0]["from_user"] == true);
+    CHECK (last()[0]["text"] == "hello there");
+
+    // One answers and is told only what others said; the other, waiting, hears it under its name.
+    f.send (f.call (11, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    f.replies.clear();
+    f.send (f.call (12, "studio_talk", { { "say", "hi from codex" } }), 1);
+    REQUIRE (f.replies.size() == 2);
+    CHECK (f.replies[0]["id"] == 11);
+    CHECK (Json::parse (f.replies[0]["result"]["content"][0]["text"].get<std::string>())[0]["from"] == "codex");
+    CHECK (last().empty());
+
+    // Nobody speaks: the wait ends by itself, on time.
+    f.replies.clear();
+    f.server.tick (100.0);
+    f.send (f.call (13, "studio_talk", { { "wait_seconds", 5 } }), 1);
+    f.server.tick (104.0);
+    CHECK (f.replies.empty());
+    f.server.tick (105.5);
+    REQUIRE (f.replies.size() == 1);
+    CHECK (last().empty());
+
+    // Cancelled or gone: no answer any more.
+    f.replies.clear();
+    f.send (f.call (14, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    f.send ({ { "jsonrpc", "2.0" }, { "method", "notifications/cancelled" }, { "params", { { "requestId", 14 } } } }, 1);
+    f.send (f.call (15, "studio_talk", { { "wait_seconds", 45 } }), 2);
+    f.server.closeSession (2);
+    CHECK (f.server.getRoom().sayAsUser ("anyone?"));
+    CHECK (f.replies.empty());
+
+    // It is talk only: nothing in the project changes and nobody is asked.
+    CHECK (f.approvals.requests == 0);
+    CHECK (f.value == 0);
+}
+
+TEST_CASE ("MCP: AIs in the studio cannot go on for ever without the user", "[agent][mcp][studio]")
+{
+    Fixture f;
+    for (int i = 0; i < agent::StudioRoom::maxWithoutUser; ++i)
+        f.send (f.call (i, "studio_talk", { { "say", "bla" } }));
+    CHECK_FALSE (f.lastIsError());
+    f.send (f.call (90, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastIsError());
+    CHECK (f.server.getRoom().sayAsUser ("go on"));
+    f.send (f.call (91, "studio_talk", { { "say", "bla" } }));
+    CHECK_FALSE (f.lastIsError());
+
+    f.send (f.call (92, "studio_talk", { { "say", 7 } }));
+    CHECK (f.lastIsError());
+    f.send (f.call (93, "studio_talk", { { "say", " \n " } }));
+    CHECK (f.lastIsError());
+    f.send (f.call (94, "studio_talk", { { "say", std::string (3000, 'x') } }));
+    CHECK (f.lastIsError());
+    CHECK_FALSE (f.server.getRoom().sayAsUser (""));
+    for (int i = 0; i < 500; ++i)
+        CHECK (f.server.getRoom().sayAsUser ("x"));
+    CHECK (f.server.getRoom().getMessages().size() == agent::StudioRoom::maxMessages);
+}
+
+TEST_CASE ("MCP: everybody can see what an AI app is doing", "[agent][mcp][studio]")
+{
+    Fixture f;
+    f.server.tick (100.0);
+    CHECK (f.server.getActivities().empty());
+
+    f.send (f.call (1, "studio_talk", { { "wait_seconds", 45 } }), 1);
+    auto a = f.server.getActivities().begin()->second;
+    CHECK (a.listening);
+    CHECK (a.tool == "studio_talk");
+
+    // Numbers come from the client: only sensible ones count.
+    f.send (f.call (2, "write_midi_clip", { { "track", 3 }, { "start_beat", 96 }, { "length_beats", 32 } }), 2);
+    f.server.tick (107.0);
+    a = f.server.getActivities().begin()->second;
+    CHECK (a.tool == "write_midi_clip");
+    CHECK (a.track == 3);
+    CHECK (a.untilBeat == 128.0);
+    CHECK (a.secondsAgo == 7.0);
+    f.send (f.call (3, "write_midi_clip", { { "track", "x" }, { "start_beat", nullptr } }), 2);
+    CHECK (f.server.getActivities().begin()->second.track == 0);
+
+    f.server.closeSession (1);
+    f.server.closeSession (2);
+    CHECK (f.server.getActivities().empty());
+}
+
+TEST_CASE ("MCP: the AIs hear in time that the user has to speak", "[agent][mcp][studio]")
+{
+    Fixture f;
+    for (int i = 0; i < agent::StudioRoom::maxWithoutUser - 6; ++i)
+        f.send (f.call (i, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastText().find ("AURORA") == std::string::npos);
+    f.send (f.call (80, "studio_talk", { { "say", "bla" } }));
+    CHECK (f.lastText().find ("5 more things") != std::string::npos);
+    CHECK (f.server.getRoom().getRemaining() == 5);
+    CHECK (f.server.getRoom().sayAsUser ("go on"));
+    CHECK (f.server.getRoom().getRemaining() == agent::StudioRoom::maxWithoutUser);
+}
+
+TEST_CASE ("MCP: AI apps are shown under the names people know", "[agent][mcp]")
+{
+    CHECK (agent::McpServer::displayName ("codex-mcp-client") == "GPT");
+    CHECK (agent::McpServer::displayName ("Antigravity-client") == "Gemini");
+    CHECK (agent::McpServer::displayName ("claude-code") == "Claude");
+    CHECK (agent::McpServer::displayName ("Magenta 即興手") == "Magenta 即興手");
+    CHECK (agent::McpServer::displayName ("").empty());
 }

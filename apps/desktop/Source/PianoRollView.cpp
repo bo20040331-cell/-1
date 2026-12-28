@@ -15,10 +15,10 @@ namespace
 {
     constexpr double tolerance = 1.0e-6;
 
-    const juce::Colour whiteRow  { 0xff1b1e25 };
-    const juce::Colour blackRow  { 0xff16181e };
-    const juce::Colour noteColour { 0xff6fd3c7 };
-    const juce::Colour outsideColour { 0xaa0e0f13 };
+    const juce::Colour whiteRow = theme::pianoWhiteRow;
+    const juce::Colour blackRow = theme::pianoBlackRow;
+    const juce::Colour noteColour = theme::midiNote;
+    const juce::Colour outsideColour = theme::statusBar.withAlpha (0.67f);
 
     bool isBlackKey (int pitch)
     {
@@ -52,6 +52,7 @@ bool PianoRollNote::operator== (const PianoRollNote& o) const
 bool PianoRollContent::operator== (const PianoRollContent& o) const
 {
     return clipId == o.clipId && title == o.title && std::abs (beatsPerBar - o.beatsPerBar) < tolerance
+        && std::abs (songStartBeat - o.songStartBeat) < tolerance
         && std::abs (contentStartBeat - o.contentStartBeat) < tolerance
         && std::abs (contentEndBeat - o.contentEndBeat) < tolerance
         && notes == o.notes;
@@ -80,6 +81,17 @@ public:
             g.setColour (theme::text);
             g.drawVerticalLine ((int) x, 0.0f, (float) getHeight());
             g.drawText (juce::String (bar + 1), (int) x + 3, 0, 60, getHeight() - 4, juce::Justification::bottomLeft, false);
+
+            // The same place in the song, when the clip does not start at bar 1.
+            const auto inSong = c.songStartBeat + bar * perBar - c.contentStartBeat;
+            if (std::abs (c.songStartBeat - c.contentStartBeat) > tolerance && inSong > -tolerance && perBar * owner.pixelsPerBeat > 60.0)
+            {
+                g.setColour (theme::dimText);
+                g.setFont (juce::FontOptions (10.0f));
+                g.drawText (juce::String::fromUTF8 ("歌 ") + juce::String ((int) std::floor (inSong / perBar + tolerance) + 1),
+                            (int) x + 22, 0, 60, getHeight() - 5, juce::Justification::bottomLeft, false);
+                g.setFont (juce::FontOptions (12.0f));
+            }
         }
         // Quarter-beat ticks inside each bar.
         for (auto beat = std::floor (firstBeat); beat <= lastBeat; beat += 1.0)
@@ -120,12 +132,12 @@ public:
                 continue;
 
             const juce::Rectangle<float> key (0.0f, y, (float) getWidth(), (float) rowHeight);
-            g.setColour (isBlackKey (pitch) ? juce::Colour (0xff2a2d35) : juce::Colour (0xffcfd5e0));
+            g.setColour (isBlackKey (pitch) ? theme::pianoBlackKey : theme::pianoWhiteKey);
             g.fillRect (key.reduced (0.0f, 0.5f));
 
             if (pitch % 12 == 0)
             {
-                g.setColour (juce::Colour (0xff15171c));
+                g.setColour (theme::statusBar);
                 g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
                 g.drawText (pitchName (pitch), key.withTrimmedRight (4.0f), juce::Justification::centredRight, false);
             }
@@ -210,7 +222,7 @@ public:
             const auto shade = 0.45f + 0.55f * (float) n.velocity / 127.0f;   // louder notes are brighter
             g.setColour (noteColour.withMultipliedBrightness (shade).withMultipliedAlpha (inside ? 1.0f : 0.4f));
             g.fillRoundedRectangle (box, 2.0f);
-            g.setColour (isSelected ? theme::text : juce::Colour (0xff0e0f13));
+            g.setColour (isSelected ? theme::text : theme::noteOutline);
             g.drawRoundedRectangle (box.reduced (0.5f), 2.0f, isSelected ? 2.0f : 1.0f);
         }
 
@@ -246,7 +258,8 @@ public:
                 return;
 
             // Add a note on release, or select with a rectangle if the mouse is dragged.
-            emptyClick = EmptyClick { e.position, e.mods.isAltDown(), e.mods.isShiftDown() ? owner.selected : std::vector<PianoRollNote>{}, false };
+            const bool extend = e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
+            emptyClick = EmptyClick { e.position, e.mods.isAltDown(), extend ? owner.selected : std::vector<PianoRollNote>{}, false };
             const auto pitch = juce::jlimit (0, 127, owner.yToPitch (e.position.y));
             previewPitch (pitch, 100);
             return;
@@ -259,7 +272,7 @@ public:
             return;
         }
 
-        if (e.mods.isShiftDown())
+        if (e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown())
         {
             if (containsNote (owner.selected, hit))
                 owner.selected.erase (std::remove_if (owner.selected.begin(), owner.selected.end(),

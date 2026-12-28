@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+
+#include "AgentPlanets.h"
+#include "MidiBandOutput.h"
+#include "ParticleOrb.h"
+#include "aurora/jam/LightInstrument.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <array>
+#include <deque>
+#include <functional>
+#include <memory>
+
+namespace aurora::desktop
+{
+/** The improvisation studio: nothing but the sky. Who is here is who is on the start
+    screen: Aurora as the big planet, every other connected AI as a small one, and you.
+    The higher your hand, the higher the note; what is heard is a ribbon of light.
+    Works with the hands (HandControl) and with the mouse.
+
+    The accompaniment (jam::Players) follows rules. It is nobody, so it has no
+    planet, and it stays silent until the user asks for it. */
+class LightView final : public juce::Component,
+                        private juce::Timer
+{
+public:
+    explicit LightView (jam::LightInstrument&);
+    ~LightView() override;
+
+    /** Shows the page and lets the instrument sound; or the other way round. */
+    void open (bool);
+    bool isOpen() const noexcept                { return isVisible(); }
+
+    /** A hand, or the mouse as hand 0. @param position in this component; loudness 0 is silence */
+    void play (int hand, juce::Point<float> position, float loudness);
+    /** True where hands play: the sky, but not the row of buttons. */
+    bool isSkyAt (juce::Point<float>) const;
+
+    void setCameraOn (bool);
+    /** Lets the players go out as MIDI too; the button appears once this is set. */
+    void setMidiOutput (MidiBandOutput*, jam::MidiTap*);
+    juce::Button& getMidiButton() noexcept      { return midiButton; }
+    void showMessage (const juce::String& m)    { if (isOpen()) caption.setText (m, juce::dontSendNotification); }
+    void setReducedMotion (bool);
+    /** The same AIs as on the start screen; those not connected are left out. */
+    void setAgents (const std::vector<AgentInfo>&);
+    /** Something was said in the room (agent::StudioRoom). */
+    void addMessage (const juce::String& from, const juce::String& text, bool byUser);
+    juce::String getConversation() const        { return conversation.getText(); }
+    juce::TextEditor& getSayBox() noexcept      { return sayBox; }
+    /** Whether Aurora's brain is connected: its planet is bright or dim. */
+    void setBrainConnected (bool);
+
+    std::function<void()> onClose, onCamera;
+    /** The user says something to everybody; returns whether it was said. */
+    std::function<bool (const juce::String&)> onSay;
+
+    juce::String getCaption() const             { return caption.getText(); }
+    const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
+    ParticleOrb& getOrb() noexcept              { return orb; }
+    juce::Button& getCloseButton() noexcept     { return closeButton; }
+    juce::Button& getBandButton() noexcept      { return bandButton; }
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    /** Somebody else (an AI app) changed the key or the players: show it. */
+    void settingsChanged();
+
+    /** Brings the picture up to date; the timer does it, tests do it themselves. */
+    void refresh();
+
+private:
+    /** The light: ribbons and threads, over the planets. */
+    struct Light final : juce::Component
+    {
+        explicit Light (LightView& v) : view (v) { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics&) override;
+        LightView& view;
+    };
+    struct Dot { int source; juce::Point<float> at; float loud; juce::Colour colour; double time; bool joined; };
+    struct Thread { int from, to; double time; };
+    struct Hand { jam::PitchGuide guide; juce::Point<float> at, shown; jam::PitchGuide::Result note; float loud = 0.0f; bool shining = false; };
+
+    void timerCallback() override;
+    void showSettings();
+    void showMidiMenu();
+    void showBandMenu();
+    void placePlanets();
+    void addDot (int source, juce::Point<float>, float loud, juce::Colour);
+    float heightOf (float y) const;
+    juce::Point<float> placeOf (int whom) const;
+    static double now() { return juce::Time::getMillisecondCounterHiRes() * 0.001; }
+
+    static constexpr double ribbonSeconds = 2.6, threadSeconds = 1.1;
+
+    jam::LightInstrument& instrument;
+    ParticleOrb orb { true };
+    std::vector<std::unique_ptr<PlanetButton>> planets;
+    std::array<juce::Colour, jam::numPlayers> colours;
+    juce::Label caption, tempo, brainLine, youLine;
+    bool brainConnected = false, reducedMotion = false;
+    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
+    juce::TextEditor conversation, sayBox;
+    juce::String speaking;                              ///< the planet (AI key) that has just said something
+    double speakingUntil = 0.0;
+    Light light { *this };
+    MidiBandOutput* midiOutput = nullptr;
+    jam::MidiTap* midiTap = nullptr;
+
+    std::array<Hand, jam::LightInstrument::numHands> hands;
+    std::deque<Dot> ribbon;
+    std::deque<Thread> threads;
+    juce::Rectangle<int> sky;
+    std::uint32_t exchanges = 0;
+    int lastSpeaker = jam::nobody;
+    float speakerY = 0.0f;
+    double lastRefresh = 0.0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LightView)
+};
+} // namespace aurora::desktop

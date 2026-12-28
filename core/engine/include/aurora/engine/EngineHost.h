@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/analysis/Listen.h"
+
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <functional>
@@ -70,6 +72,11 @@ public:
     /** The JUCE device manager Tracktion plays through: for the Audio Settings
         window and for listening to device changes. Tracktion saves the choice. */
     juce::AudioDeviceManager& getAudioDeviceManager() noexcept;
+
+    /** What the project last sent to the speakers (the mix, after the master
+        volume), for listening back. Not the metronome of other callbacks, not
+        the microphone. Empty without an audio device. */
+    analysis::OutputHistory& getOutputHistory() noexcept;
 
     //==============================================================================
     // External plug-ins (M4d). VST3 only for now.

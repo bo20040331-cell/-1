@@ -18,8 +18,12 @@ class TransportBar final : public juce::Component
 public:
     TransportBar();
 
-    std::function<void()> onPlayStopClicked;
+    /** Back to the start screen (the big orb). */
+    std::function<void()> onHomeClicked;
+    std::function<void()> onPlayClicked;
+    std::function<void()> onStopClicked;
     std::function<void()> onRecordClicked;
+    std::function<void()> onMixerClicked;
     /** Raw text the user typed into the tempo field. */
     std::function<void (const juce::String&)> onTempoEdited;
 
@@ -37,7 +41,10 @@ public:
     juce::Slider& getMasterVolumeSlider() noexcept { return masterVolume; }
 
     void setPlaying (bool);
+    std::function<void()> onAssistantOrbClicked;
     void setRecording (bool);
+    void setMixerOpen (bool open) { mixerButton.setToggleState (open, juce::dontSendNotification); }
+    bool isShowingMixerOpen() const              { return mixerButton.getToggleState(); }
     bool isShowingRecording() const              { return recordButton.getToggleState(); }
     void setTempoText (const juce::String& bpmText);
     void setTimeSignatureText (const juce::String&);
@@ -45,13 +52,20 @@ public:
     void setPositionText (const juce::String&);
     const juce::String getPositionText() const   { return positionValue.getText(); }
 
+    juce::Button& getHomeButton() noexcept       { return homeButton; }
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    juce::TextButton playStopButton { "Play" }, recordButton { "Rec" };
+    static constexpr int homeWidth = 64;   // the button and the gap after it
+    juce::TextButton homeButton { juce::String::fromUTF8 ("首页") };
+    juce::TextButton stopButton { juce::String::fromUTF8 ("■") }, playButton { juce::String::fromUTF8 ("▶") },
+                     recordButton { juce::String::fromUTF8 ("●") };
     juce::Label tempoCaption { {}, "BPM" }, tempoValue, timeSigCaption { {}, "TIME" }, timeSigValue, positionValue;
     juce::Label masterCaption { {}, "MASTER" };
+    juce::TextButton assistantOrbButton { juce::String::fromUTF8 ("●") };
+    juce::TextButton mixerButton { juce::String::fromUTF8 ("\xe6\xb7\xb7\xe9\x9f\xb3\xe5\x99\xa8") };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TransportBar)

@@ -117,6 +117,10 @@ public:
     void selectEffect (juce::uint64 trackId, juce::uint64 effectId);
     std::pair<juce::uint64, juce::uint64> getSelectedEffect() const noexcept   { return { selectedTrack, selectedEffect }; }
 
+    /** The track selected in the arrangement: its strip is lit and scrolled into view (0 = none). */
+    void setHighlightedTrack (juce::uint64 trackId);
+    juce::uint64 getHighlightedTrack() const noexcept   { return highlightedTrack; }
+
     /** The knob of a parameter of the selected effect, or nullptr (smoke test). */
     juce::Slider* getEffectKnob (const juce::String& parameterId);
 
@@ -143,7 +147,7 @@ private:
     void showEffectMenu (juce::uint64 trackId, const MixContent::Strip::Effect&);
 
     MixContent content;
-    juce::uint64 selectedTrack = 0, selectedEffect = 0;
+    juce::uint64 selectedTrack = 0, selectedEffect = 0, highlightedTrack = 0;
     std::unique_ptr<EffectPanel> effectPanel;
     std::vector<std::unique_ptr<StripComponent>> strips;
     std::unique_ptr<StripComponent> master;

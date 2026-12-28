@@ -33,6 +33,10 @@ public:
         int maxOutputTokens = 512;
         int threads = 0;            ///< 0 = half the CPU cores (1..8)
         bool vocabOnly = false;     ///< tests: load only the vocabulary (no planning)
+        /** A LoRA adapter on top of the model, and its system prompt: the
+            answers are then read as adapter::toPlan describes. */
+        std::filesystem::path adapterFile = {};
+        std::string adapterPrompt = {};
     };
 
     /** Loads a GGUF model file. Fails with a readable reason. */

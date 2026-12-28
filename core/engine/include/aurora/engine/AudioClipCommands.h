@@ -4,6 +4,8 @@
 #include "aurora/commands/Command.h"
 #include "aurora/engine/EditSession.h"
 
+#include <vector>
+
 namespace aurora::engine
 {
 
@@ -120,6 +122,57 @@ private:
     ClipId clipId;
     std::string clipName;
     EditItemSnapshot deleted;
+};
+
+/** Creates a new clip from a saved clip snapshot. Audio clips continue to
+    reference their original file; undo removes the copy and redo restores its
+    original id. */
+class DuplicateClipCommand final : public commands::Command
+{
+public:
+    DuplicateClipCommand (EditSession&, EditItemSnapshot source, TrackId targetTrack, double startSeconds,
+                          std::string description = "Duplicate Clip");
+
+    std::string getName() const override         { return "duplicate_clip"; }
+    std::string getDescription() const override  { return description; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+    ClipId getCreatedClipId() const noexcept { return createdClipId; }
+
+private:
+    EditSession& session;
+    EditItemSnapshot source, created;
+    TrackId targetTrack;
+    double startSeconds;
+    std::string description;
+    ClipId createdClipId = 0;
+};
+
+/** Repeats a live clip `times` times, immediately after the original. The
+    whole repeat is one command, including on undo and redo. */
+class RepeatClipCommand final : public commands::Command
+{
+public:
+    RepeatClipCommand (EditSession&, ClipId sourceClip, int times);
+
+    std::string getName() const override         { return "repeat_clip"; }
+    std::string getDescription() const override  { return "Repeat Clip"; }
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    EditItemSnapshot source;
+    TrackId sourceTrack = 0;
+    double sourceStartSeconds = 0.0, sourceLengthSeconds = 0.0;
+    double sourceStartBeat = 0.0, sourceLengthBeats = 0.0;
+    bool sourceIsMidi = false;
+    int times;
+    std::vector<EditItemSnapshot> created;
+    std::vector<ClipId> createdIds;
 };
 
 } // namespace aurora::engine

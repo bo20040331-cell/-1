@@ -6,12 +6,14 @@
 add_library(aurora_analysis STATIC
     include/aurora/analysis/AudioAnalysis.h
     include/aurora/analysis/ClipAnalysisStore.h
+    include/aurora/analysis/Listen.h
     src/Spectrum.h
     src/Spectrum.cpp
     src/AudioAnalysis.cpp
     src/TempoDetector.cpp
     src/KeyDetector.cpp
-    src/ClipAnalysisStore.cpp)
+    src/ClipAnalysisStore.cpp
+    src/Listen.cpp)
 add_library(aurora::analysis ALIAS aurora_analysis)
 
 target_include_directories(aurora_analysis PUBLIC include)

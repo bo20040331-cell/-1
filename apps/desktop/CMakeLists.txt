@@ -12,6 +12,26 @@ target_sources(AuroraDesktop PRIVATE
     Source/AppController.cpp
     Source/Theme.h
     Source/Theme.cpp
+    Source/ParticleOrb.h
+    Source/ParticleOrb.cpp
+    Source/BubbleHand.h
+    Source/BubbleHand.cpp
+    Source/HandControl.h
+    Source/HandControl.cpp
+    Source/LightView.h
+    Source/LightView.cpp
+    Source/BandCaller.h
+    Source/BandCaller.cpp
+    Source/MidiBandOutput.h
+    Source/MidiBandOutput.cpp
+    Source/PlanetList.h
+    Source/PlanetList.cpp
+    Source/AgentPlanets.h
+    Source/AgentPlanets.cpp
+    Source/HomeScreen.h
+    Source/HomeScreen.cpp
+    Source/AssistantPopup.h
+    Source/AssistantPopup.cpp
     Source/TransportBar.h
     Source/TransportBar.cpp
     Source/Workspaces.h
@@ -31,6 +51,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/MainComponent.h
     Source/MainComponent.cpp
     Source/AIStudioView.h
+    Source/DrummerStrip.h
+    Source/DrummerStrip.cpp
     Source/AIStudioView.cpp
     Source/ClipAnalyser.h
     Source/ClipAnalyser.cpp
@@ -50,12 +72,32 @@ target_link_libraries(AuroraDesktop
         aurora::foundation
         aurora::project
         aurora::analysis
+        aurora::body_server
+        aurora::hand
+        aurora::jam
         aurora::engine
         aurora::agent_daw
     PUBLIC
         juce::juce_recommended_warning_flags)
 
 set_target_properties(AuroraDesktop PROPERTIES FOLDER "apps")
+
+# Hand control with the camera: the two models are built in; the library that
+# runs them goes next to AURORA, with the licences that travel with it.
+if(TARGET aurora_hand_vision)
+    juce_add_binary_data(aurora_hand_models SOURCES ${AURORA_PALM_MODEL} ${AURORA_HANDPOSE_MODEL})
+    set_target_properties(aurora_hand_models PROPERTIES FOLDER "apps" POSITION_INDEPENDENT_CODE ON)
+    target_sources(AuroraDesktop PRIVATE Source/HandCamera.h Source/HandCamera.cpp)
+    target_link_libraries(AuroraDesktop PRIVATE aurora::hand_vision aurora_hand_models)
+    target_compile_definitions(AuroraDesktop PRIVATE AURORA_HAND_VISION=1)
+    add_custom_command(TARGET AuroraDesktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AURORA_ORT_LIBRARY} $<TARGET_FILE_DIR:AuroraDesktop>
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:AuroraDesktop>/licenses
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AURORA_ORT_DIR}/LICENSE $<TARGET_FILE_DIR:AuroraDesktop>/licenses/onnxruntime-LICENSE.txt
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${AURORA_ORT_DIR}/ThirdPartyNotices.txt $<TARGET_FILE_DIR:AuroraDesktop>/licenses/onnxruntime-ThirdPartyNotices.txt
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/docs/licenses/hand-models-Apache-2.0.txt $<TARGET_FILE_DIR:AuroraDesktop>/licenses/hand-models-Apache-2.0.txt
+        VERBATIM)
+endif()
 
 # M6d: the AI assistant's local language model (llama.cpp), unless built without it.
 if(TARGET aurora_agent_llm)

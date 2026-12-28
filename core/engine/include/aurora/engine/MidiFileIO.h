@@ -16,6 +16,7 @@ namespace aurora::engine
 struct MidiFileTrack
 {
     std::string name;                     ///< UTF-8; empty if the file names none
+    int channel = 1;                       ///< MIDI channel 1-16; channel 10 selects Drum Kit on import
     std::vector<MidiNoteInfo> notes;      ///< startBeat in beats from the start of the file
 };
 

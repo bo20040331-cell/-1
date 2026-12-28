@@ -93,8 +93,10 @@ public:
                 b->setWantsKeyboardFocus (false);
                 addAndMakeVisible (*b);
             }
-            muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd9883b));
-            soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc9b23c));
+            muteButton.setColour (juce::TextButton::buttonOnColourId, theme::muteActive);
+            soloButton.setColour (juce::TextButton::buttonOnColourId, theme::soloActive);
+            muteButton.setColour (juce::TextButton::textColourOnId, theme::background);
+            soloButton.setColour (juce::TextButton::textColourOnId, theme::background);
             muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (strip.trackId, ! strip.muted); };
             soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (strip.trackId, ! strip.solo); };
 
@@ -217,7 +219,8 @@ public:
         {
             auto b = std::make_unique<EffectButton>();
             b->setWantsKeyboardFocus (false);
-            b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff3b6fd9));
+            b->setColour (juce::TextButton::buttonOnColourId, theme::accent);
+            b->setColour (juce::TextButton::textColourOnId, theme::background);
             addAndMakeVisible (*b);
             effectButtons.push_back (std::move (b));
         }
@@ -260,18 +263,33 @@ public:
         g.setColour (theme::outline);
         g.drawVerticalLine (getWidth() - 1, 0.0f, (float) getHeight());
 
+        if (! master)
+        {
+            g.setColour (theme::trackColour (strip.trackId));
+            g.fillRect (getLocalBounds().removeFromBottom (4));
+        }
+
+        // The track selected in the arrangement: same colour, so the eye finds it.
+        if (! master && owner.highlightedTrack == strip.trackId)
+        {
+            const auto colour = theme::trackColour (strip.trackId);
+            g.fillAll (colour.withAlpha (0.14f));
+            g.setColour (colour);
+            g.drawRect (getLocalBounds(), 2);
+        }
+
         g.setColour (strip.muted ? theme::dimText : theme::text);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         g.drawText (strip.name, nameArea, juce::Justification::centred, true);
         if (strip.instrument)
         {
-            g.setColour (juce::Colour (0xffb9bdf5));
+            g.setColour (theme::midiNote);
             g.setFont (juce::FontOptions (10.0f));
             g.drawText ("SYNTH", nameArea.translated (0, 14), juce::Justification::centred, false);
         }
         if (strip.bus)
         {
-            g.setColour (juce::Colour (0xffe0c45c));
+            g.setColour (theme::soloActive);
             g.setFont (juce::FontOptions (10.0f));
             g.drawText ("BUS", nameArea.translated (0, 14), juce::Justification::centred, false);
         }
@@ -293,7 +311,7 @@ public:
             g.fillRect (bar);
             const auto fraction = juce::jlimit (0.0f, 1.0f, (meter[c] + 60.0f) / 66.0f);
             const auto lit = bar.removeFromBottom (bar.getHeight() * fraction);
-            g.setColour (meter[c] > 0.0f ? theme::error : meter[c] > -6.0f ? juce::Colour (0xffe0c45c) : theme::playing);
+            g.setColour (meter[c] > 0.0f ? theme::error : meter[c] > -6.0f ? theme::soloActive : theme::playing);
             g.fillRect (lit);
         }
 
@@ -308,6 +326,29 @@ public:
         auto area = getLocalBounds().reduced (6);
         nameArea = area.removeFromTop (18);
         area.removeFromTop (16);
+        if (getHeight() < compactHeight)
+        {
+            // A low panel: everything else left, so that the fader keeps its length.
+            valueArea = area.removeFromBottom (18);
+            if (! master)
+            {
+                outputBox.setBounds (area.removeFromBottom (22).reduced (1, 0));
+                area.removeFromBottom (4);
+                auto left = area.removeFromLeft (46);
+                pan.setBounds (left.removeFromTop (34).withSizeKeepingCentre (34, 34));
+                left.removeFromTop (12);
+                auto buttons = left.removeFromTop (20);
+                muteButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+                soloButton.setBounds (buttons.reduced (1, 0));
+                left.removeFromTop (4);
+                for (auto& b : effectButtons)
+                    b->setBounds (left.removeFromTop (18).reduced (1, 1));
+                addFxButton.setBounds (left.removeFromTop (18).reduced (1, 1));
+            }
+            meterArea = area.removeFromRight (12);
+            fader.setBounds (area);
+            return;
+        }
         if (! master)
         {
             pan.setBounds (area.removeFromTop (44).withSizeKeepingCentre (44, 44));
@@ -332,6 +373,7 @@ public:
         fader.setBounds (area);
     }
 
+    static constexpr int compactHeight = 380;
     juce::Slider fader, pan;
     juce::TextButton muteButton { "M" }, soloButton { "S" };
     juce::ComboBox outputBox;
@@ -390,7 +432,8 @@ public:
         note.setColour (juce::Label::textColourId, theme::dimText);
         addChildComponent (note);
         onButton.setClickingTogglesState (false);
-        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playing.darker (0.3f));
+        onButton.setColour (juce::TextButton::buttonOnColourId, theme::playingOn);
+        onButton.setColour (juce::TextButton::textColourOnId, theme::text);
         onButton.setTooltip ("Effect on (click to bypass)");
         onButton.onClick = [this]
         {
@@ -517,7 +560,7 @@ public:
 
         for (auto& k : knobs)
         {
-            auto column = area.removeFromLeft (84);
+            auto column = area.removeFromLeft (84).withTrimmedBottom (std::max (0, area.getHeight() - 110));
             k->name.setBounds (column.removeFromTop (14));
             k->value.setBounds (column.removeFromBottom (14));
             k->slider.setBounds (column.withSizeKeepingCentre (std::min (column.getWidth(), column.getHeight()), column.getHeight()));
@@ -606,6 +649,24 @@ const MixContent::Strip::Effect* MixView::findSelectedEffect (juce::String* trac
                     return &fx;
                 }
     return nullptr;
+}
+
+void MixView::setHighlightedTrack (juce::uint64 trackId)
+{
+    if (highlightedTrack == trackId)
+        return;
+    highlightedTrack = trackId;
+    for (size_t i = 0; i < strips.size() && i < content.strips.size(); ++i)
+    {
+        strips[i]->repaint();
+        if (content.strips[i].trackId == trackId && trackId != 0)
+        {
+            const auto x = viewport.getViewPositionX();
+            const auto box = strips[i]->getBounds();
+            if (box.getX() < x || box.getRight() > x + viewport.getViewWidth())
+                viewport.setViewPosition (std::max (0, box.getCentreX() - viewport.getViewWidth() / 2), 0);
+        }
+    }
 }
 
 void MixView::selectEffect (juce::uint64 trackId, juce::uint64 effectId)
@@ -703,7 +764,13 @@ void MixView::resized()
 {
     auto area = getLocalBounds();
     if (effectPanel != nullptr && effectPanel->isVisible())
-        effectPanel->setBounds (area.removeFromBottom (effectPanelHeight));
+    {
+        // Beside the strips when the panel is low, so that the faders stay in reach.
+        if (area.getHeight() < 460 && area.getWidth() > 760)
+            effectPanel->setBounds (area.removeFromRight (juce::jmin (560, area.getWidth() / 2)));
+        else
+            effectPanel->setBounds (area.removeFromBottom (effectPanelHeight));
+    }
     master->setBounds (area.removeFromRight (stripWidth + 12));
     viewport.setBounds (area);
     const auto height = std::max (0, area.getHeight() - viewport.getScrollBarThickness());

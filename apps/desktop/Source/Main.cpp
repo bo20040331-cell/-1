@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "aurora/hand/SamplePoses.h"
 #include "AppController.h"
 #include "MainComponent.h"
 #include "MainWindow.h"
@@ -7,6 +8,7 @@
 
 #include "aurora/analysis/ClipAnalysisStore.h"
 #include "aurora/core/BuildInfo.h"
+#include "aurora/core/LaunchOptions.h"
 #include "aurora/engine/EditSession.h"
 #include "aurora/engine/EngineHost.h"
 #include "aurora/engine/testing/HostedAudio.h"
@@ -16,20 +18,69 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
 #include <cmath>
+#include <exception>
+#include <iostream>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace aurora::desktop
 {
+namespace
+{
+    juce::File smokeLogFile;
+    juce::String smokeLastStep { "startup" };
+
+    void writeSmokeLogLine (const juce::String& line, bool truncate = false)
+    {
+        smokeLastStep = line;
+        if (smokeLogFile == juce::File()) return;
+        juce::FileOutputStream stream (smokeLogFile);
+        if (! stream.openedOk()) return;
+        if (truncate)
+        {
+            stream.setPosition (0);
+            stream.truncate();
+        }
+        stream.writeText (line + "\n", false, false, nullptr);
+        stream.flush();
+    }
+
+    void smokeTerminateHandler()
+    {
+        juce::String message = "terminate";
+        if (const auto error = std::current_exception())
+            try { std::rethrow_exception (error); }
+            catch (const std::exception& e) { message += ": "; message += e.what(); }
+            catch (...) { message += ": non-std exception"; }
+        writeSmokeLogLine (message);
+        std::abort();
+    }
+}
 
 class AuroraApplication final : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override    { return JUCE_APPLICATION_NAME_STRING; }
     const juce::String getApplicationVersion() override { return JUCE_APPLICATION_VERSION_STRING; }
-    bool moreThanOneInstanceAllowed() override          { return true; }
+    /** A second start only brings the first window back: two AURORAs would fight
+        over the AI connection and the players. Starts with arguments (smoke test,
+        plug-in scan, playtest) are their own thing. */
+    bool moreThanOneInstanceAllowed() override          { return getCommandLineParameters().trim().isNotEmpty(); }
 
     void initialise (const juce::String& commandLine) override
     {
+        const bool smoke = SmokeTest::isRequested (commandLine);
+        smokeMode = smoke;
+        if (smoke)
+        {
+            smokeLogFile = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {});
+            writeSmokeLogLine ("AURORA smoke test: starting", true);
+            std::set_terminate (smokeTerminateHandler);
+        }
         // M4d: started by AURORA itself to scan plug-ins in a separate process:
         // no window, no project; it quits when the scanning AURORA goes away.
         if (engine::EngineHost::runPluginScanProcess (commandLine))
@@ -39,7 +90,7 @@ public:
 
         engine::EngineHost::Options options;
         options.scanPluginsInSeparateProcess = true;
-        if (SmokeTest::isRequested (commandLine))
+        if (smoke)
             options.applicationName = "AURORA Smoke Test";   // own settings: never adds to the user's plug-in list
         engineHost = std::make_unique<engine::EngineHost> (options);
         editSession = std::make_unique<engine::EditSession> (*engineHost);
@@ -51,18 +102,28 @@ public:
 
         // Autosave: one slot per user. Only the first running AURORA uses it, so two
         // windows never overwrite each other's snapshot. The smoke test uses its own slot.
-        const bool smoke = SmokeTest::isRequested (commandLine);
         if (smoke)
             autosave = std::make_unique<project::Autosave> (toPath (getSmokeTestFolder().getChildFile ("Autosave.aurora")));
         else if (autosaveLock.enter (0))
             autosave = std::make_unique<project::Autosave> (toPath (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
                                                                        .getChildFile ("AURORA/Autosave/Current.aurora")));
 
+        const auto commandLineArguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        std::vector<std::string> argumentStorage;
+        std::vector<std::string_view> argumentViews;
+        argumentStorage.reserve (static_cast<std::size_t> (commandLineArguments.size()));
+        for (const auto& argument : commandLineArguments)
+            argumentStorage.push_back (argument.toStdString());
+        argumentViews.reserve (argumentStorage.size());
+        for (const auto& argument : argumentStorage)
+            argumentViews.emplace_back (argument);
+        const bool playtestAutoApprove = core::hasPlaytestAutoApproveArgument (argumentViews);
+
         auto content = std::make_unique<MainComponent> (status);
         auto& mainComponent = *content;
-        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get());
+        controller = std::make_unique<AppController> (*document, *editSession, mainComponent, autosave.get(), playtestAutoApprove);
 
-        mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content));
+        mainWindow = std::make_unique<MainWindow> (controller->getWindowTitle(), std::move (content), ! smoke);
         controller->onTitleChanged = [this] (const juce::String& title) { if (mainWindow) mainWindow->setName (title); };
 
        #if JUCE_MAC
@@ -74,16 +135,26 @@ public:
         mainComponent.grabKeyboardFocus();   // so shortcuts work right away
 
         if (smoke)
+        {
+            controller->localModelAllowed = false;
+            (void) controller->startBodyLink (getSmokeTestFolder().getChildFile ("body-link.json"));
             startSmokeTest (status, mainComponent);
+        }
         else
         {
+            if (const auto r = controller->startBodyLink(); r.failed())
+                juce::Logger::writeToLog ("Body link: " + juce::String (r.getError()));
+            controller->restoreHomeSettings();
             controller->offerRecovery();
             controller->restoreAssistantSettings();   // MCP on, if the user left it on
+            controller->enableBand (BandCaller::findList());
         }
     }
 
     void shutdown() override
     {
+        if (smokeMode) writeSmokeLogLine ("shutdown: begin");
+        writeSmokeLogLine ("shutdown: destroy smoke timer");
         smokeTest.reset();
 
        #if JUCE_MAC
@@ -94,19 +165,31 @@ public:
        #endif
 
         if (controller != nullptr)
+        {
+            writeSmokeLogLine ("shutdown: discard autosave");
             controller->discardAutosave();   // normal quit: nothing to recover next time
+        }
 
+        writeSmokeLogLine ("shutdown: destroy controller");
         controller.reset();   // refers to the window content, the document and the Edit
+        writeSmokeLogLine ("shutdown: destroy main window");
         mainWindow.reset();
+        writeSmokeLogLine ("shutdown: destroy document");
         document.reset();     // its undo history holds commands that refer to the Edit
+        writeSmokeLogLine ("shutdown: destroy edit session");
         editSession.reset();
+        writeSmokeLogLine ("shutdown: destroy engine host");
         engineHost.reset();
+        writeSmokeLogLine ("shutdown: destroy autosave");
         autosave.reset();
+        writeSmokeLogLine ("shutdown: release autosave lock");
         autosaveLock.exit();
 
+        writeSmokeLogLine ("shutdown: cleanup smoke folder");
         if (smokeTestFolder != juce::File())
             smokeTestFolder.deleteRecursively();
 
+        writeSmokeLogLine ("shutdown: clear look and feel");
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
@@ -121,7 +204,14 @@ public:
         controller->confirmDiscardChanges ([] { juce::JUCEApplication::quit(); });
     }
 
-    void anotherInstanceStarted (const juce::String&) override {}
+    void anotherInstanceStarted (const juce::String&) override
+    {
+        if (mainWindow == nullptr)
+            return;
+        if (mainWindow->isMinimised())
+            mainWindow->setMinimised (false);
+        mainWindow->toFront (true);
+    }
 
 private:
     /** Temporary folder for everything the smoke test writes; deleted at shutdown. */
@@ -205,14 +295,86 @@ private:
         {
             auto& commands = controller->getCommandManager();
             juce::StringArray failures;
-            auto check = [&failures] (bool ok, const juce::String& what) { if (! ok) failures.add (what); };
+            auto check = [this, &failures] (bool ok, const juce::String& what)
+            {
+                writeSmokeLogLine ("check: " + what);
+                if (ok)
+                    return;
 
+                juce::String diagnostic = what + " [tracks=" + juce::String (editSession->getNumAudioTracks())
+                    + ", clips=" + juce::String ((int) editSession->getAudioClips().size())
+                    + ", isRecording=" + juce::String (controller->isRecording() ? "true" : "false")
+                    + ", canRedo=" + juce::String (document->getCommandBus().canRedo() ? "true" : "false")
+                    + ", undo=\"" + juce::String (document->getCommandBus().getUndoDescription().c_str())
+                    + "\", redo=\"" + juce::String (document->getCommandBus().getRedoDescription().c_str()) + "\"]";
+                failures.add (diagnostic);
+            };
+            check (controller->isBodyServerListening() && ! controller->isBodyClientConnected(),
+                   "BodyServer listens on loopback and starts disconnected");
+
+            const auto saveShot = [&view] (const juce::String& suffix)
+            {
+                const auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {});
+                if (shot.isEmpty())
+                    return;
+                const juce::File target (shot);
+                const auto file = target.getSiblingFile (target.getFileNameWithoutExtension() + suffix + ".png");
+                file.deleteFile();
+                juce::FileOutputStream out (file);
+                if (out.openedOk())
+                    juce::PNGImageFormat().writeImageToStream (view.createComponentSnapshot (view.getLocalBounds()), out);
+            };
+
+            auto& home = view.getHomeScreen();
+            check (view.isHomeScreenVisible() && ! view.getAssistantOrb().isVisible(), "start screen appears at launch");
+            check (! home.getResumeButton().isVisible(), "nothing to go back to at launch");
+            check (home.getSpokenLine().isNotEmpty() && home.getOrb().isShowing(), "start screen shows the orb and its line");
+            saveShot ("-home");
+            home.onNew();
+            check (! view.isHomeScreenVisible(), "New enters the arrangement workspace");
+            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::arrange, "New opens Arrange");
+
+            try
+            {
+            writeSmokeLogLine ("startup: inspect window");
             check (mainWindow != nullptr && mainWindow->isVisible(), "window visible");
 
+            writeSmokeLogLine ("workspace: show Mix");
             check (commands.invokeDirectly (AppController::showMix, false), "invoke showMix");
-            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix, "Mix workspace shown");
+            check (view.getWorkspaces().getCurrentWorkspace() == Workspace::mix
+                     && view.getTransportBar().isShowingMixerOpen(), "Mix workspace shown");
+            {
+                // The corner orb: a conversation that changes nothing until Apply.
+                auto& orb = view.getAssistantOrb();
+                auto& popup = view.getAssistantPopup();
+                check (orb.isVisible() && view.getLocalBounds().contains (orb.getBounds()), "assistant orb is in the workspace");
+                orb.onClick();
+                check (popup.isVisible() && ! popup.isOfferingChange(), "the orb opens the conversation");
+
+                popup.submit (juce::String::fromUTF8 ("怎么录音？"));
+                check (popup.getReplyText().isNotEmpty() && ! popup.isOfferingChange(), "a question is only answered");
+
+                const auto tracks = editSession->getNumAudioTracks();
+                popup.submit ("add a track");
+                check (popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks, "a request is shown first");
+                saveShot ("-orb");
+                popup.clickNotNow();
+                check (! popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks, "Not now changes nothing");
+                popup.submit ("add a track");
+                popup.clickApply();
+                check (! popup.isOfferingChange() && editSession->getNumAudioTracks() == tracks + 1, "Apply makes the change");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == tracks, "undo the orb's change");
+                popup.onClose();
+                check (! popup.isVisible(), "the conversation closes");
+
+                view.setOrbPreferences (true, true);
+                check (! orb.isVisible(), "the orb can be hidden");
+                view.setOrbPreferences (false, false);
+                check (orb.isVisible(), "the orb comes back");
+            }
 
             // M1a: import a generated WAV, play it, undo the import.
+            writeSmokeLogLine ("audio: write test WAV");
             const auto wav = writeSmokeTestWav();
             check (wav.existsAsFile(), "write test WAV");
             check (controller->importAudioFile (wav).wasOk(), "import audio");
@@ -220,6 +382,18 @@ private:
             check (view.getWorkspaces().getArrangeView().getContent().clips.size() == 1
                      && view.getWorkspaces().getArrangeView().getContent().tracks.size() == 1, "clip shown in Arrange");
             check (editSession->getContentEndSeconds() > 0.9, "clip length");
+
+            // Home and back: the open project is untouched.
+            check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play before Home");
+            view.getTransportBar().onHomeClicked();
+            check (view.isHomeScreenVisible() && ! controller->isPlaying(), "Home shows the start screen and pauses");
+            check (home.getResumeButton().isVisible(), "the start screen offers the way back");
+            saveShot ("-home-again");
+            home.onResume();
+            check (! view.isHomeScreenVisible() && editSession->getAudioClips().size() == 1, "back in the same project");
+            check (commands.invokeDirectly (AppController::showHome, false) && view.isHomeScreenVisible(), "View > Home");
+            home.onResume();
+            saveShot ("-home-button");
 
             check (commands.invokeDirectly (AppController::playStop, false) && controller->isPlaying(), "play");
             check (commands.invokeDirectly (AppController::playStop, false) && ! controller->isPlaying(), "stop");
@@ -282,8 +456,48 @@ private:
                 {
                     // M2b: select, move to the other track, trim, split, delete, drop files; each undone again.
                     const auto clipId = arrange.getContent().clips.at (0).clipId;
-                    const auto steps = document->getCommandBus().getNumUndoSteps();
                     arrange.setSelectedClipId (clipId);
+                    {
+                        const auto before = editSession->findAudioClip (clipId);
+                        const auto originalLength = before ? before->lengthSeconds : 0.0;
+                        check (before.has_value() && arrange.onTrimClip != nullptr, "prepare clip selection undo regression");
+                        arrange.onTrimClip (clipId, 0.1, std::max (0.1, originalLength - 0.1));
+                        const auto editedLength = editSession->findAudioClip (clipId)->lengthSeconds;
+                        check (commands.invokeDirectly (AppController::undo, false), "undo clip edit before selecting another track");
+                        const auto undoStepsAfterUndo = document->getCommandBus().getNumUndoSteps();
+                        const auto dirtyAfterUndo = document->hasUnsavedChanges();
+                        auto& lanesForSelection = arrange.getLaneComponentForTesting();
+                        int secondTrackY = 0;
+                        while (secondTrackY < lanesForSelection.getHeight()
+                               && arrange.trackIndexAtLaneY (secondTrackY) != 1)
+                            ++secondTrackY;
+                        check (secondTrackY < lanesForSelection.getHeight(), "find Track 2 lane for selection undo regression");
+                        const auto positionBeforeTrackSelection = editSession->getPositionSeconds();
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        juce::MouseEvent selectOther (source, { 12.0f, (float) secondTrackY }, {}, juce::MouseInputSource::defaultPressure,
+                            juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                            juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                            &lanesForSelection, &lanesForSelection, now, { 12.0f, (float) secondTrackY }, now, 1, false);
+                        lanesForSelection.mouseDown (selectOther);
+                        juce::MouseEvent releaseOther (source, { 12.0f, (float) secondTrackY }, {}, juce::MouseInputSource::defaultPressure,
+                            juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                            juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                            &lanesForSelection, &lanesForSelection, now, { 12.0f, (float) secondTrackY }, now, 1, false);
+                        lanesForSelection.mouseUp (releaseOther);
+                        check (arrange.getSelectedTrackId() == second, "selecting another track targets Track 2");
+                        editSession->setPositionSeconds (positionBeforeTrackSelection);
+                        check (document->getCommandBus().getNumUndoSteps() == undoStepsAfterUndo
+                                 && document->getCommandBus().canRedo() && document->hasUnsavedChanges() == dirtyAfterUndo,
+                               "selecting another track preserves undo count, redo and dirty state");
+                        check (commands.invokeDirectly (AppController::redo, false)
+                                 && std::abs (editSession->findAudioClip (clipId)->lengthSeconds - editedLength) < 0.001
+                                 && commands.invokeDirectly (AppController::undo, false)
+                                 && std::abs (editSession->findAudioClip (clipId)->lengthSeconds - originalLength) < 0.001,
+                               "undo after track selection still undoes the clip edit");
+                    }
+                    arrange.setSelectedClipId (clipId);
+                    const auto steps = document->getCommandBus().getNumUndoSteps();
                     arrange.onMoveClip (clipId, second, 2.0);
                     auto clip = editSession->findAudioClip (clipId);
                     check (clip && clip->trackId == second && std::abs (clip->startSeconds - 2.0) < 0.001, "move clip to Track 2 at 2 s");
@@ -315,6 +529,46 @@ private:
                     clip = editSession->findAudioClip (clipId);
                     check (clip && clip->trackId == first && clip->startSeconds < 0.001 && editSession->getAudioClips().size() == 1
                              && editSession->getNumAudioTracks() == 2, "undo brings the clip back where it was");
+
+                    // E: marquee-select two clips, copy them in-app, paste at the playhead, undo the paste.
+                    arrange.onFilesDropped (juce::StringArray { wav.getFullPathName() }, second, 0.0);
+                    const auto originals = editSession->getAudioClips();
+                    check (originals.size() == 2, "prepare two clips for marquee copy");
+                    const auto originalFirst = originals[0].clipId;
+                    const auto originalSecond = originals[1].clipId;
+                    auto& lanes = arrange.getLaneComponentForTesting();
+                    auto gesture = [] (juce::Component& c, juce::Point<float> from, juce::Point<float> to)
+                    {
+                        auto source = juce::Desktop::getInstance().getMainMouseSource();
+                        const auto now = juce::Time::getCurrentTime();
+                        auto event = [&] (juce::Point<float> p, bool dragged)
+                        {
+                            return juce::MouseEvent (source, p, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier),
+                                                     juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                                                     juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                                                     juce::MouseInputSource::defaultTiltY, &c, &c, now, from, now, 1, dragged);
+                        };
+                        c.mouseDown (event (from, false));
+                        for (int i = 1; i <= 8; ++i)
+                            c.mouseDrag (event (from + (to - from) * ((float) i / 8.0f), true));
+                        c.mouseUp (event (to, true));
+                    };
+                    arrange.clearSelection();
+                    gesture (lanes, { 0.0f, 0.0f }, { 50.0f, 150.0f });
+                    check (arrange.getSelectedClipIds().size() == 2, "marquee selects both clips");
+                    check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected clips");
+                    editSession->setPositionSeconds (5.0);
+                    const auto beforePaste = document->getCommandBus().getNumUndoSteps();
+                    check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                             && editSession->getAudioClips().size() == 4
+                             && document->getCommandBus().getNumUndoSteps() == beforePaste + 1,
+                           "paste both clips in one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 2
+                             && editSession->findAudioClip (originalFirst).has_value()
+                             && editSession->findAudioClip (originalSecond).has_value(),
+                           "undo removes the pasted copies and keeps the original ids");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getAudioClips().size() == 1,
+                           "undo the second clip used by the clipboard smoke test");
                 }
 
                 check (commands.invokeDirectly (AppController::undo, false) && arrange.getContent().tracks.size() == 1, "undo Add Track");
@@ -332,6 +586,10 @@ private:
                 check (commands.invokeDirectly (AppController::addInstrumentTrackCommand, false)
                          && arrange.getContent().tracks.size() == 1 && arrange.getContent().tracks[0].instrument, "Add Instrument Track (Ctrl+Shift+T)");
                 const auto track = arrange.getContent().tracks.at (0).trackId;
+                check (controller->setInstrument (track, engine::InstrumentPreset::bass).wasOk()
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Bass", "switch the instrument preset");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && arrange.getContent().tracks.at (0).instrumentPreset == "Piano", "undo the instrument preset");
                 arrange.onCreateMidiClip (track, 0.0);   // as a double-click in the first bar reports it
                 check (editSession->getMidiClips().size() == 1 && editSession->getMidiClips()[0].startSeconds < 0.001
                          && arrange.getContent().clips.size() == 1 && arrange.getContent().clips[0].midi, "create a one-bar MIDI clip");
@@ -340,7 +598,16 @@ private:
 
                 arrange.onOpenMidiClip (clip);
                 check (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose && pianoRoll.getContent().clipId == clip,
-                       "double-click opens the piano roll");
+                       "double-click opens the piano roll in the bottom panel");
+
+                auto& workspaces = view.getWorkspaces();
+                workspaces.setPanelHeight (360);
+                check (workspaces.getRememberedPanelHeight() == 360, "bottom panel height is remembered");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && workspaces.getCurrentWorkspace() == Workspace::mix, "X opens the mixer from the piano roll");
+                check (commands.invokeDirectly (AppController::showMix, false)
+                         && ! workspaces.isBottomPanelVisible(), "X closes the mixer");
+                workspaces.showPianoRoll();
 
                 pianoRoll.onAddNote (clip, { 60, 0.0, 1.0, 100 });
                 pianoRoll.onAddNote (clip, { 64, 1.0, 1.0, 100 });
@@ -410,11 +677,38 @@ private:
                 pianoRoll.onPreviewNote (60, 100);   // no audio device here: must simply not fail
                 pianoRoll.onStopPreview();
 
+                const std::vector<PianoRollNote> notesToMove { { 62, 0.5, 1.0, 100 }, { 64, 1.0, 1.0, 100 } };
+                const std::vector<PianoRollNote> movedNotes { { 62, 0.75, 1.0, 100 }, { 64, 1.25, 1.0, 100 } };
+                pianoRoll.setSelectedNotes (notesToMove);
+                const auto beforeMultiMove = document->getCommandBus().getNumUndoSteps();
+                pianoRoll.onChangeNotes (clip, notesToMove, movedNotes);
+                check (pianoRoll.getContent().notes.at (0).startBeat == 0.75
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.25
+                         && document->getCommandBus().getNumUndoSteps() == beforeMultiMove + 1,
+                       "move two selected notes in one command");
+                check (commands.invokeDirectly (AppController::undo, false)
+                         && pianoRoll.getContent().notes.at (0).startBeat == 0.5
+                         && pianoRoll.getContent().notes.at (1).startBeat == 1.0,
+                       "undo the two-note move");
+
+                pianoRoll.setSelectedNotes (notesToMove);
+                check (commands.invokeDirectly (AppController::copySelectionCommand, false), "copy selected notes");
+                editSession->setPositionSeconds (1.5);   // beat 3 within the MIDI clip
+                check (commands.invokeDirectly (AppController::pasteClipboardCommand, false)
+                         && pianoRoll.getContent().notes.size() == 5
+                         && pianoRoll.getContent().notes.at (3).startBeat == 3.0
+                         && pianoRoll.getContent().notes.at (4).startBeat == 3.5,
+                       "paste two notes at the playhead in one command");
+                check (commands.invokeDirectly (AppController::undo, false) && pianoRoll.getContent().notes.size() == 3,
+                       "undo the two-note paste");
+
                 pianoRoll.setSelectedNotes ({ { 64, 1.0, 1.0, 100 } });
                 check (commands.invokeDirectly (AppController::deleteClipCommand, false) && pianoRoll.getContent().notes.size() == 2
                          && arrange.getContent().clips.size() == 1, "Delete in Compose deletes the selected note, not the clip");
 
+                view.getWorkspaces().finishSliding();
                 const auto image = pianoRoll.createComponentSnapshot (pianoRoll.getLocalBounds());
+                saveShot ("-pianoroll-panel");
                 check (image.isValid() && pianoRoll.getWidth() > 300, "piano roll painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
                 {
@@ -438,6 +732,25 @@ private:
                            "import MIDI as a new instrument track");
                     check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
                            "undo Import MIDI in one step");
+
+                    const auto drumMidiFile = getSmokeTestFolder().getChildFile ("drums-channel-10.mid");
+                    juce::MidiFile drumMidi;
+                    drumMidi.setTicksPerQuarterNote (960);
+                    juce::MidiMessageSequence drumSequence;
+                    drumSequence.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 110), 0.0);
+                    drumSequence.addEvent (juce::MidiMessage::noteOff (10, 36), 240.0);
+                    drumSequence.addEvent (juce::MidiMessage::endOfTrack(), 960.0);
+                    drumMidi.addTrack (drumSequence);
+                    {
+                        juce::FileOutputStream out (drumMidiFile);
+                        check (out.openedOk() && drumMidi.writeTo (out, 0), "write channel 10 MIDI fixture");
+                    }
+                    check (controller->importMidiFile (drumMidiFile).wasOk()
+                             && editSession->getAudioTracks().size() == 2
+                             && editSession->getAudioTracks()[1].instrumentPreset == "Drum Kit",
+                           "MIDI channel 10 imports as Drum Kit");
+                    check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 1,
+                           "undo channel 10 MIDI import in one step");
 
                     // The same file dropped onto Arrange below the tracks, as the OS delivers a drop.
                     const juce::StringArray dropped { midiFile.getFullPathName() };
@@ -563,7 +876,9 @@ private:
                          && mix.getContent().strips[0].effects[1].effectId == reverbId, "undo brings the reverb back");
                 mix.selectEffect (track, reverbId);
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
+                saveShot ("-mixer-panel");
                 check (image.isValid() && mix.getWidth() > 300, "mixer painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
                 {
@@ -764,6 +1079,7 @@ private:
                          && mix.getContent().strips.at (0).effects[0].effectId == fxId, "undo brings the plug-in back");
                 mix.selectEffect (track, fxId);
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
                 check (image.isValid(), "plug-in panel painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
@@ -814,6 +1130,7 @@ private:
                 check (commands.invokeDirectly (AppController::redo, false) && editSession->getTrackOutput (track) == busId
                          && mix.getOutputBox (track)->getSelectedId() == 2, "redo: into the bus again");
 
+                view.getWorkspaces().finishSliding();
                 const auto image = mix.createComponentSnapshot (mix.getLocalBounds());
                 check (image.isValid(), "bus painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
@@ -886,6 +1203,16 @@ private:
                        "undo the trim: the result is valid again");
                 check (controller->analyseAllClips() == 0, "Analyse All skips clips already analysed");
 
+                {
+                    auto& strip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+                    controller->setDrummerEnabled (true);
+                    check (controller->isDrummerEnabled(), "The drummer can be switched on");
+                    check (! controller->setDrummerSource (true) && strip.getStatusText().isNotEmpty(),
+                           "Without an external brain the drummer stays with the fake one");
+                    controller->setDrummerEnabled (false);
+                    check (! controller->isDrummerEnabled(), "The drummer can be switched off");
+                }
+
                 const auto image = view.getWorkspaces().getAIStudio().createComponentSnapshot (view.getWorkspaces().getAIStudio().getLocalBounds());
                 check (image.isValid(), "AI Studio painted");
                 if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
@@ -923,23 +1250,20 @@ private:
                 check (commands.invokeDirectly (AppController::showAIStudio, false)
                          && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio, "AI Studio shown");
 
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么录音？")).wasOk()
+                         && panel.getMessage().contains (juce::String::fromUTF8 ("回答")) && ! panel.hasPreview()
+                         && editSession->getNumAudioTracks() == 0, "assistant answers a help question without changing the project");
+                check (controller->addTrack().wasOk() && editSession->getNumAudioTracks() == 1, "prepare a track for the help action");
+                check (controller->previewAiRequest (juce::String::fromUTF8 ("怎么混音？")).wasOk(), "help answer offers an optional command");
+                panel.triggerSuggestedCommand();
+                check (panel.hasPreview() && editSession->getNumAudioTracks() == 1, "help answer command opens a preview only");
+                controller->cancelAiChange();
+                check (! panel.hasPreview() && editSession->getNumAudioTracks() == 1, "cancelled help action leaves project unchanged");
+                check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == 0, "remove the smoke test track");
                 panel.setRequestText (juce::String::fromUTF8 ("加两条乐器轨，然后把第二轨静音"));
                 check (controller->previewAiRequest (panel.getRequestText()).wasOk() && panel.hasPreview()
                          && panel.getPreview().steps.size() == 3 && panel.getPreview().steps[2].checkedWhenRun
                          && editSession->getNumAudioTracks() == 0, "AI preview changes nothing");
-
-                if (auto shot = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_SCREENSHOT", {}); shot.isNotEmpty())
-                {
-                    const juce::File target (shot);
-                    const auto image = panel.createComponentSnapshot (panel.getLocalBounds());
-                    juce::FileOutputStream out (target.getSiblingFile (target.getFileNameWithoutExtension() + "-ai.png"));
-                    if (out.openedOk())
-                    {
-                        out.setPosition (0);
-                        out.truncate();
-                        juce::PNGImageFormat().writeImageToStream (image, out);
-                    }
-                }
 
                 check (controller->applyAiChange().wasOk() && editSession->getNumAudioTracks() == 2
                          && editSession->getAudioTracks()[1].muted && editSession->getAudioTracks()[1].instrument
@@ -970,21 +1294,18 @@ private:
                 // M6e: cloud model. What the rules don't know goes to the cloud (here an
                 // address where nothing listens: nothing leaves this machine); Cancel stops
                 // it; the monthly limit is kept. The user's settings file is not touched.
-                if (! controller->isLocalModelAvailable())
-                {
-                    controller->cloudUrl = "http://127.0.0.1:9/v1/messages";
-                    controller->setCloudSettings (true, "smoke-test-key", 1);
-                    check (panel.isCloudEnabled() && panel.getCloudStatus().contains ("0 of 1"), "cloud model switched on");
-                    check (controller->previewAiRequest ("write me a song").wasOk() && panel.isThinking()
-                             && controller->getCloudUsage().requests == 1, "rules hand an unknown request to the cloud model");
-                    controller->cancelAiChange();
-                    check (! panel.isThinking() && ! panel.hasPreview(), "Cancel stops the cloud request");
-                    check (controller->previewAiRequest ("write me a song").failed() && ! panel.isThinking()
-                             && panel.getMessage().contains ("limit") && controller->getCloudUsage().requests == 1,
-                           "the monthly cloud limit is kept");
-                    controller->setCloudSettings (false, {}, 1);
-                    check (! panel.isCloudEnabled() && controller->previewAiRequest ("write me a song").failed(), "cloud model off");
-                }
+                controller->cloudUrl = "http://127.0.0.1:9/v1/messages";
+                controller->setCloudSettings (true, "smoke-test-key", 1);
+                check (panel.isCloudEnabled() && panel.getCloudStatus().contains ("0 of 1"), "cloud model switched on");
+                check (controller->previewAiRequest ("write me a song").wasOk() && panel.isThinking()
+                         && controller->getCloudUsage().requests == 1, "rules hand an unknown request to the cloud model");
+                controller->cancelAiChange();
+                check (! panel.isThinking() && ! panel.hasPreview(), "Cancel stops the cloud request");
+                check (controller->previewAiRequest ("write me a song").failed() && ! panel.isThinking()
+                         && panel.getMessage().contains ("limit") && controller->getCloudUsage().requests == 1,
+                       "the monthly cloud limit is kept");
+                controller->setCloudSettings (false, {}, 1);
+                check (! panel.isCloudEnabled() && controller->previewAiRequest ("write me a song").failed(), "cloud model off");
 
                 // M6c: MCP. A client's change shows up in the panel and waits for Apply;
                 // Cancel answers the client with "not applied".
@@ -1000,12 +1321,193 @@ private:
                               { "params", { { "protocolVersion", "2025-06-18" }, { "clientInfo", { { "name", "Smoke Client" } } } } } }, collect);
                 mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 2 }, { "method", "tools/call" },
                               { "params", { { "name", "set_tempo" }, { "arguments", { { "bpm", 133 } } } } } }, collect);
+                {
+                    // The user makes a planet, puts an AI on it and names it; the app that
+                    // connected by itself has one too. Connected ones are on the start screen.
+                    controller->refreshAgents();
+                    auto& studio = view.getWorkspaces().getAIStudio();
+                    const auto find = [] (const auto& planets, const juce::String& ai) -> const AgentInfo*
+                    {
+                        for (const auto& p : planets)
+                            if (p->getInfo().ai == ai && ! p->getBounds().isEmpty())
+                                return &p->getInfo();
+                        return nullptr;
+                    };
+                    const auto* client = find (studio.getSky().getPlanets(), "app:Smoke Client");
+                    check (client != nullptr && client->connected && find (home.getPlanets(), "app:Smoke Client") != nullptr,
+                           "a connected AI app is a planet on both pages");
+
+                    view.showAssistantPopup (false);
+                    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+                    view.getWorkspaces().finishSliding();   // the mixer is closed
+                    studio.getSky().onCreate();
+                    check (panel.isVisible() && panel.getShownPlanet().ai.isEmpty(), "a new planet is empty and opens");
+                    panel.chooseAi ("app:Smoke Client");
+                    panel.enterName (juce::String::fromUTF8 ("小夜"));
+                    client = find (home.getPlanets(), "app:Smoke Client");
+                    check (client != nullptr && client->name == juce::String::fromUTF8 ("小夜") && home.getPlanets().size() >= 1,
+                           "the AI moved to the new planet, and the start screen shows its name");
+                    saveShot ("-ai-settings");
+
+                    const char* others[] { "cloud", "apps" };
+                    for (const auto* ai : others)
+                    {
+                        studio.getSky().onCreate();
+                        panel.chooseAi (ai);
+                        check (panel.getShownPlanet().ai == ai, "an AI is put on a planet");
+                        check (find (home.getPlanets(), ai) == nullptr, "an AI that is not connected is not on the start screen");
+                    }
+                    studio.pickAgent ({});
+                    check (! panel.isVisible(), "no planet picked: no settings");
+                    saveShot ("-ai");
+                    view.showHomeScreen (true);
+                    saveShot ("-home-agents");
+                    view.showHomeScreen (false);
+                    view.showAssistantPopup (true);
+                }
                 check (mcpReplies.size() == 1 && panel.hasPreview() && panel.getPreview().summary.contains ("Smoke Client")
-                         && view.getWorkspaces().getCurrentWorkspace() == Workspace::aiStudio
+                         && view.getAssistantPopup().isOfferingChange() && view.getAssistantPopup().isVisible()
                          && ! juce::exactlyEqual (document->getSettings().tempoBpm, 133.0), "MCP change waits in the panel");
                 check (controller->applyAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 133.0)
                          && mcpReplies.size() == 2 && mcpReplies[1]["result"]["isError"] == false, "MCP change applied after Apply");
                 check (controller->undoAiChange().wasOk() && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "undo MCP change");
+
+                {
+                    // A hand (made up, no camera) works the window: it touches a planet,
+                    // presses a button and pulls a fader.
+                    auto& control = view.getHandControl();
+                    auto& studio = view.getWorkspaces().getAIStudio();
+                    view.showAssistantPopup (false);
+                    view.showHomeScreen (true);
+                    double seconds = 1.0;
+                    juce::Point<float> shown (0.5f, 0.5f);   // where the hand is in the picture
+                    const auto showHand = [&] (hand::SampleShape shape)
+                    {
+                        const std::array poses { hand::samplePose (shape, shown.x, shown.y, seconds) };
+                        control.posesArrived (poses);
+                        seconds += 1.0 / 30.0;
+                    };
+                    // As a person does it: move until the pointer is there.
+                    const auto handAt = [&] (hand::SampleShape shape, juce::Point<float> at, int frames)
+                    {
+                        const juce::Point<float> goal (at.x / (float) view.getWidth(), at.y / (float) view.getHeight());
+                        for (int i = 0; i < frames; ++i)
+                        {
+                            showHand (shape);
+                            const auto& s = control.getState();
+                            if (s.visible)
+                                shown += (goal - juce::Point<float> (s.x, s.y)) * 0.25f;
+                        }
+                    };
+                    const auto holdHand = [&] (hand::SampleShape shape, int frames) { for (int i = 0; i < frames; ++i) showHand (shape); };
+                    const auto centreOf = [&view] (juce::Component& c) { return view.getLocalPoint (&c, c.getLocalBounds().toFloat().getCentre()); };
+                    const auto clickOn = [&] (juce::Point<float> at)
+                    {
+                        handAt (hand::SampleShape::open, at, 120);
+                        holdHand (hand::SampleShape::pinch, 6);
+                        holdHand (hand::SampleShape::open, 5);
+                    };
+
+                    clickOn (centreOf (home.getResumeButton()));
+                    check (view.isHomeScreenVisible(), "a hand does nothing while hand control is off");
+                    control.setEnabled (true);
+
+#if AURORA_HAND_VISION
+                    {
+                        // The models and their library load and run here; a plain picture holds no hand.
+                        juce::String why;
+                        const auto finder = HandWatcher::createDetector (why);
+                        check (finder != nullptr, "hand models load: " + why);
+                        juce::Image plain (juce::Image::RGB, 640, 480, true, juce::SoftwareImageType());
+                        plain.clear (plain.getBounds(), juce::Colours::grey);
+                        bool any = false;
+                        for (int i = 0; finder != nullptr && i < 5; ++i)
+                            any = any || HandWatcher::look (*finder, plain, 1.0 + i)[0].visible;
+                        check (! any, "no hand in a plain picture");
+                    }
+#endif
+
+                    {
+                        juce::Point<float> origin;
+                        const auto before = juce::Time::getMillisecondCounterHiRes();
+                        for (int i = 0; i < 10; ++i)
+                            (void) BubbleHand::render (hand::samplePose (hand::SampleShape::open, 0.5f, 0.5f, 1.0 + i), 55.0f, { 0.0f, 400.0f }, origin);
+                        const auto each = (juce::Time::getMillisecondCounterHiRes() - before) / 10.0;
+                        check (each < 60.0, "drawing a hand takes " + juce::String (each, 1) + " ms");
+                    }
+                    handAt (hand::SampleShape::open, centreOf (home.getOrb()), 120);
+                    saveShot ("-hand-home");
+                    clickOn (centreOf (*home.getPlanets().front()).translated (0.0f, -20.0f));
+                    check (! view.isHomeScreenVisible() && panel.isVisible(), "the hand touches a planet and it opens");
+
+                    auto& fader = view.getTransportBar().getMasterVolumeSlider();
+                    const auto volume = editSession->getMasterVolumeDb();
+                    const auto undoSteps = document->getCommandBus().getNumUndoSteps();
+                    const auto thumb = view.getLocalPoint (&fader, juce::Point<float> ((float) fader.getPositionOfValue (volume), (float) fader.getHeight() * 0.5f));
+                    handAt (hand::SampleShape::open, thumb, 120);
+                    holdHand (hand::SampleShape::fist, 14);
+                    handAt (hand::SampleShape::fist, thumb.translated (-80.0f, 0.0f), 80);
+                    saveShot ("-hand-drag");
+                    holdHand (hand::SampleShape::open, 5);
+                    check (editSession->getMasterVolumeDb() < volume - 3.0f
+                             && document->getCommandBus().getNumUndoSteps() == undoSteps + 1, "the hand pulls the fader; one undo step");
+                    check (commands.invokeDirectly (AppController::undo, false)
+                             && std::abs (editSession->getMasterVolumeDb() - volume) < 0.01f, "undo the hand's fader");
+
+                    clickOn (centreOf (view.getTransportBar().getHomeButton()));
+                    check (view.isHomeScreenVisible(), "the hand presses the Home button");
+
+                    {
+                        // The light instrument: two hands play, the mouse and the hand reach its buttons.
+                        auto& page = view.getLightView();
+                        clickOn (view.getLocalPoint (&home, home.getLightButton().getBounds().toFloat().getCentre()));
+                        check (page.isOpen(), "the hand opens the light instrument");
+                        check (view.getLightInstrument().isOpen(), "the instrument may sound");
+                        check (page.getPlanets().size() == home.getPlanets().size() && ! page.getPlanets().empty(),
+                               "the improvisation studio has the same planets as the start screen");
+                        check (! view.getLightInstrument().getShown().playing, "no accompaniment until the user asks");
+                        {
+                            const auto before = mcpReplies.size();
+                            mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 70 }, { "method", "tools/call" },
+                                          { "params", { { "name", "studio_talk" }, { "arguments", { { "wait_seconds", 30 } } } } } }, collect);
+                            check (mcpReplies.size() == before, "an AI waits in the studio");
+                            check (page.onSay (juce::String::fromUTF8 ("大家好，今天弹什么？")) && mcpReplies.size() == before + 1
+                                     && mcpReplies.back().dump().find ("from_user") != std::string::npos, "it hears the user at once");
+                            mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 71 }, { "method", "tools/call" },
+                                          { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
+                            check (page.getConversation().contains ("E minor, 90 BPM?") && page.getConversation().contains (juce::String::fromUTF8 ("小夜")),
+                                   "the user sees what it says, under the name of its planet");
+                            mcpReplies.resize (before);   // the checks after this count the answers about changes
+                        }
+                        const auto sing = [&] (float left, float right)
+                        {
+                            const std::array both { hand::samplePose (hand::SampleShape::open, 0.3f, left, seconds),
+                                                    hand::samplePose (hand::SampleShape::open, 0.75f, right, seconds) };
+                            control.posesArrived (both);
+                            page.refresh();
+                            seconds += 1.0 / 30.0;
+                        };
+                        control.setEnabled (false);
+                        control.setEnabled (true);
+                        for (int i = 0; i < 40; ++i)
+                        {
+                            sing (0.5f + 0.25f * std::sin ((float) i * 0.15f), 0.45f);
+                            juce::Thread::sleep (8);
+                        }
+                        check (control.getState (0).visible && control.getState (1).visible && control.getBubble (1).isVisible(), "two hands play");
+                        saveShot ("-light");
+                        control.setEnabled (false);
+                        control.setEnabled (true);
+                        shown = { 0.5f, 0.5f };
+                        clickOn (view.getLocalPoint (&page, page.getCloseButton().getBounds().toFloat().getCentre()));
+                        check (! page.isOpen() && ! view.getLightInstrument().isOpen() && view.isHomeScreenVisible(), "the hand closes it again");
+                    }
+                    control.setEnabled (false);
+                    check (! control.getBubble().isVisible(), "hand control off: no hand");
+                    studio.pickAgent ({});
+                    view.showHomeScreen (false);
+                    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+                }
 
                 mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 3 }, { "method", "tools/call" },
                               { "params", { { "name", "add_track" }, { "arguments", agent::Json::object() } } } }, collect);
@@ -1161,14 +1663,23 @@ private:
                 check (controller->toggleRecording().wasOk(), "record again");
                 feed (0.5);
                 check (commands.invokeDirectly (AppController::saveProject, false) && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 2 && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
+                         && ! document->hasUnsavedChanges(), "save while recording keeps the take");
+                const auto savedRecordingClips = editSession->getAudioClips();
+                const auto savedRecordingTrack = savedRecordingClips.empty() ? engine::TrackId {} : savedRecordingClips.front().trackId;
 
                 // Ctrl+Z while recording: the take is added first, then that Undo removes it.
                 check (controller->toggleRecording().wasOk(), "record before Undo");
                 feed (0.5);
                 check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 2 && document->getCommandBus().canRedo(), "undo while recording removes the new take");
-                check (commands.invokeDirectly (AppController::redo, false) && editSession->getNumAudioTracks() == 3, "redo the take");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 2
+                         && document->getCommandBus().canRedo(), "undo while recording removes the new take");
+                const auto redoResult = commands.invokeDirectly (AppController::redo, false);
+                const auto redoneTakeClips = editSession->getAudioClips();
+                check (redoResult && editSession->getNumAudioTracks() == 1 && redoneTakeClips.size() == 3
+                         && std::all_of (redoneTakeClips.begin(), redoneTakeClips.end(),
+                                         [savedRecordingTrack] (const auto& clip) { return clip.trackId == savedRecordingTrack; }),
+                       "redo the take");
 
                 // An AI change, then a recording: "Undo AI change" and Apply wait until it stops.
                 {
@@ -1182,7 +1693,8 @@ private:
                     check (controller->previewAiRequest ("set the tempo to 90").wasOk() && controller->applyAiChange().failed()
                              && controller->isRecording() && juce::exactlyEqual (document->getSettings().tempoBpm, 100.0), "AI Apply refused while recording");
                     check (commands.invokeDirectly (AppController::undo, false) && ! controller->isRecording()
-                             && editSession->getNumAudioTracks() == 3, "undo stops the recording and removes its take");
+                             && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 3,
+                           "undo stops the recording and removes its take");
                     check (panel.isUndoEnabled() && controller->undoAiChange().wasOk()
                              && juce::exactlyEqual (document->getSettings().tempoBpm, 120.0), "Undo AI change after the recording");
                 }
@@ -1193,13 +1705,15 @@ private:
                 check (controller->toggleRecording().wasOk(), "record before quit");
                 feed (0.5);
                 check (controller->needsDiscardConfirmation() && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 4, "quit while recording stops, keeps the take and asks to save");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 4,
+                       "quit while recording stops, keeps the take and asks to save");
 
                 // Open while recording (after the user chose not to save): recording stops, the project opens.
                 check (controller->toggleRecording().wasOk(), "record before Open");
                 feed (0.5);
                 check (controller->openProjectFolder (recProject).wasOk() && ! controller->isRecording()
-                         && editSession->getNumAudioTracks() == 3 && ! document->hasUnsavedChanges(), "Open while recording stops and opens the saved project");
+                         && editSession->getNumAudioTracks() == 1 && editSession->getAudioClips().size() == 3
+                         && ! document->hasUnsavedChanges(), "Open while recording stops and opens the saved project");
 
                 // New while recording (after the user chose not to save): recording stops, the project is empty.
                 check (controller->toggleRecording().wasOk(), "record before New");
@@ -1207,6 +1721,103 @@ private:
                 controller->startNewProject();
                 check (! controller->isRecording() && editSession->getNumAudioTracks() == 0
                          && ! view.getTransportBar().isShowingRecording(), "New while recording stops and empties the project");
+
+                // Selection callback smoke: choose rows through ArrangeView's
+                // lane mouse handler, then record across four persistent tracks.
+                writeSmokeLogLine ("record-selection: add four tracks");
+                for (int i = 0; i < 4; ++i)
+                {
+                    writeSmokeLogLine ("record-selection: add track " + juce::String (i + 1));
+                    check (controller->addTrack().wasOk(), "add track for UI recording selection");
+                }
+                auto& arrange = view.getWorkspaces().getArrangeView();
+                auto& lanes = arrange.getLaneComponentForTesting();
+                auto selectRow = [&] (int row)
+                {
+                    writeSmokeLogLine ("record-selection: select row " + juce::String (row) + " before mouseDown");
+                    int y = 0;
+                    while (y < lanes.getHeight() && arrange.trackIndexAtLaneY (y) != row) ++y;
+                    if (y >= lanes.getHeight()) return false;
+                    auto source = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    juce::MouseEvent event (source, { 12.0f, (float) y }, {}, juce::MouseInputSource::defaultPressure,
+                                             juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                             juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY,
+                                             &lanes, &lanes, now, { 12.0f, (float) y }, now, 1, false);
+                    lanes.mouseDown (event);
+                    lanes.mouseUp (event);
+                    return true;
+                };
+                auto armedOnlySelected = [&]
+                {
+                    const auto tracksNow = editSession->getAudioTracks();
+                    const auto selected = arrange.getSelectedTrackId();
+                    const auto visiblyArmed = arrange.getVisuallyArmedTrackId();
+                    return arrange.getNumVisuallyArmedTracks() == 1 && visiblyArmed == selected
+                        && std::any_of (tracksNow.begin(), tracksNow.end(), [visiblyArmed] (const auto& t)
+                           { return t.trackId == visiblyArmed; });
+                };
+                auto failTakeState = [&]
+                {
+                    const auto tracksNow = editSession->getAudioTracks();
+                    const auto clipsNow = editSession->getAudioClips();
+                    juce::String message = "record selection state: tracks=" + juce::String ((int) tracksNow.size())
+                                         + " clips=" + juce::String ((int) clipsNow.size());
+                    for (const auto& c : clipsNow)
+                        message += " [track=" + juce::String ((juce::int64) c.trackId) + " start="
+                                 + juce::String (c.startSeconds, 3) + "]";
+                    std::cerr << message.toStdString() << std::endl;
+                };
+                writeSmokeLogLine ("record-selection: inspect created tracks");
+                const auto fourTracks = editSession->getAudioTracks();
+                check (fourTracks.size() == 4, "four tracks exist for UI selection test");
+                auto recordUiTake = [&] (int row, double start)
+                {
+                    writeSmokeLogLine ("record-selection: mouseDown selection");
+                    const auto selected = selectRow (row);
+                    writeSmokeLogLine ("record-selection: set position after selection");
+                    editSession->setPositionSeconds (start);
+                    const auto positionMatches = std::abs (editSession->getPositionSeconds() - start) < 0.01;
+                    writeSmokeLogLine ("record-selection: inspect arm state");
+                    const auto armed = armedOnlySelected();
+                    writeSmokeLogLine ("record-selection: start recording");
+                    const auto began = selected && armed && positionMatches && controller->toggleRecording().wasOk();
+                    if (began) { writeSmokeLogLine ("record-selection: feed audio"); feed (0.25); }
+                    writeSmokeLogLine ("record-selection: stop recording");
+                    const auto ended = began && controller->toggleRecording().wasOk();
+                    writeSmokeLogLine ("record-selection: verify take");
+                    if (! ended) failTakeState();
+                    check (selected && armed && ended, "UI selected target is uniquely armed before recording");
+                    check (positionMatches, "UI recording starts at the requested position");
+                    return ended;
+                };
+                writeSmokeLogLine ("record-selection: take 1 on row 1");
+                recordUiTake (1, 0.0);
+                writeSmokeLogLine ("record-selection: inspect first take");
+                const auto firstUiTake = editSession->getAudioClips();
+                const auto originalFirstUiTake = firstUiTake.empty() ? engine::AudioClipInfo{} : firstUiTake.front();
+                writeSmokeLogLine ("record-selection: take 2 on row 3");
+                recordUiTake (3, 1.0);
+                writeSmokeLogLine ("record-selection: append take on row 1");
+                recordUiTake (1, originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds);
+                writeSmokeLogLine ("record-selection: inspect final takes");
+                const auto finalUiTakes = editSession->getAudioClips();
+                const auto secondTrackId = fourTracks.size() > 1 ? fourTracks[1].trackId : juce::uint64{};
+                const auto fourthTrackId = fourTracks.size() > 3 ? fourTracks[3].trackId : juce::uint64{};
+                const auto firstOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
+                    { return secondTrackId != 0 && c.trackId == secondTrackId && std::abs (c.startSeconds - originalFirstUiTake.startSeconds) < 0.001; });
+                const auto onFourth = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [fourthTrackId] (const auto& c)
+                    { return fourthTrackId != 0 && c.trackId == fourthTrackId; });
+                const auto appendedOnSecond = std::find_if (finalUiTakes.begin(), finalUiTakes.end(), [&] (const auto& c)
+                    { return secondTrackId != 0 && c.trackId == secondTrackId && std::abs (c.startSeconds - (originalFirstUiTake.startSeconds + originalFirstUiTake.lengthSeconds)) < 0.02; });
+                const bool uiTakeChecks = editSession->getNumAudioTracks() == 4 && finalUiTakes.size() == 3
+                    && firstOnSecond != finalUiTakes.end() && onFourth != finalUiTakes.end() && appendedOnSecond != finalUiTakes.end()
+                    && std::abs (firstOnSecond->lengthSeconds - originalFirstUiTake.lengthSeconds) < 0.001;
+                if (! uiTakeChecks) failTakeState();
+                writeSmokeLogLine ("record-selection: check final take routing");
+                check (uiTakeChecks, "UI recording uses selected tracks and appends without moving old takes");
+                writeSmokeLogLine ("record-selection: start new project");
+                controller->startNewProject();
             }
             controller->startNewProject();
 
@@ -1215,6 +1826,22 @@ private:
             check (commands.invokeDirectly (AppController::undo, false), "invoke undo");
             check (document->getSettings() == project::ProjectSettings {} && ! document->hasUnsavedChanges(), "undo restores tempo");
 
+            }
+            catch (const std::exception& e)
+            {
+                const auto failure = juce::String ("AURORA smoke test: FAIL exception: ") + e.what()
+                    + " [last step: " + smokeLastStep + "]";
+                writeSmokeLogLine (failure);
+                failures.add (failure);
+            }
+            catch (...)
+            {
+                const auto failure = juce::String ("AURORA smoke test: FAIL unknown exception [last step: ")
+                    + smokeLastStep + "]";
+                writeSmokeLogLine (failure);
+                failures.add (failure);
+            }
+
             juce::String report;
             for (auto& f : failures)
                 report << "AURORA smoke test: FAILED " << f << "\n";
@@ -1222,8 +1849,7 @@ private:
             juce::Logger::writeToLog (report);
 
             // A Windows GUI app has no console: CI reads the result from this file.
-            if (const auto logPath = juce::SystemStats::getEnvironmentVariable ("AURORA_SMOKE_LOG", {}); logPath.isNotEmpty())
-                (void) juce::File (logPath).replaceWithText (report + "\n");
+            writeSmokeLogLine (report);
             setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
             quit();
         });
@@ -1237,6 +1863,7 @@ private:
     std::unique_ptr<AppController> controller;
     std::unique_ptr<SmokeTest> smokeTest;
     juce::File smokeTestFolder;
+    bool smokeMode = false;
     std::unique_ptr<project::Autosave> autosave;
     juce::InterProcessLock autosaveLock { "AURORA-autosave" };
 };

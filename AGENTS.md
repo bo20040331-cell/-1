@@ -281,6 +281,8 @@ build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/AURORA.exe --smo
 - CI proves that code builds and tests pass on a Windows runner. It does not prove that the UI looks or behaves right. Never write "verified on Windows" unless the developer did it on their machine.
 - macOS/iPadOS may only be described as "builds in CI" once a CI job does that. Never claim device testing.
 
+- Before saying something is done, try to break it and report what was tried, what is still wrong and what could not be tried. Run `scripts/check_aurora.py` for app changes and look at its pictures. Every bug found gets a check (docs/CHECKING.md).
+
 ## 15. Workflow: One Implementer, One Codex Review
 
 - Implementer: Claude Code. One branch and one PR per task. A task fits in 1–2 weeks of ~10 h/week.

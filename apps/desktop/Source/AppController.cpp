@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "AppController.h"
+#include "aurora/agent/AdapterAgent.h"
 
 #include "AudioSettingsDialog.h"
 
+#include "aurora/body/Drummer.h"
 #include "aurora/agent/CloudModelClient.h"
 #include "aurora/agent/DawTools.h"
+#include "aurora/agent/HelpKnowledge.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -23,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace aurora::desktop
@@ -69,13 +73,162 @@ namespace
     }
 
     constexpr int positionRefreshHz = 30;
+
+    /** The start screen and the orb: recent projects, hidden orb, less movement. */
+    juce::PropertiesFile::Options homeSettingsOptions()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Home";
+       #if JUCE_LINUX
+        o.folderName = ".config/AURORA";
+       #else
+        o.folderName = "AURORA";
+       #endif
+        o.filenameSuffix = "settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return o;
+    }
+
+    constexpr const char* recentProjectsKey = "recentProjects";
+    constexpr const char* orbHiddenKey = "orbHidden";
+    constexpr const char* reducedMotionKey = "reducedMotion";
+    constexpr int maxRecentProjects = 5;
 }
 
 //==============================================================================
-AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
-                              project::Autosave* autosaveSlot)
-    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot)
+/** Lets the brain hear the microphone and be heard. A second callback next to
+    the engine's own: JUCE hands it a scratch buffer to fill and adds that to the output. */
+struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
+    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l) : bridge (b), server (s), light (l) {}
+
+    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
+                                           int numSamples, const juce::AudioIODeviceCallbackContext&) override
+    {
+        const juce::ScopedNoDenormals noDenormals;
+        const auto rate = sampleRate.load (std::memory_order_relaxed);
+        const auto* input = numInputs > 0 ? inputs[0] : nullptr;
+        const bool listening = input != nullptr && server.isConnected();   // nobody else may hear the microphone
+
+        for (int done = 0; done < numSamples;)
+        {
+            const auto count = juce::jmin (numSamples - done, (int) body::AudioBridge::maxBlockSamples);
+            if (listening)
+                bridge.pushMicrophone (input + done, (std::size_t) count, streamPosition);
+
+            const auto position = clock.advance ((std::size_t) count, rate);
+            bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
+            drummer.render (preview.data(), (std::size_t) count, streamPosition, rate);
+            light.render (preview.data(), (std::size_t) count);
+            streamPosition += (std::uint64_t) count;
+
+            for (int channel = 0; channel < numOutputs; ++channel)
+                if (outputs[channel] != nullptr)
+                    juce::FloatVectorOperations::copy (outputs[channel] + done, preview.data(), count);   // replace, never add
+            done += count;
+        }
+    }
+
+    void audioDeviceAboutToStart (juce::AudioIODevice* device) override
+    {
+        if (device == nullptr)
+            return;
+        sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
+        drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
+        drummer.deviceRestarted();
+        light.prepare (device->getCurrentSampleRate());   // the audio is not running yet: this may allocate
+    }
+    void audioDeviceStopped() override {}
+
+    body::AudioBridge& bridge;
+    const body::BodyServer& server;
+    body::BeatClock clock;
+    body::Drummer drummer;
+    jam::LightInstrument& light;
+    std::uint64_t streamPosition = 0;   ///< audio thread; goes on counting when the device restarts
+    std::atomic<double> sampleRate { 48000.0 };
+    std::array<float, body::AudioBridge::maxBlockSamples> preview {};
+};
+
+struct AppController::BodyMicSender final : juce::Thread
+{
+    BodyMicSender (body::AudioBridge& b, body::BodyServer& s, BodyAudioCallback& c)
+        : juce::Thread ("AURORA BodyLink microphone"), bridge (b), server (s), callback (c) { startThread (Priority::high); }
+    ~BodyMicSender() override { stopThread (2000); }
+    void run() override
+    {
+        body::AudioBridge::AudioBlock block;
+        while (! threadShouldExit())
+        {
+            if (bridge.popMicrophone (block))
+            {
+                body::Microphone message;
+                message.position = block.position;
+                message.sampleRate = (std::uint32_t) callback.sampleRate.load (std::memory_order_relaxed);
+                message.samples.assign (block.samples.begin(), block.samples.begin() + block.count);
+                (void) server.sendMicrophone (message);
+            }
+            else wait (5);
+        }
+    }
+    body::AudioBridge& bridge;
+    body::BodyServer& server;
+    BodyAudioCallback& callback;
+};
+
+AppController::AppController (project::ProjectDocument& doc, engine::EditSession& editSession, MainComponent& mainView,
+                              project::Autosave* autosaveSlot, bool autoApprove)
+    : document (doc), session (editSession), view (mainView), autosave (autosaveSlot), playtestAutoApprove (autoApprove)
+{
+    audioBridge = std::make_unique<body::AudioBridge>();
+
+    body::BodyServer::Callbacks bodyCallbacks;   // these run on the connection thread
+    bodyCallbacks.scheduledNote = [this] (const body::ScheduledNote& note) { audioBridge->schedule (note); };
+    bodyCallbacks.cancelFuture = [this] (const body::CancelFuture&) { audioBridge->cancelFuture(); };
+    bodyCallbacks.state = [this] (const body::State& s) { bodyState.store (s.value, std::memory_order_relaxed); };
+    bodyCallbacks.beat = [this] (const body::Beat& b) { bodyAudio->drummer.beatReceived (b); };
+    bodyCallbacks.disconnected = [this]
+    {
+        bodyAudio->drummer.brainDisconnected();
+        audioBridge->disconnected();
+        bodyState.store (body::AiState::resting, std::memory_order_relaxed);
+    };
+    bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
+    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument());
+    session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
+    bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
+
+    view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
+
+    auto& home = view.getHomeScreen();
+    home.onNew = [this] { createNewProject(); };
+    home.onOpen = [this] { openProjectWithChooser(); };
+    home.onSettings = [this] { openAudioSettings(); };
+    home.onClaude = [this] { commandManager.invokeDirectly (letAiAct, true); };
+    home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
+    view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
+    view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
+    home.onAgent = [this] (const juce::String& id)
+    {
+        view.showHomeScreen (false);
+        view.getWorkspaces().showWorkspace (Workspace::aiStudio);
+        view.getWorkspaces().getAIStudio().pickAgent (id);
+    };
+    home.onResume = [this] { view.showHomeScreen (false); commandManager.commandStatusChanged(); };
+    home.onRecent = [this] (const juce::File& folder)
+    {
+        confirmDiscardChanges ([this, folder] { (void) openProjectFolder (folder); });
+    };
+    view.onOrbPreferencesChanged = [this]
+    {
+        if (! homeSettingsPersist)
+            return;
+        juce::PropertiesFile settings (homeSettingsOptions());
+        settings.setValue (orbHiddenKey, view.isOrbHidden());
+        settings.setValue (reducedMotionKey, view.isMotionReduced());
+        settings.saveIfNeeded();
+    };
+
     analyser = std::make_unique<ClipAnalyser> (analysisStore);
     analysisStore.onChange = [this] { refreshAnalysisPanel(); };
 
@@ -84,9 +237,16 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     analysisPanel.onAnalyseAll = [this] { (void) analyseAllClips(); };
     analysisPanel.onUseTempo = [this] (double bpm) { (void) useAnalysedTempo (bpm); };
 
+    auto& drummerStrip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+    drummerStrip.onEnabled = [this] (bool on) { setDrummerEnabled (on); };
+    drummerStrip.onSourceChosen = [this] (bool external) { (void) setDrummerSource (external); };
+
     auto& transport = view.getTransportBar();
-    transport.onPlayStopClicked = [this] { togglePlayStop(); };
+    transport.onHomeClicked = [this] { goHome(); };
+    transport.onPlayClicked = [this] { togglePlayPause(); };
+    transport.onStopClicked = [this] { stopTransport(); };
     transport.onRecordClicked = [this] { (void) toggleRecording(); };
+    transport.onMixerClicked = [this] { view.getWorkspaces().toggleMixer(); commandManager.commandStatusChanged(); };
     transport.onTempoEdited = [this] (const juce::String& text) { setTempoFromText (text); };
     transport.onMasterVolumeDragStarted = [this] { beginMasterVolumeDrag(); };
     transport.onMasterVolumeChanged = [this] (float db) { (void) setMasterVolume (db); };
@@ -95,8 +255,22 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     auto& arrange = view.getWorkspaces().getArrangeView();
     arrange.onAddTrack = [this] { (void) addTrack(); };
     arrange.onAddInstrumentTrack = [this] { (void) addInstrumentTrack(); };
+    arrange.onSetInstrument = [this] (juce::uint64 track, const juce::String& presetName)
+    {
+        if (const auto preset = engine::parseInstrumentPreset (presetName.toStdString()))
+            (void) setInstrument (track, *preset);
+    };
     arrange.onCreateMidiClip = [this] (juce::uint64 track, double seconds) { (void) createMidiClip (track, seconds); };
     arrange.onOpenMidiClip = [this] (juce::uint64 clip) { openMidiClip (clip); };
+    arrange.onClipClicked = [this] (juce::uint64 clip)
+    {
+        // The piano roll shows what is selected, so nobody edits another clip by mistake.
+        if (clip == openMidiClipId || ! session.findMidiClip (clip))
+            return;
+        openMidiClipId = clip;
+        view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
+    };
+    arrange.onTrackSelected = [this] (juce::uint64 track) { view.getWorkspaces().getMixView().setHighlightedTrack (track); };
 
     auto& pianoRoll = view.getWorkspaces().getPianoRoll();
     pianoRoll.onAddNote = [this] (juce::uint64 clip, PianoRollNote n) { (void) addNote (clip, n); };
@@ -153,7 +327,10 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     arrange.onDeleteTrack = [this] (juce::uint64 id) { (void) deleteTrack (id); };
     arrange.onSetMute = [this] (juce::uint64 id, bool on) { (void) setTrackMute (id, on); };
     arrange.onSetSolo = [this] (juce::uint64 id, bool on) { (void) setTrackSolo (id, on); };
+    // Track selection and the displayed record indicator are view state. Recording
+    // targets the selected track directly in toggleRecording(); do not mutate Edit here.
     arrange.onMoveClip = [this] (juce::uint64 clip, juce::uint64 track, double start) { (void) moveClip (clip, track, start); };
+    arrange.onMoveClips = [this] (std::vector<ClipMoveRequest> moves) { (void) moveClips (std::move (moves)); };
     arrange.onTrimClip = [this] (juce::uint64 clip, double start, double length) { (void) trimClip (clip, start, length); };
     arrange.onFilesDropped = [this] (const juce::StringArray& files, juce::uint64 track, double start) { (void) importFiles (files, track, start); };
     arrange.onPositionClicked = [this] (double seconds)
@@ -165,32 +342,75 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     };
 
     // M6b: the AI assistant in AI Studio. Its tools build the same commands as the UI.
-    if (auto r = agent::registerDawTools (aiTools, session, document); r.failed())
+    agent::ProjectActions projectActions;
+    projectActions.createNew = [this]
+    {
+        if (document.hasUnsavedChanges()) return core::Result::fail ("Cannot create a project while there are unsaved changes");
+        startNewProject(); return core::Result::ok();
+    };
+    projectActions.open = [this] (const std::filesystem::path& path)
+    {
+        if (document.hasUnsavedChanges()) return core::Result::fail ("Cannot open a project while there are unsaved changes");
+        return openProjectFolder (toFile (path));
+    };
+    projectActions.save = [this] (const std::optional<std::filesystem::path>& path)
+    {
+        finishPendingEdit();
+        const auto result = path ? document.saveAs (*path) : document.save();
+        if (result.wasOk()) updateRecordingFolder();
+        return result;
+    };
+    if (auto r = agent::registerDawTools (aiTools, session, document, std::move (projectActions)); r.failed())
         jassertfalse;   // a tool spec is broken: a programming error, caught by the tests
+    registerBodyTools();
     aiAgent = std::make_unique<agent::Agent> (aiTools, document.getCommandBus());
     mcpServer = std::make_unique<agent::McpServer> (*aiAgent, static_cast<agent::ApprovalHandler&> (*this), core::getBuildInfo().version.toString());
+    mcpServer->getRoom().onMessage = [this] (const agent::StudioRoom::Message& m)
+    {
+        view.getLightView().addMessage (juce::String::fromUTF8 ((m.byUser ? m.from : agent::McpServer::displayName (m.from)).c_str()), juce::String::fromUTF8 (m.text.c_str()), m.byUser);
+        mcpServer->answerListeners();
+        if (! m.byUser && mcpServer->getRoom().getRemaining() == 0)
+            view.showStatusMessage (juce::String::fromUTF8 ("AI 们聊很多了，先停一下：你说一句，他们就能继续"));
+    };
+    view.getLightView().onSay = [this] (const juce::String& text) 
+    {
+        if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
+            return false;
+        if (band != nullptr)
+            band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
+        return true;
+    };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
     {
         juce::MessageManager::callAsync (std::move (f));
     });
     mcpConnectionFile = agent::McpSocketServer::connectionFile();
+    feedbackFile = mcpConnectionFile.getSiblingFile ("Feedback.txt");
     {
         auto& panel = view.getWorkspaces().getAssistantPanel();
-        juce::StringArray lines;
-        for (bool chinese : { true, false })
+        // Deferred: the change refreshes the panel whose control is still busy with this click.
+        std::weak_ptr<bool> alive = aliveToken;
+        const auto later = [alive] (std::function<void()> f)
         {
-            juce::StringArray some;
-            for (const auto& e : agent::RuleBasedIntentParser::examples (chinese))
-                if (some.size() < 4)
-                    some.add (juce::String::fromUTF8 (e.c_str()));
-            lines.add ((chinese ? "Try:  " : "Or:  ") + some.joinIntoString ("   |   "));
-        }
-        panel.setExamples (lines);
+            juce::MessageManager::callAsync ([alive, f = std::move (f)] { if (! alive.expired()) f(); });
+        };
+        panel.onPlanetNamed = [this] (const juce::String& id, const juce::String& name)
+        {
+            if (const auto* p = planets.find (id); p != nullptr && p->name != name.trim())
+            {
+                planets.rename (id, name);
+                planetsChanged();
+            }
+        };
+        panel.onPlanetAiChosen = [this] (const juce::String& id, const juce::String& ai) { planets.putIn (id, ai); planetsChanged(); };
+        panel.onPlanetRemoved = [this, later] (const juce::String& id) { later ([this, id] { planets.remove (id); planetsChanged(); }); };
+        view.getWorkspaces().getAIStudio().getSky().onCreate = [this] { (void) createPlanet(); };
         panel.onPreview = [this] (const juce::String& text) { (void) previewAiRequest (text); };
         panel.onApply = [this] { (void) applyAiChange(); };
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
+        panel.onAutoApplyToggled = [this] (bool on) { setAiActsUnasked (on, true); };
         panel.onLocalModelButton = [this] { downloadOrCancelLocalModel(); };
         refreshLocalModelState();
         panel.onCloudChanged = [this] (bool enabled, const juce::String& key, int limit, const juce::String& model)
@@ -208,6 +428,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
 
     view.getWorkspaces().onWorkspaceChanged = [this] (Workspace w)
     {
+        view.getTransportBar().setMixerOpen (w == Workspace::mix);
         view.showStatusMessage (getWorkspaceName (w) + " workspace");
     };
 
@@ -271,6 +492,10 @@ private:
 AppController::~AppController()
 {
     *alive = false;
+   #if AURORA_HAND_VISION
+    handCamera.reset();
+   #endif
+    band.reset();         // ends the players it started
     pluginScan.reset();   // stops a running scan first
     analyser.reset();     // cancels a running analysis and joins its thread
     stopTimer();
@@ -280,6 +505,10 @@ AppController::~AppController()
     aiWorker.removeAllJobs (true, 60000);        // a model answer in progress stops at the next token
     if (mcpSocket != nullptr)
         mcpSocket->stop();   // no MCP message arrives after this
+    bodyMicSender.reset();
+    bodyServer->stop();
+    session.getEngineHost().getAudioDeviceManager().removeAudioCallback (bodyAudio.get());
+    bodyAudio.reset();
     mcpAnswer = nullptr;
     endMasterVolumeDrag();
     session.getEngineHost().getAudioDeviceManager().removeChangeListener (this);
@@ -304,7 +533,7 @@ void AppController::refreshViews()
     auto& transport = view.getTransportBar();
     transport.setTempoText (project::formatTempo (s.tempoBpm));
     transport.setTimeSignatureText (project::formatTimeSignature (s.timeSignature));
-    shownAsPlaying = session.isPlaying();
+    shownAsPlaying = session.isPlaying() && ! session.isRecording();
     transport.setPlaying (shownAsPlaying);
     shownAsRecording = session.isRecording();
     transport.setRecording (shownAsRecording);
@@ -313,6 +542,8 @@ void AppController::refreshViews()
 
     view.getWorkspaces().getArrangeView().setContent (makeTimelineContent());
     view.getWorkspaces().getArrangeView().setAutomationContent (makeAutomationContent());
+    if (! session.getAudioTracks().empty())
+        view.getHomeScreen().setCanResume (true);   // e.g. an AI wrote something while the start screen was open
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
     if (! masterDragOpen)
         view.getWorkspaces().getMixView().setContent (makeMixContent());   // during a drag the fader already shows the value
@@ -331,7 +562,8 @@ TimelineContent AppController::makeTimelineContent() const
 {
     TimelineContent content;
     for (const auto& t : session.getAudioTracks())
-        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.instrument });
+        content.tracks.push_back ({ t.trackId, juce::String::fromUTF8 (t.name.c_str()), t.muted, t.solo, t.recordArmed,
+                                    t.instrument, juce::String::fromUTF8 (t.instrumentPreset.c_str()) });
 
     for (const auto& c : session.getAudioClips())
         content.clips.push_back ({ c.clipId, c.trackIndex, juce::String::fromUTF8 (c.name.c_str()),
@@ -355,6 +587,8 @@ TimelineContent AppController::makeTimelineContent() const
     }
 
     const auto& s = document.getSettings();
+    for (const auto& c : agent::findProjectChords (session, s).chords)
+        content.chords.push_back ({ session.beatsToSeconds (c.startBeat), session.beatsToSeconds (c.endBeat), juce::String (c.name) });
     content.tempoBpm = s.tempoBpm;
     content.beatsPerBar = s.timeSignature.numerator;
     content.beatUnit = s.timeSignature.denominator;
@@ -375,6 +609,7 @@ PianoRollContent AppController::makePianoRollContent() const
     const auto tracks = session.getAudioTracks();
     const auto trackName = clip->trackIndex < (int) tracks.size() ? tracks[(size_t) clip->trackIndex].name : std::string();
     content.title = juce::String::fromUTF8 (trackName.c_str()) + " - " + juce::String::fromUTF8 (clip->name.c_str());
+    content.songStartBeat = clip->startBeat;
     content.contentStartBeat = clip->contentStartBeat;
     content.contentEndBeat = clip->contentEndBeat;
     for (const auto& n : clip->notes)
@@ -476,6 +711,7 @@ void AppController::declineMcpRequest (const std::string& reason)
 void AppController::showAiPreview (const juce::String& from)
 {
     AssistantPreview preview;
+    preview.from = from;
     preview.summary = (from.isNotEmpty() ? "[" + from + "]  " : juce::String())
                     + juce::String::fromUTF8 (aiPending.getPlan().summary.c_str());
     const auto lines = aiPending.describeSteps();
@@ -485,7 +721,7 @@ void AppController::showAiPreview (const juce::String& from)
 
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.showPreview (preview);
-    panel.showMessage ("Check the steps, then press Apply (or Cancel).", false);
+    panel.showMessage (juce::String::fromUTF8 ("先看看步骤，没问题再按「套用」。"), false);
 }
 
 core::Result AppController::previewAiRequest (const juce::String& request)
@@ -496,6 +732,23 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     panel.clearPreview();
 
     stopThinking();
+
+    if (agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question)
+    {
+        if (cloudSettings.isUsable())
+            return askCloudModel (request, "Answering a DAW question");
+        agent::HelpAnswer answer;
+        if (agent::HelpKnowledge::answer (request.toStdString(), answer))
+            panel.showAnswer (request, juce::String::fromUTF8 (answer.answer.c_str()), juce::String::fromUTF8 (answer.suggestedCommand.c_str()));
+        else
+        {
+            juce::StringArray available;
+            for (const auto& topic : agent::HelpKnowledge::topics())
+                available.add (juce::String::fromUTF8 (topic.c_str()));
+            panel.showAnswer (request, juce::String::fromUTF8 ("我暂时找不到相关说明。你可以问：") + available.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 ("。"));
+        }
+        return core::Result::ok();
+    }
 
     agent::Plan plan;
     bool notUnderstood = false;
@@ -533,7 +786,7 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 bool AppController::isLocalModelAvailable() const
 {
    #if AURORA_HAS_LOCAL_LLM
-    return agent::isLocalModelInstalled (agent::defaultLocalModel());
+    return localModelAllowed && (agent::findAssistantBrain().isValid() || agent::isLocalModelInstalled (agent::defaultLocalModel()));
    #else
     return false;
    #endif
@@ -565,7 +818,18 @@ void AppController::askLocalModel (const juce::String& request)
                                                : "The built-in rules don't know this one; asking the local model...", false);
 
     const auto text = request.toStdString();
-    const auto modelFile = agent::localModelFile (agent::defaultLocalModel());
+    // The project's own assistant first, else the general model.
+    const auto brain = agent::findAssistantBrain();
+    const auto modelFile = brain.isValid() ? brain.base : agent::localModelFile (agent::defaultLocalModel());
+    agent::LocalLlmPlanner::Options options;
+    if (brain.isValid())
+    {
+        options.contextTokens = 1536;
+        options.maxOutputTokens = 160;
+        options.adapterFile = std::filesystem::path (brain.adapter.getFullPathName().toWideCharPointer());
+        options.adapterPrompt = brain.systemPrompt;
+    }
+    const auto who = brain.isValid() ? brain.name : juce::String ("Local model");
     std::weak_ptr<bool> alive = aliveToken;
     auto* tools = &aiTools;
     auto* plannerSlot = &localPlanner;
@@ -582,7 +846,7 @@ void AppController::askLocalModel (const juce::String& request)
         if (*plannerSlot == nullptr)
         {
             std::unique_ptr<agent::LocalLlmPlanner> loaded;
-            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded);
+            result = agent::LocalLlmPlanner::load (std::filesystem::path (modelFile.getFullPathName().toWideCharPointer()), loaded, options);
             if (result.wasOk())
             {
                 *plannerSlot = std::shared_ptr<agent::LocalLlmPlanner> (std::move (loaded));
@@ -597,12 +861,12 @@ void AppController::askLocalModel (const juce::String& request)
         if (result.wasOk() && ! *cancelFlag)
             result = std::static_pointer_cast<agent::LocalLlmPlanner> (*plannerSlot)->makePlan (text, *tools, project, plan, cancelFlag.get());
 
-        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile]
+        juce::MessageManager::callAsync ([this, alive, serial, result, plan, text, loadFailed, modelFile, who, own = brain.isValid()]
         {
             if (alive.expired())
                 return;
 
-            if (loadFailed)
+            if (loadFailed && ! own)
             {
                 // A file that does not load is offered for download again.
                 agent::forgetLocalModel (modelFile);
@@ -622,19 +886,19 @@ void AppController::askLocalModel (const juce::String& request)
 
             if (r.failed())
             {
-                if (cloudSettings.isUsable())
+                if (! own && cloudSettings.isUsable())   // its own questions are for the user
                 {
                     (void) askCloudModel (juce::String::fromUTF8 (text.c_str()),
                                    "The local model could not (" + juce::String::fromUTF8 (r.getError().c_str()) + ")");
                     return;
                 }
 
-                p.showMessage ("Local model: " + juce::String::fromUTF8 (r.getError().c_str())
-                                   + (loadFailed ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
+                p.showMessage (who + ": " + juce::String::fromUTF8 (r.getError().c_str())
+                                   + (loadFailed && ! own ? juce::String (" Press Download to fetch the model again.") : juce::String()), true);
                 return;
             }
 
-            showAiPreview ("Local model");
+            showAiPreview (who);
         });
     });
    #else
@@ -652,6 +916,8 @@ void AppController::refreshLocalModelState()
 
     if (modelDownload != nullptr && modelDownload->isRunning())
         panel.setLocalModelState (modelDownloadStatus.isNotEmpty() ? modelDownloadStatus : juce::String ("Downloading the local model..."), "Cancel download");
+    else if (const auto brain = agent::findAssistantBrain(); brain.isValid())
+        panel.setLocalModelState (brain.name + juce::String::fromUTF8 ("：在这台电脑上，内建规则听不懂的时候由它来听。"), {});
     else if (isLocalModelInstalled (info))
         panel.setLocalModelState ("Local model ready (" + juce::String::fromUTF8 (info.name.c_str())
                                   + "): used, on this computer, when the built-in rules don't understand.", {});
@@ -712,8 +978,26 @@ void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange 
 
     const auto client = juce::String::fromUTF8 (clientName.c_str());
     showAiPreview (client);
-    view.getWorkspaces().showWorkspace (Workspace::aiStudio);
-    view.showStatusMessage (client + " proposes a change: check it in AI Studio and press Apply or Cancel");
+    if (aiActsUnasked && ! playtestAutoApprove && agent::mayRunUnasked (aiPending.getPlan(), aiTools))
+    {
+        // The same path as Apply; the status bar says what was done.
+        if (auto r = applyAiChange(); r.failed() && mcpAnswer)
+        {
+            aiPending = {};
+            view.getWorkspaces().getAssistantPanel().clearPreview();
+            declineMcpRequest (r.getError());   // e.g. recording: it must not wait for a press nobody was asked for
+        }
+    }
+    else if (playtestAutoApprove)
+    {
+        view.showStatusMessage (client + " proposes a change: applying automatically for playtest");
+        (void) applyAiChange();   // follows the same validation, stale-project and CommandBus path as Apply
+    }
+    else
+    {
+        view.showAssistantPopup (true);   // the question shows wherever the user is
+        view.showStatusMessage (client + " proposes a change: apply it or not, in the conversation");
+    }
 }
 
 void AppController::withdrawApproval (std::uint64_t ticket, const std::string& reason)
@@ -753,6 +1037,7 @@ core::Result AppController::applyAiChange()
     if (aiPending.isEmpty())   // the drag's refresh dropped a stale preview
         return core::Result::fail ("The project changed after the preview");
 
+    const auto plan = aiPending.getPlan();
     const auto report = aiAgent->approve (std::move (aiPending));
     aiPending = {};
     auto answer = std::exchange (mcpAnswer, nullptr);
@@ -764,14 +1049,36 @@ core::Result AppController::applyAiChange()
 
     if (! report.succeeded)
     {
-        const auto text = "Nothing was changed. " + juce::String::fromUTF8 (report.error.c_str());
+        const auto text = juce::String::fromUTF8 ("没有改动任何东西。") + juce::String::fromUTF8 (report.error.c_str());
         panel.showMessage (text, true);
         view.showStatusMessage (text, true);
         return core::Result::fail (report.error);
     }
 
-    const auto text = "Done: " + juce::String (report.stepsApplied) + (report.stepsApplied == 1 ? " step" : " steps")
-                    + ". Ctrl+Z or \"Undo AI change\" takes it all back.";
+    // Look again instead of believing it: does the project now say what was asked?
+    // (Only the last step: an earlier one may have been changed on purpose by it.)
+    if (agent::Json after; ! plan.steps.empty() && aiAgent->read ("get_project", agent::Json::object(), after).wasOk())
+    {
+        std::string found;
+        if (const auto r = agent::adapter::lookBack (plan.steps.back(), after, found); r.failed())
+        {
+            const auto text = juce::String::fromUTF8 ("改了，但回头一看不对：") + juce::String::fromUTF8 (r.getError().c_str())
+                            + juce::String::fromUTF8 ("。可以按 Ctrl+Z 撤销。");
+            panel.showMessage (text, true);
+            view.showStatusMessage (text, true);
+            return core::Result::ok();
+        }
+        if (! found.empty() && plan.steps.size() == 1)
+        {
+            panel.showMessage (juce::String::fromUTF8 ("改好了，我回头看过：") + juce::String::fromUTF8 (found.c_str())
+                                   + juce::String::fromUTF8 ("。不满意可以按 Ctrl+Z 撤销。"), false);
+            view.showStatusMessage (juce::String::fromUTF8 (report.undoDescription.c_str()));
+            return core::Result::ok();
+        }
+    }
+
+    const auto text = juce::String::fromUTF8 ("改好了，一共 ") + juce::String (report.stepsApplied)
+                    + juce::String::fromUTF8 (" 步。不满意可以按 Ctrl+Z 全部撤销。");
     panel.showMessage (text, false);
     view.showStatusMessage (juce::String::fromUTF8 (report.undoDescription.c_str()));
     return core::Result::ok();
@@ -785,7 +1092,7 @@ void AppController::cancelAiChange()
     declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
-    panel.showMessage (wasThinking ? "Stopped the local model. Nothing was changed." : "Cancelled. Nothing was changed.", false);
+    panel.showMessage (juce::String::fromUTF8 (wasThinking ? "停下了，没有改动任何东西。" : "好，先不改。"), false);
 }
 
 core::Result AppController::undoAiChange()
@@ -802,7 +1109,7 @@ core::Result AppController::undoAiChange()
     refreshViews();
 
     auto& panel = view.getWorkspaces().getAssistantPanel();
-    panel.showMessage (result.wasOk() ? juce::String ("The AI change was undone.")
+    panel.showMessage (result.wasOk() ? juce::String::fromUTF8 ("刚才的 AI 改动已经撤销。")
                                       : juce::String::fromUTF8 (result.getError().c_str()), result.failed());
     return result;
 }
@@ -840,7 +1147,11 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
     if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
         project = nullptr;
 
-    const auto systemPrompt = agent::llm::buildSystemPrompt (aiTools, project);
+    const bool helpQuestion = agent::HelpKnowledge::classify (request.toStdString()) == agent::AssistantIntent::question;
+    const auto systemPrompt = helpQuestion
+        ? std::string ("You are AURORA, a digital audio workstation assistant. Answer the user's DAW question clearly and concisely in the user's language. Explain steps, but never claim to have changed the project. Project summary (JSON; no audio or file paths): ")
+            + project.dump (-1, ' ', false, agent::Json::error_handler_t::replace)
+        : agent::llm::buildSystemPrompt (aiTools, project);
     const auto text = request.toStdString();
     const auto settings = cloudSettings;
     const auto url = cloudUrl;
@@ -858,7 +1169,7 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
         agent::cloud::CloudAnswer answer;
         const auto result = agent::cloud::askForPlan (settings, systemPrompt, text, cancelFlag.get(), answer, url);
 
-        juce::MessageManager::callAsync ([this, alive, serial, result, answer, text]
+        juce::MessageManager::callAsync ([this, alive, serial, result, answer, text, helpQuestion]
         {
             if (alive.expired())
                 return;
@@ -873,6 +1184,15 @@ core::Result AppController::askCloudModel (const juce::String& request, const ju
             aiThinkingCancel = nullptr;
             auto& p = view.getWorkspaces().getAssistantPanel();
             p.setThinking (false);
+
+            if (helpQuestion)
+            {
+                if (result.failed())
+                    p.showMessage ("Cloud model: " + juce::String::fromUTF8 (result.getError().c_str()), true);
+                else
+                    p.showAnswer (juce::String::fromUTF8 (text.c_str()), juce::String::fromUTF8 (answer.text.c_str()));
+                return;
+            }
 
             agent::Plan plan;
             auto r = result;
@@ -923,6 +1243,7 @@ void AppController::refreshCloudState()
     view.getWorkspaces().getAssistantPanel().setCloudState (cloudSettings.enabled, ! cloudSettings.apiKey.empty(),
                                                              cloudSettings.monthlyRequestLimit, status,
                                                              juce::String::fromUTF8 (cloudSettings.model.c_str()));
+    refreshAgents();
 }
 
 //==============================================================================
@@ -945,6 +1266,8 @@ namespace
     }
 
     constexpr const char* mcpEnabledKey = "mcpEnabled";
+    constexpr const char* aiActsKey = "mcpActsUnasked";
+    constexpr const char* planetsKey = "planets";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
@@ -982,6 +1305,7 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
     {
         declineMcpRequest ("The user turned MCP off");
         mcpSocket->stop();
+        mcpServer->forgetClients();
     }
 
     if (remember && result.wasOk())
@@ -999,11 +1323,170 @@ core::Result AppController::setMcpEnabled (bool enabled, bool remember)
     return result;
 }
 
+void AppController::setAiActsUnasked (bool on, bool remember)
+{
+    aiActsUnasked = on;
+    if (remember)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (aiActsKey, on);
+        settings.saveIfNeeded();
+    }
+    view.getWorkspaces().getAssistantPanel().setAutoApplyState (on);
+    refreshMcpState();
+    commandManager.commandStatusChanged();
+}
+
+void AppController::registerBodyTools()
+{
+    const auto add = [this] (std::string name, std::string description, std::vector<agent::ToolParameter> parameters,
+                             std::function<core::Result (const agent::Json&, std::string&)> act)
+    {
+        agent::Tool t;
+        t.spec.name = std::move (name);
+        t.spec.description = std::move (description);
+        t.spec.parameters = std::move (parameters);
+        t.spec.modifiesProject = false;
+        t.spec.requiresApproval = true;
+        t.act = std::move (act);
+        if (aiTools.add (std::move (t)).failed())
+            jassertfalse;
+    };
+    using Type = agent::ParameterType;
+
+    add ("transport", "Play or stop the project, or move the playhead.",
+         { { "action", Type::string, "play, stop, or locate (only move)", true, std::nullopt, std::nullopt, { "play", "stop", "locate" } },
+           { "beat", Type::number, "Move the playhead to this project beat first, 0 = the beginning", false, 0.0, 1000000.0, {} } },
+         [this] (const agent::Json& args, std::string& result)
+         {
+             if (session.isRecording())
+                 return core::Result::fail ("Recording: only the user stops a recording");
+             const auto action = args.at ("action").get<std::string>();
+             if (action == "locate" && ! args.contains ("beat"))
+                 return core::Result::fail ("locate needs a beat");
+             if (action == "stop" && session.isPlaying())
+                 togglePlayPause();
+             if (args.contains ("beat"))
+             {
+                 session.setPositionSeconds (session.beatsToSeconds (args.at ("beat").get<double>()));
+                 refreshPosition();
+             }
+             if (action == "play")
+             {
+                 view.showLightView (false);
+                 view.showHomeScreen (false);
+                 if (! session.isPlaying())
+                     togglePlayPause();
+             }
+             result = action == "play" ? "Playing" : action == "stop" ? "Stopped" : "Moved the playhead";
+             return core::Result::ok();
+         });
+
+    using Player = jam::Player;
+    std::vector<agent::ToolParameter> light {
+        { "open", Type::boolean, "Show the light instrument, or close it", false, std::nullopt, std::nullopt, {} },
+        { "band", Type::string, "start or stop the four players", false, std::nullopt, std::nullopt, { "start", "stop" } },
+        { "key", Type::string, "Tonic: C, C#, D, ... B", false, std::nullopt, std::nullopt, { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" } },
+        { "minor", Type::boolean, "Minor instead of major", false, std::nullopt, std::nullopt, {} },
+        { "energy", Type::integer, "How hard the players play, 0-100; 50 = their own way", false, 0.0, 100.0, {} },
+        { "chords", Type::string, "One degree 1-7 per bar, up to 8, round and round, e.g. \"1 5 6 4\"; \"listen\" = they follow the user", false, std::nullopt, std::nullopt, {} } };
+    constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
+    for (const auto* n : playerNames)
+        light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
+    add ("light_instrument", "The improvisation studio: the user plays in the air. An optional rule-based accompaniment of four parts listens and answers; it is off until started. Direct it: which parts play, key, chords, energy.",
+         std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
+         {
+             auto& instrument = view.getLightInstrument();
+             std::uint32_t chords = 0;
+             if (args.contains ("chords") && args.at ("chords").get<std::string>() != "listen")
+             {
+                 int bar = 0;
+                 for (const auto c : args.at ("chords").get<std::string>())
+                 {
+                     if (c == ' ' || c == ',' || c == '-')
+                         continue;
+                     if (c < '1' || c > '7' || bar == 8)
+                         return core::Result::fail ("chords takes one to eight degrees from 1 to 7, or \"listen\"");
+                     chords |= (std::uint32_t) (c - '0') << (4 * bar++);
+                 }
+                 if (bar == 0)
+                     return core::Result::fail ("chords is empty");
+             }
+             if (args.contains ("open") || args.contains ("band"))
+             {
+                 const bool open = args.value ("open", true);
+                 if (open && session.isRecording())
+                     return core::Result::fail ("Recording: not now");
+                 if (open && session.isPlaying())
+                     togglePlayPause();
+                 view.showLightView (open);
+             }
+             if (args.contains ("key") || args.contains ("minor"))
+             {
+                 auto key = instrument.getKey();
+                 if (args.contains ("key"))
+                 {
+                     const juce::StringArray names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+                     key.tonic = juce::jmax (0, names.indexOf (juce::String (args.at ("key").get<std::string>())));
+                 }
+                 key.minor = args.value ("minor", key.minor);
+                 instrument.setKey (key);
+             }
+             if (args.contains ("chords"))
+                 instrument.setChords (chords);
+             if (args.contains ("energy"))
+                 instrument.setMood ((float) args.at ("energy").get<int>() / 100.0f);
+             for (std::size_t i = 0; i < jam::numPlayers; ++i)
+                 if (args.contains (playerNames[i]))
+                     instrument.setPlayer ((Player) i, args.at (playerNames[i]).get<bool>());
+             if (args.contains ("band"))
+                 args.at ("band").get<std::string>() == "start" ? instrument.startBand() : instrument.stopBand();
+             view.getLightView().settingsChanged();
+             commandManager.commandStatusChanged();
+             result = "The light instrument is " + std::string (instrument.isOpen() ? "open" : "closed");
+             return core::Result::ok();
+         });
+
+    // What the user wants changed in AURORA itself. Stays on this computer.
+    add ("write_down_feedback", "Write down what the user finds hard, wrong or missing in AURORA itself, in their words, for the developer to read later.",
+         { { "text", Type::string, "One wish or complaint", true, std::nullopt, std::nullopt, {} } },
+         [this] (const agent::Json& args, std::string& result)
+         {
+             const auto text = juce::String::fromUTF8 (args.at ("text").get<std::string>().c_str()).replaceCharacters ("\r\n", "  ").trim().substring (0, 1000);
+             if (text.isEmpty())
+                 return core::Result::fail ("Nothing to write down");
+             if (feedbackFile.getParentDirectory().createDirectory().failed()
+                 || ! feedbackFile.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M  ") + text + "\n", false, false, "\n"))
+                 return core::Result::fail ("Could not write " + feedbackFile.getFullPathName().toStdString());
+             result = "Written down";
+             return core::Result::ok();
+         });
+    agent::Tool read;
+    read.spec.name = "get_feedback";
+    read.spec.description = "Read the wishes and complaints about AURORA written down so far, oldest first.";
+    read.spec.modifiesProject = false;
+    read.read = [this] (const agent::Json&, agent::Json& answer)
+    {
+        juce::StringArray lines;
+        if (feedbackFile.existsAsFile())
+            lines.addLines (feedbackFile.loadFileAsString().trim());
+        answer = agent::Json::array();
+        for (int i = juce::jmax (0, lines.size() - 200); i < lines.size(); ++i)
+            if (lines[i].isNotEmpty())
+                answer.push_back (lines[i].toStdString());
+        return core::Result::ok();
+    };
+    if (aiTools.add (std::move (read)).failed())
+        jassertfalse;
+}
+
 void AppController::restoreAssistantSettings()
 {
     juce::PropertiesFile settings (assistantSettingsOptions());
+    planets = PlanetList::fromJson (settings.getValue (planetsKey));
     if (settings.getBoolValue (mcpEnabledKey, false))
         (void) setMcpEnabled (true, false);
+    setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
     cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
@@ -1025,8 +1508,11 @@ void AppController::refreshMcpState()
 {
     const bool on = isMcpEnabled();
     view.getWorkspaces().getAssistantPanel().setMcpState (on,
-        on ? "On: AI apps connect through aurora-mcp (local only). Every change still needs your Apply."
+        on && aiActsUnasked ? "On: AI apps connect through aurora-mcp (local only) and act by themselves. Ctrl+Z undoes any step."
+        : on ? "On: AI apps connect through aurora-mcp (local only). Every change needs your Apply."
            : "Off: no AI app can reach AURORA.");
+    view.getHomeScreen().setClaudeActing (on && aiActsUnasked);
+    refreshAgents();
 }
 
 juce::String AppController::getMcpClientSetup() const
@@ -1061,6 +1547,12 @@ core::Result AppController::setTrackSolo (engine::TrackId id, bool solo)
 {
     return executeTrackCommand (std::make_unique<engine::SetTrackFlagCommand> (session, id, engine::SetTrackFlagCommand::Flag::solo, solo),
                                 solo ? "Track soloed" : "Solo off");
+}
+
+core::Result AppController::setInstrument (engine::TrackId id, engine::InstrumentPreset preset)
+{
+    return executeTrackCommand (std::make_unique<engine::SetInstrumentCommand> (session, id, preset),
+                                "Instrument changed to " + juce::String (engine::instrumentPresetName (preset)));
 }
 
 //==============================================================================
@@ -1122,7 +1614,7 @@ void AppController::openMidiClip (engine::ClipId clip)
 
     openMidiClipId = clip;
     view.getWorkspaces().getPianoRoll().setContent (makePianoRollContent());
-    view.getWorkspaces().showWorkspace (Workspace::compose);
+    view.getWorkspaces().showPianoRoll();
 }
 
 core::Result AppController::addNote (engine::ClipId clip, const PianoRollNote& note)
@@ -1162,7 +1654,6 @@ core::Result AppController::deleteSelectedNotes()
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
         return r;
     }
-    pianoRoll.setSelectedNotes ({});
     return deleteNotes (pianoRoll.getContent().clipId, selected);
 }
 
@@ -1198,14 +1689,358 @@ core::Result AppController::trimClip (engine::ClipId clip, double start, double 
 
 core::Result AppController::deleteSelectedClip()
 {
-    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipId();
-    if (selected == 0)
+    const auto selected = view.getWorkspaces().getArrangeView().getSelectedClipIds();
+    if (selected.empty())
     {
         const auto r = core::Result::fail ("Click a clip first to select it");
         view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
         return r;
     }
-    return executeTrackCommand (std::make_unique<engine::DeleteClipCommand> (session, selected), "Clip deleted (Ctrl+Z brings it back)");
+
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    for (const auto id : selected)
+        edits.push_back (std::make_unique<engine::DeleteClipCommand> (session, id));
+
+    return transactClipCommands (selected.size() == 1 ? "Delete Clip" : "Delete Clips", std::move (edits),
+                                 selected.size() == 1 ? "Clip deleted (Ctrl+Z brings it back)"
+                                                     : juce::String ((int) selected.size()) + " clips deleted (Ctrl+Z brings them back)");
+}
+
+core::Result AppController::transactClipCommands (const std::string& description,
+                                                   std::vector<std::unique_ptr<commands::Command>> edits,
+                                                   const juce::String& successMessage)
+{
+    if (session.isRecording())
+    {
+        const auto result = core::Result::fail ("Stop recording first (R or Space)");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    capturePluginWindowEdits();
+    endMasterVolumeDrag();
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction (description);
+    for (auto& command : edits)
+        if (result.wasOk())
+            result = document.execute (std::move (command));
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    refreshViews();
+    reportResult (result, successMessage);
+    return result;
+}
+
+core::Result AppController::moveClips (std::vector<ClipMoveRequest> moves)
+{
+    if (moves.empty())
+        return core::Result::ok();
+
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    edits.reserve (moves.size());
+    for (const auto& move : moves)
+        edits.push_back (std::make_unique<engine::MoveClipCommand> (session, move.clipId, move.trackId, move.startSeconds));
+    return transactClipCommands (moves.size() == 1 ? "Move Clip" : "Move Clips", std::move (edits),
+                                 moves.size() == 1 ? "Clip moved" : juce::String ((int) moves.size()) + " clips moved");
+}
+
+core::Result AppController::copySelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+    {
+        const auto& roll = view.getWorkspaces().getPianoRoll();
+        const auto& selected = roll.getSelectedNotes();
+        if (selected.empty())
+        {
+            const auto result = core::Result::fail ("Select one or more notes first");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        noteClipboard = selected;
+        noteClipboardFirstBeat = std::min_element (selected.begin(), selected.end(),
+                                                   [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; })->startBeat;
+        clipClipboard.clear();
+        editClipboardKind = EditClipboardKind::notes;
+        view.showStatusMessage ("Copied " + juce::String ((int) selected.size()) + " notes");
+        return core::Result::ok();
+    }
+
+    const auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto& selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> copied;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (snapshot.isEmpty())
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        if (const auto audio = session.findAudioClip (id))
+            copied.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            copied.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+    }
+
+    if (copied.size() != selected.size())
+    {
+        const auto result = core::Result::fail ("A selected clip is not supported by the clipboard");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    clipClipboard = std::move (copied);
+    noteClipboard.clear();
+    editClipboardKind = EditClipboardKind::clips;
+    view.showStatusMessage ("Copied " + juce::String ((int) clipClipboard.size()) + " clips");
+    return core::Result::ok();
+}
+
+core::Result AppController::cutSelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+    {
+        auto& roll = view.getWorkspaces().getPianoRoll();
+        const auto selected = roll.getSelectedNotes();
+        if (selected.empty() || roll.getContent().clipId == 0)
+        {
+            const auto result = core::Result::fail ("Select one or more notes first");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        auto clipboard = selected;
+        double first = std::min_element (selected.begin(), selected.end(),
+                                         [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; })->startBeat;
+        const auto result = deleteNotes (roll.getContent().clipId, selected);
+        if (result.wasOk())
+        {
+            noteClipboard = std::move (clipboard);
+            noteClipboardFirstBeat = first;
+            clipClipboard.clear();
+            editClipboardKind = EditClipboardKind::notes;
+        }
+        return result;
+    }
+
+    const auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> clipboard;
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (snapshot.isEmpty())
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        if (const auto audio = session.findAudioClip (id))
+            clipboard.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            clipboard.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+        edits.push_back (std::make_unique<engine::DeleteClipCommand> (session, id));
+    }
+
+    const auto result = transactClipCommands (selected.size() == 1 ? "Cut Clip" : "Cut Clips", std::move (edits),
+                                              selected.size() == 1 ? "Clip cut" : juce::String ((int) selected.size()) + " clips cut");
+    if (result.wasOk())
+    {
+        clipClipboard = std::move (clipboard);
+        noteClipboard.clear();
+        editClipboardKind = EditClipboardKind::clips;
+    }
+    return result;
+}
+
+core::Result AppController::pasteClipboard()
+{
+    if (editClipboardKind == EditClipboardKind::empty)
+    {
+        const auto result = core::Result::fail ("The AURORA clipboard is empty");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    if (editClipboardKind == EditClipboardKind::notes)
+    {
+        if (view.getWorkspaces().getCurrentWorkspace() != Workspace::compose)
+        {
+            const auto result = core::Result::fail ("The clipboard contains notes; switch to Compose to paste them");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        auto& roll = view.getWorkspaces().getPianoRoll();
+        const auto clipId = roll.getContent().clipId;
+        const auto clip = session.findMidiClip (clipId);
+        if (! clip)
+        {
+            const auto result = core::Result::fail ("Open a MIDI clip before pasting notes");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        const auto playheadBeat = session.secondsToBeats (session.getPositionSeconds());
+        const auto targetStart = clip->contentStartBeat + playheadBeat - clip->startBeat;
+        std::vector<PianoRollNote> pasted;
+        for (auto note : noteClipboard)
+        {
+            note.startBeat = targetStart + note.startBeat - noteClipboardFirstBeat;
+            pasted.push_back (note);
+        }
+
+        const auto result = executeTrackCommand (std::make_unique<engine::AddNotesCommand> (session, clipId, toEngine (pasted)),
+                                                 "Pasted " + juce::String ((int) pasted.size()) + " notes");
+        if (result.wasOk())
+            roll.setSelectedNotes (std::move (pasted));
+        return result;
+    }
+
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+    {
+        const auto result = core::Result::fail ("The clipboard contains clips; switch to Arrange to paste them");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    if (clipClipboard.empty())
+        return core::Result::fail ("The AURORA clipboard is empty");
+
+    const auto first = std::min_element (clipClipboard.begin(), clipClipboard.end(),
+                                         [] (const auto& a, const auto& b) { return a.startSeconds < b.startSeconds; })->startSeconds;
+    const auto playhead = session.getPositionSeconds();
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    std::vector<engine::DuplicateClipCommand*> duplicateCommands;
+    for (const auto& item : clipClipboard)
+    {
+        auto command = std::make_unique<engine::DuplicateClipCommand> (session, item.snapshot, item.trackId,
+                                                                       playhead + item.startSeconds - first, "Paste Clip");
+        duplicateCommands.push_back (command.get());
+        edits.push_back (std::move (command));
+    }
+
+    const auto result = transactClipCommands (clipClipboard.size() == 1 ? "Paste Clip" : "Paste Clips",
+                                              std::move (edits), "Pasted " + juce::String ((int) clipClipboard.size()) + " clips");
+    if (result.wasOk())
+    {
+        std::vector<juce::uint64> selected;
+        for (const auto* command : duplicateCommands)
+            selected.push_back (command->getCreatedClipId());
+        view.getWorkspaces().getArrangeView().setSelectedClipIds (std::move (selected));
+    }
+    return result;
+}
+
+core::Result AppController::duplicateSelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+    {
+        auto& roll = view.getWorkspaces().getPianoRoll();
+        const auto clipId = roll.getContent().clipId;
+        const auto selected = roll.getSelectedNotes();
+        if (clipId == 0 || selected.empty())
+        {
+            const auto result = core::Result::fail ("Select one or more notes first");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+
+        const auto first = std::min_element (selected.begin(), selected.end(),
+                                             [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; })->startBeat;
+        double end = first;
+        for (const auto& note : selected)
+            end = std::max (end, note.startBeat + note.lengthBeats);
+        const auto shift = end - first;
+        auto repeated = selected;
+        for (auto& note : repeated)
+            note.startBeat += shift;
+
+        const auto result = executeTrackCommand (std::make_unique<engine::AddNotesCommand> (session, clipId, toEngine (repeated)),
+                                                 "Duplicated " + juce::String ((int) repeated.size()) + " notes");
+        if (result.wasOk())
+            roll.setSelectedNotes (std::move (repeated));
+        return result;
+    }
+
+    auto& arrange = view.getWorkspaces().getArrangeView();
+    const auto selected = arrange.getSelectedClipIds();
+    if (selected.empty())
+    {
+        const auto result = core::Result::fail ("Select one or more clips first");
+        view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        return result;
+    }
+
+    std::vector<ClipboardClip> originals;
+    double first = std::numeric_limits<double>::max(), end = 0.0;
+    for (const auto id : selected)
+    {
+        const auto snapshot = session.snapshotClip (id);
+        if (const auto audio = session.findAudioClip (id))
+            originals.push_back ({ snapshot, audio->trackId, audio->startSeconds, audio->lengthSeconds });
+        else if (const auto midi = session.findMidiClip (id))
+            originals.push_back ({ snapshot, midi->trackId, midi->startSeconds, midi->lengthSeconds });
+        else
+        {
+            const auto result = core::Result::fail ("A selected clip no longer exists");
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+            return result;
+        }
+        first = std::min (first, originals.back().startSeconds);
+        end = std::max (end, originals.back().startSeconds + originals.back().lengthSeconds);
+    }
+
+    const auto shift = end - first;
+    std::vector<std::unique_ptr<commands::Command>> edits;
+    std::vector<engine::DuplicateClipCommand*> duplicateCommands;
+    for (const auto& item : originals)
+    {
+        auto command = std::make_unique<engine::DuplicateClipCommand> (session, item.snapshot, item.trackId,
+                                                                       item.startSeconds + shift, "Duplicate Clip");
+        duplicateCommands.push_back (command.get());
+        edits.push_back (std::move (command));
+    }
+
+    const auto result = transactClipCommands (selected.size() == 1 ? "Duplicate Clip" : "Duplicate Clips",
+                                              std::move (edits), "Duplicated " + juce::String ((int) originals.size()) + " clips");
+    if (result.wasOk())
+    {
+        std::vector<juce::uint64> copies;
+        for (const auto* command : duplicateCommands)
+            copies.push_back (command->getCreatedClipId());
+        arrange.setSelectedClipIds (std::move (copies));
+    }
+    return result;
+}
+
+void AppController::clearSelection()
+{
+    if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+        view.getWorkspaces().getPianoRoll().setSelectedNotes ({});
+    else
+        view.getWorkspaces().getArrangeView().clearSelection();
 }
 
 core::Result AppController::splitAtPlayhead()
@@ -1502,7 +2337,10 @@ void AppController::updateRecordingFolder()
 core::Result AppController::toggleRecording()
 {
     if (session.isRecording())
+    {
+        recordingPaused = true;
         return finishRecording();
+    }
 
     endMasterVolumeDrag();
 
@@ -1518,16 +2356,35 @@ core::Result AppController::toggleRecording()
         recordingInput = 0;
 
     updateRecordingFolder();
-    const auto result = session.startRecording (recordingInput);
+    if (! recordingPaused)
+        transportStartSeconds = session.getPositionSeconds();
+    recordingStartSeconds = session.getPositionSeconds();
+    if (recordingTargetTrack != 0 && session.getTrackIndex (recordingTargetTrack) < 0)
+        recordingTargetTrack = 0;
+    const auto selectedTrack = view.getWorkspaces().getArrangeView().getSelectedTrackId();
+    const auto selectedClip = session.findAudioClip (view.getWorkspaces().getArrangeView().getSelectedClipId());
+    const auto tracks = session.getAudioTracks();
+    const auto selectedIsRecordable = std::any_of (tracks.begin(), tracks.end(), [selectedTrack] (const auto& track)
+    {
+        return track.trackId == selectedTrack && ! track.bus;
+    });
+    recordingTargetTrack = selectedIsRecordable ? selectedTrack : engine::chooseRecordingTargetTrack (
+        tracks, 0, recordingTargetTrack, selectedClip ? selectedClip->trackId : 0);
+    const auto result = session.startRecording (recordingInput, recordingTargetTrack);
+    if (result.failed())
+        recordingTargetTrack = 0;
     refreshViews();
+    if (result.wasOk())
+        recordingPaused = false;
     reportResult (result, "Recording from " + juce::String::fromUTF8 (inputs[(size_t) recordingInput].name.c_str())
-                              + "... (R or Space to stop)");
+                              + "... (R to pause)");
     return result;
 }
 
 core::Result AppController::finishRecording()
 {
     const auto takes = session.stopRecording();
+    const auto stoppedAt = session.getPositionSeconds();
     if (takes.empty())
     {
         refreshViews();
@@ -1542,7 +2399,15 @@ core::Result AppController::finishRecording()
     {
         if (result.failed())
             break;
-        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (session, take.file, take.startSeconds));
+        result = document.execute (std::make_unique<engine::ImportAudioClipCommand> (
+            session, take.file, recordingStartSeconds, recordingTargetTrack));
+    }
+
+    if (result.wasOk() && recordingTargetTrack == 0)
+    {
+        const auto tracks = session.getAudioTracks();
+        if (! tracks.empty())
+            recordingTargetTrack = tracks.back().trackId;   // ImportAudioClipCommand appended the new track.
     }
 
     if (result.wasOk())
@@ -1551,6 +2416,8 @@ core::Result AppController::finishRecording()
         bus.rollbackTransaction();
 
     refreshViews();
+    session.setPositionSeconds (stoppedAt);
+    refreshPosition();
     reportResult (result, "Recorded " + takes.front().file.getFileName() + " (Ctrl+Z removes it)");
     return result;
 }
@@ -1932,6 +2799,14 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
         if (result.failed())
             break;
 
+        if (t.channel == 10)
+        {
+            result = document.execute (std::make_unique<engine::SetInstrumentCommand> (
+                session, addRaw->getTrackId(), engine::InstrumentPreset::drumKit));
+            if (result.failed())
+                break;
+        }
+
         double end = 0.0;
         for (const auto& n : t.notes)
             end = std::max (end, n.startBeat + n.lengthBeats);
@@ -2001,37 +2876,197 @@ void AppController::exportMidiWithChooser()
     });
 }
 
-void AppController::togglePlayStop()
+void AppController::togglePlayPause()
 {
     if (session.isRecording())
     {
-        (void) finishRecording();   // Space while recording: stop and keep the take
+        view.showStatusMessage ("Use R to pause recording");
         return;
     }
 
     if (session.isPlaying())
     {
         session.stop();
-        view.showStatusMessage ("Stopped at " + formatPosition (session.getPositionSeconds()));
+        view.showStatusMessage ("Paused at " + formatPosition (session.getPositionSeconds()));
     }
     else
     {
-        session.playFromStartIfAtEnd();   // at the end: start again from the top
+        const auto end = session.getContentEndSeconds();
+        if (end > 0.0 && session.getPositionSeconds() >= end)
+            session.setPositionSeconds (0.0);
+        transportStartSeconds = session.getPositionSeconds();
+        session.play();
         view.showStatusMessage (session.getNumAudioTracks() == 0 ? "Playing (the project is empty: File > Import Audio adds a clip)"
                                                                  : "Playing");
     }
     refreshViews();
 }
 
+void AppController::stopTransport()
+{
+    if (session.isRecording())
+        (void) finishRecording();
+    else if (session.isPlaying())
+        session.stop();
+
+    recordingPaused = false;
+    session.setPositionSeconds (transportStartSeconds);
+    refreshViews();
+    view.showStatusMessage ("Stopped at " + formatPosition (transportStartSeconds));
+}
+
 void AppController::refreshPosition()
 {
     const auto position = session.getPositionSeconds();
-    view.getTransportBar().setPositionText (formatPosition (position));
-    view.getWorkspaces().getArrangeView().setPlayheadSeconds (position, session.isPlaying());
+    const auto recordStart = session.getRecordingStartSeconds();
+    view.getTransportBar().setPositionText (recordStart >= 0.0
+        ? formatPosition (position) + "  REC " + formatPosition (position - recordStart)
+        : formatPosition (position));
+    auto& arrange = view.getWorkspaces().getArrangeView();
+    arrange.setRecordingStartSeconds (recordStart, session.isRecording() ? recordingTargetTrack : 0);
+    arrange.setRecordingPeaks (session.getRecordingWaveform().peaks);
+    arrange.setPlayheadSeconds (position, session.isPlaying() || session.isRecording());
+}
+
+/** Tells the brain and the audio thread where the playhead is, and the orbs what to show. */
+void AppController::updateBody()
+{
+    const auto bpm = session.getTempoBpm();
+    const auto beat = juce::jmax (0.0, session.secondsToBeats (session.getPositionSeconds()));
+    const auto playing = session.isPlaying();
+    bodyAudio->clock.publish (beat, bpm, playing);
+    const auto connected = bodyServer->isConnected();
+    if (connected)
+        (void) bodyServer->sendTransport ({ beat, bpm, playing });
+
+    using Orb = ParticleOrb::State;
+    auto shown = view.getWorkspaces().getAssistantPanel().isThinking() ? Orb::think
+               : session.isRecording() ? Orb::listen
+               : playing || getDrummerBpm() > 0.0 ? Orb::play : Orb::rest;
+    if (connected)
+    {
+        switch (bodyState.load (std::memory_order_relaxed))
+        {
+            case body::AiState::listening: shown = Orb::listen; break;
+            case body::AiState::thinking:  shown = Orb::think; break;
+            case body::AiState::speaking:  shown = Orb::speak; break;
+            case body::AiState::playing:   shown = Orb::play; break;
+            case body::AiState::resting:   break;   // then it shows what AURORA does
+        }
+    }
+
+    // RMS of speech and playing is small: scale it so the orb visibly follows.
+    const auto level = juce::jmin (1.0f, 4.0f * juce::jmax (connected ? audioBridge->inputRms() : 0.0f, audioBridge->outputRms()));
+    view.setBodyState (shown, level, beat, playing, connected);
+}
+
+void AppController::setDrummerEnabled (bool shouldPlay)
+{
+    bodyAudio->drummer.setStartBpm (session.getTempoBpm());
+    bodyAudio->drummer.setEnabled (shouldPlay);
+    updateDrummerStrip();
+}
+
+bool AppController::setDrummerSource (bool external)
+{
+    const bool possible = ! external || bodyServer->isConnected();
+    bodyAudio->drummer.setSource (external && possible ? body::Drummer::Source::externalBrain : body::Drummer::Source::fakeBrain);
+    updateDrummerStrip();
+    if (! possible)
+        view.getWorkspaces().getAIStudio().getDrummerStrip().setNotice (juce::String::fromUTF8 ("外部大脑还没连上，先用内建鼓手"));
+    return possible;
+}
+
+bool AppController::isDrummerEnabled() const noexcept { return bodyAudio->drummer.isEnabled(); }
+double AppController::getDrummerBpm() const noexcept { return bodyAudio->drummer.getCurrentBpm(); }
+
+void AppController::updateDrummerStrip()
+{
+    auto& strip = view.getWorkspaces().getAIStudio().getDrummerStrip();
+    const auto& drummer = bodyAudio->drummer;
+    strip.setState ({ drummer.isEnabled(), drummer.getSource() == body::Drummer::Source::externalBrain,
+                      bodyServer->isConnected(), std::round (drummer.getCurrentBpm() * 10.0) / 10.0 });
+
+    if (const auto failovers = drummer.failoverCount(); failovers != shownFailovers)
+    {
+        shownFailovers = failovers;
+        strip.setNotice (juce::String::fromUTF8 ("外部大脑断了，已换成内建鼓手，鼓没有停"));
+    }
+}
+
+void AppController::enableBand (const juce::File& list)
+{
+    band = std::make_unique<BandCaller> ([this] (const agent::BandMember& m)
+    {
+        if (m.brain)
+            return bodyServer->isConnected();
+        if (m.stays)
+        {
+            const auto here = mcpServer->getConnectedClients();
+            return std::find (here.begin(), here.end(), m.client) != here.end();
+        }
+        // An app can be connected and still not hear anything: only who listens, or works, is here.
+        const auto activities = mcpServer->getActivities();
+        const auto found = activities.find (m.client);
+        return found != activities.end() && (found->second.listening || (! found->second.tool.empty() && found->second.secondsAgo < 20.0));
+    });
+    band->onNews = [this] (const juce::String& news)
+    {
+        view.getLightView().addMessage ("AURORA", news, false);
+        view.showStatusMessage (news);
+    };
+    if (const auto r = band->load (list); r.failed())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+        return;
+    }
+
+    // Players that were started by hand reconnect by themselves within seconds: they are not started twice.
+    std::weak_ptr<bool> stillThere = aliveToken;
+    juce::Timer::callAfterDelay (12000, [this, stillThere]
+    {
+        if (! stillThere.expired() && band != nullptr && isMcpEnabled())
+            band->startThoseWithAurora();
+    });
+}
+
+core::Result AppController::startBodyLink (const juce::File& connectionFile)
+{
+    return bodyServer->start (connectionFile) ? core::Result::ok()
+                                              : core::Result::fail ("Could not open the local connection for the brain");
+}
+
+void AppController::rememberRecentProject (const juce::File& folder)
+{
+    recentProjects.removeString (folder.getFullPathName());
+    recentProjects.insert (0, folder.getFullPathName());
+    recentProjects.removeRange (maxRecentProjects, recentProjects.size());
+    view.getHomeScreen().setRecentProjects (recentProjects);
+
+    if (homeSettingsPersist)
+    {
+        juce::PropertiesFile settings (homeSettingsOptions());
+        settings.setValue (recentProjectsKey, recentProjects.joinIntoString ("\n"));
+        settings.saveIfNeeded();
+    }
+}
+
+void AppController::restoreHomeSettings()
+{
+    homeSettingsPersist = true;
+    juce::PropertiesFile settings (homeSettingsOptions());
+    recentProjects.clear();
+    for (const auto& path : juce::StringArray::fromLines (settings.getValue (recentProjectsKey)))
+        if (path.isNotEmpty() && juce::File::isAbsolutePath (path) && juce::File (path).getChildFile ("project.json").existsAsFile())
+            recentProjects.add (path);
+    view.getHomeScreen().setRecentProjects (recentProjects);
+    view.setOrbPreferences (settings.getBoolValue (orbHiddenKey, false), settings.getBoolValue (reducedMotionKey, false));
 }
 
 void AppController::timerCallback()
 {
+    updateBody();
+    updateDrummerStrip();
     updateTransport();
     updateMeters();
     deliverAnalysisResults();
@@ -2041,6 +3076,14 @@ void AppController::timerCallback()
     {
         lastPluginWindowCheckMs = now;
         capturePluginWindowEdits();
+        refreshAgents();
+       #if AURORA_HAND_VISION
+        if (handCamera != nullptr && handCamera->getSilence() > 5.0)
+        {
+            setHandControl (false);
+            view.showStatusMessage (juce::String::fromUTF8 ("相机没有画面，手势已关掉"), true);
+        }
+       #endif
     }
     if (now - lastAutosaveCheckMs >= (juce::uint32) autosaveIntervalSeconds * 1000)
     {
@@ -2126,8 +3169,45 @@ void AppController::offerRecovery()
     }));
 }
 
+/** The playhead only moves while the sound device asks for sound. If a device
+    hangs (a remote-desktop speaker whose connection went away), open it again
+    and go on; if that does not help, say so instead of standing still. */
+void AppController::watchSoundDevice()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto position = session.getPositionSeconds();
+    if (! session.isPlaying() || session.isRecording() || ! juce::approximatelyEqual (position, watchedPosition))
+    {
+        if (session.isPlaying() && ! juce::approximatelyEqual (position, watchedPosition))
+            soundRestarts = 0;
+        watchedPosition = position;
+        watchedSinceMs = now;
+        return;
+    }
+    if (now - watchedSinceMs < 2000)
+        return;
+    watchedSinceMs = now;
+
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    if (soundRestarts >= 1)
+    {
+        session.stop();
+        soundRestarts = 0;
+        view.showStatusMessage (zh ("声音设备没有反应，放不出来。请到 File → Audio Settings 换一个输出"), true);
+        return;
+    }
+    ++soundRestarts;
+    auto& devices = session.getEngineHost().getAudioDeviceManager();
+    devices.closeAudioDevice();
+    devices.restartLastAudioDevice();
+    if (! session.isPlaying())
+        session.play();
+    view.showStatusMessage (zh ("声音设备卡住了，已经重新打开"));
+}
+
 void AppController::updateTransport()
 {
+    watchSoundDevice();
     // Stop by itself at the end of the last clip, so playback does not run on in silence.
     if (session.stopIfPastEnd())
         view.showStatusMessage ("Reached the end");
@@ -2144,13 +3224,180 @@ void AppController::changeListenerCallback (juce::ChangeBroadcaster*)
     view.setBuildStatus (describeStatus (session.getEngineHost()));
 }
 
+namespace
+{
+    /** AI apps introduce themselves with technical names; people know them by these. */
+    juce::String appName (const juce::String& client)
+    {
+        return juce::String::fromUTF8 (agent::McpServer::displayName (client.toStdString()).c_str());
+    }
+
+    /** What an AI app is doing, short enough for its planet. */
+    juce::String describeActivity (const agent::McpServer::Activity& a)
+    {
+        const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+        if (a.waitsForUser)
+            return zh ("等你按 Apply");
+        if (a.tool == "write_midi_clip" && a.secondsAgo < 20.0)
+            return (a.track > 0 ? zh ("第 ") + juce::String (a.track) + zh (" 轨") : juce::String())
+                 + zh ("写到 ") + juce::String (juce::roundToInt (a.untilBeat)) + zh (" 拍");
+        if (a.listening || (a.tool == "studio_talk" && a.secondsAgo < 5.0))   // it asks again and again
+            return zh ("在听大家说");
+        if (a.secondsAgo < 20.0)
+            return zh (a.tool.empty() ? "刚进来" : a.tool.starts_with ("get_") ? "在看谱" : "在动手");
+        if (a.tool.empty())
+            return juce::String::fromUTF8 ("进来了，还没动");   // it never asked for anything: no time to show
+        const auto minutes = static_cast<int> (a.secondsAgo / 60.0);
+        return minutes < 1 ? zh ("在想") : zh ("闲着 ") + juce::String (minutes) + zh (" 分钟");
+    }
+}
+
+void AppController::refreshAgents()
+{
+    if (mcpServer == nullptr || bodyServer == nullptr)
+        return;   // still starting up
+    mcpServer->tick (juce::Time::getMillisecondCounterHiRes() * 0.001);
+
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    juce::StringArray connected;
+   #if AURORA_HAS_LOCAL_LLM
+    if (isLocalModelInstalled (agent::defaultLocalModel()))
+        connected.add ("local");
+   #endif
+    if (cloudSettings.enabled && ! cloudSettings.apiKey.empty())
+        connected.add ("cloud");
+    if (isMcpEnabled())
+        for (const auto& name : mcpServer->getConnectedClients())
+            connected.addIfNotAlreadyThere ("app:" + juce::String::fromUTF8 (name.c_str()).substring (0, 40));
+
+    if (planets.settle (connected))
+        savePlanets();
+    const auto activities = isMcpEnabled() ? mcpServer->getActivities() : std::map<std::string, agent::McpServer::Activity>();
+
+    std::vector<AssistantPanel::AiChoice> choices { { {}, zh ("空着") } };
+   #if AURORA_HAS_LOCAL_LLM
+    choices.push_back ({ "local", zh ("本机模型") });
+   #endif
+    choices.push_back ({ "cloud", zh ("云端 Claude") });
+    choices.push_back ({ "apps", zh ("AI 应用（MCP）") });
+    const auto addApp = [&choices] (const juce::String& ai)
+    {
+        if (ai.startsWith ("app:") && std::none_of (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == ai; }))
+            choices.push_back ({ ai, appName (ai.substring (4)) });
+    };
+    for (const auto& ai : connected)
+        addApp (ai);
+    for (const auto& p : planets.get())
+        addApp (p.ai);
+
+    std::vector<AgentInfo> agents;
+    for (const auto& p : planets.get())
+    {
+        const bool on = p.ai.isNotEmpty() && connected.contains (p.ai);
+        // Planets that came by themselves go when their AI goes; those the user named stay.
+        if (! on && p.name.isEmpty() && p.ai.startsWith ("app:"))
+            continue;
+        const auto choice = std::find_if (choices.begin(), choices.end(), [&] (const auto& c) { return c.ai == p.ai; });
+        const auto aiName = p.ai.isEmpty() ? zh ("空星球") : choice != choices.end() ? choice->name : p.ai;
+        agents.push_back ({ p.id, p.ai, p.name.isNotEmpty() ? p.name : aiName,
+                            p.ai.isEmpty() ? zh ("还没有放 AI") : aiName + zh (on ? "，已接上" : "，还没接上"), on, {} });
+        if (on && p.ai.startsWith ("app:"))
+            for (const auto& [name, activity] : activities)
+                if (juce::String::fromUTF8 (name.c_str()).substring (0, 40) == p.ai.substring (4))
+                    agents.back().doing = describeActivity (activity);
+        if (! on && p.ai.startsWith ("app:"))
+            agents.back().doing = zh (isMcpEnabled() ? "离线，在即兴工作室喊它的名字" : "AI 连线关着");
+    }
+    view.getHomeScreen().setAgents (agents);
+    view.getLightView().setAgents (agents);
+    view.getWorkspaces().getAIStudio().setAgents (std::move (agents), std::move (choices), [this] (const juce::String& id)
+    {
+        const auto* p = planets.find (id);
+        return p != nullptr ? p->name : juce::String();
+    });
+}
+
+void AppController::savePlanets()
+{
+    if (! cloudSettingsPersist)
+        return;
+    juce::PropertiesFile settings (assistantSettingsOptions());
+    settings.setValue (planetsKey, planets.toJson());
+    settings.saveIfNeeded();
+}
+
+void AppController::planetsChanged()
+{
+    savePlanets();
+    refreshAgents();
+}
+
+juce::String AppController::createPlanet()
+{
+    const auto id = planets.create();
+    if (id.isEmpty())
+    {
+        view.showStatusMessage (juce::String::fromUTF8 ("星空放满了，先移除一颗星球。"), true);
+        return {};
+    }
+    planetsChanged();
+    view.getWorkspaces().getAIStudio().pickAgent (id);
+    return id;
+}
+
+void AppController::setHandControl (bool on)
+{
+   #if AURORA_HAND_VISION
+    handCamera.reset();
+    view.getHandControl().setEnabled (false);
+    view.getLightView().setCameraOn (false);
+    if (on)
+    {
+        juce::String error;
+        handCamera = HandCamera::open ([this] (const hand::HandPair& hands) { view.getHandControl().posesArrived (hands); }, error);
+        if (handCamera == nullptr)
+        {
+            view.showStatusMessage (error, true);
+            commandManager.commandStatusChanged();
+            return;
+        }
+        view.getHandControl().setEnabled (true);
+        view.getLightView().setCameraOn (true);
+    }
+    view.showStatusMessage (juce::String::fromUTF8 (on ? "手势已打开：手放到相机前。捏一下是点，捏住是拖，张开是放。画面不会存也不会上传。" : "手势和相机已关掉"));
+    commandManager.commandStatusChanged();
+   #else
+    juce::ignoreUnused (on);
+   #endif
+}
+
+void AppController::goHome()
+{
+    if (session.isRecording())
+    {
+        view.showStatusMessage ("Stop recording first (R or Space)", true);
+        return;
+    }
+    finishPendingEdit();
+    if (isPlaying())
+        togglePlayPause();   // the start screen has no Stop button
+    view.showHomeScreen (true);
+    commandManager.commandStatusChanged();
+}
+
 void AppController::afterProjectReplaced()
 {
+    view.showHomeScreen (false);   // New, Open and recovery all lead to the workspace
     // ProjectDocument has already replaced the Edit's content (cleared or loaded).
     session.setPositionSeconds (0.0);
     session.applySettings (document.getSettings());
     updateRecordingFolder();
     openMidiClipId = 0;   // ids of another project mean nothing here
+    editClipboardKind = EditClipboardKind::empty;
+    clipClipboard.clear();
+    noteClipboard.clear();
+    view.getWorkspaces().getArrangeView().clearSelection();
+    view.getWorkspaces().getPianoRoll().setSelectedNotes ({});
     automationTrackId = 0;
     analyser->cancelAll();   // clip ids of another project mean nothing here either
     analysisStore.clear();
@@ -2240,6 +3487,7 @@ core::Result AppController::openProjectFolder (const juce::File& folder)
     }
 
     afterProjectReplaced();
+    rememberRecentProject (folder);
 
     const auto missing = session.getMissingAudioFiles();
     if (missing.empty())
@@ -2295,6 +3543,7 @@ void AppController::saveProjectThen (std::function<void()> afterSave)
 
     const auto result = document.save();
     updateRecordingFolder();
+    if (result.wasOk() && document.hasFile()) rememberRecentProject (toFile (*document.getFolder()));
     reportResult (result, "Saved");
 
     if (result.wasOk() && afterSave)
@@ -2321,6 +3570,7 @@ void AppController::saveProjectAsThen (std::function<void()> afterSave)
         {
             const auto result = document.saveAs (toPath (target));
             updateRecordingFolder();
+            if (result.wasOk() && document.hasFile()) rememberRecentProject (toFile (*document.getFolder()));
             reportResult (result, "Saved as " + (document.hasFile() ? toFile (*document.getFolder()).getFileName() : juce::String()));
 
             if (result.wasOk() && afterSave)
@@ -2367,8 +3617,10 @@ void AppController::getAllCommands (juce::Array<juce::CommandID>& commands)
                          showArrange, showCompose, showMix, showAIStudio, importAudio, audioSettings, goToStart,
                          exportWav, recordToggle, addTrackCommand, zoomIn, zoomOut, zoomToFit,
                          splitAtPlayheadCommand, deleteClipCommand, addInstrumentTrackCommand,
-                         quantizeNotesCommand, selectAllNotesCommand, importMidiCommand, exportMidiCommand,
-                         analyseClipsCommand });
+                         quantizeNotesCommand, selectAllNotesCommand, copySelectionCommand, cutSelectionCommand,
+                         pasteClipboardCommand, duplicateSelectionCommand, clearSelectionCommand,
+                         importMidiCommand, exportMidiCommand,
+                         analyseClipsCommand, showHome, handControl, lightInstrument, letAiAct });
 }
 
 void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -2412,7 +3664,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
         }
         case playStop:
-            info.setInfo (session.isPlaying() ? "Stop" : "Play", "Start or stop the transport", "Transport", 0);
+            info.setInfo (session.isPlaying() ? "Pause" : "Play", "Start or pause playback", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::spaceKey, 0);
             break;
         case recordToggle:
@@ -2422,6 +3674,7 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
         case goToStart:
             info.setInfo ("Go to Start", "Move the playback position to the beginning", "Transport", 0);
             info.addDefaultKeypress (juce::KeyPress::homeKey, 0);
+            info.addDefaultKeypress (juce::KeyPress::returnKey, 0);
             break;
         case importAudio:
             info.setInfo ("Import Audio...", "Add an audio file (WAV, AIFF, FLAC, Ogg) on a new track", "File", 0);
@@ -2467,10 +3720,49 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             break;
         }
         case selectAllNotesCommand:
-            info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
-            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
-                            && ! view.getWorkspaces().getPianoRoll().getContent().notes.empty());
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+            {
+                info.setInfo ("Select All Notes", "Select every note of the clip in the piano roll", "Edit", 0);
+                info.setActive (! view.getWorkspaces().getPianoRoll().getContent().notes.empty());
+            }
+            else
+            {
+                info.setInfo ("Select All Clips", "Select every clip in Arrange", "Edit", 0);
+                info.setActive (! view.getWorkspaces().getArrangeView().getContent().clips.empty());
+            }
             info.addDefaultKeypress ('a', cmd);
+            break;
+        case copySelectionCommand:
+        case cutSelectionCommand:
+        {
+            const bool notes = view.getWorkspaces().getCurrentWorkspace() == Workspace::compose;
+            const bool hasSelection = notes ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                            : ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty();
+            const bool copy = id == copySelectionCommand;
+            info.setInfo (copy ? "Copy" : "Cut", copy ? "Copy the selected notes or clips into AURORA's clipboard"
+                                                       : "Cut the selected notes or clips into AURORA's clipboard", "Edit", 0);
+            info.setActive (hasSelection);
+            info.addDefaultKeypress (copy ? 'c' : 'x', cmd);
+            break;
+        }
+        case pasteClipboardCommand:
+            info.setInfo ("Paste", "Paste AURORA clipboard contents at the playback position", "Edit", 0);
+            info.setActive (editClipboardKind != EditClipboardKind::empty);
+            info.addDefaultKeypress ('v', cmd);
+            break;
+        case duplicateSelectionCommand:
+            info.setInfo ("Duplicate", "Repeat the selected notes or clips", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                                ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                : ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
+            info.addDefaultKeypress ('d', cmd);
+            break;
+        case clearSelectionCommand:
+            info.setInfo ("Clear Selection", "Clear the current selection", "Edit", 0);
+            info.setActive (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose
+                                ? ! view.getWorkspaces().getPianoRoll().getSelectedNotes().empty()
+                                : ! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
+            info.addDefaultKeypress (juce::KeyPress::escapeKey, 0);
             break;
         case splitAtPlayheadCommand:
             info.setInfo ("Split at Playhead", "Cut the selected clip (or every clip) at the playback position", "Edit", 0);
@@ -2485,10 +3777,33 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             else
             {
                 info.setInfo ("Delete Clip", "Delete the selected clip", "Edit", 0);
-                info.setActive (view.getWorkspaces().getArrangeView().getSelectedClipId() != 0);
+                info.setActive (! view.getWorkspaces().getArrangeView().getSelectedClipIds().empty());
             }
             info.addDefaultKeypress (juce::KeyPress::deleteKey, 0);
             info.addDefaultKeypress (juce::KeyPress::backspaceKey, 0);
+            break;
+        case handControl:
+            info.setInfo ("Hand Control (Camera, Experimental)", "Work AURORA with your hand in front of the camera", "View", 0);
+            info.setTicked (view.getHandControl().isEnabled());
+           #if AURORA_HAND_VISION
+            info.setActive (HandCamera::isSupported());
+           #else
+            info.setActive (false);
+           #endif
+            info.addDefaultKeypress ('h', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+            break;
+        case lightInstrument:
+            info.setInfo ("Improvisation Studio", "Play in the air, together with Aurora and the connected AIs", "View", 0);
+            info.setTicked (view.getLightView().isOpen());
+            info.addDefaultKeypress ('l', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+            break;
+        case letAiAct:
+            info.setInfo ("Let Claude Act", "AI apps (Claude Desktop, ...) may change this project, play and stop by themselves; every step can be undone", "View", 0);
+            info.setTicked (aiActsUnasked && isMcpEnabled());
+            break;
+        case showHome:
+            info.setInfo ("Home", "Back to the start screen; the project stays open", "View", 0);
+            info.setActive (! view.isHomeScreenVisible());
             break;
         case zoomIn:
             info.setInfo ("Zoom In", "Show less time, in more detail", "View", 0);
@@ -2511,7 +3826,9 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
             const auto w = workspaceForCommand (id);
             info.setInfo (getWorkspaceName (w), "Show the " + getWorkspaceName (w) + " workspace", "View", 0);
             info.setTicked (view.getWorkspaces().getCurrentWorkspace() == w);
-            info.addDefaultKeypress ('1' + (int) w, cmd);
+            if (id == showMix) info.addDefaultKeypress ('x', 0);
+            else if (id == showCompose) info.setActive (false);
+            else info.addDefaultKeypress ('1' + (int) w, cmd);
             break;
         }
         default:
@@ -2521,9 +3838,47 @@ void AppController::getCommandInfo (juce::CommandID id, juce::ApplicationCommand
 
 bool AppController::perform (const InvocationInfo& info)
 {
+    if (info.commandID == lightInstrument)
+    {
+        view.showLightView (! view.getLightView().isOpen());
+        commandManager.commandStatusChanged();
+        return true;
+    }
+    if (info.commandID == letAiAct)
+    {
+        const bool on = ! (aiActsUnasked && isMcpEnabled());
+        const auto result = setMcpEnabled (on, true);
+        setAiActsUnasked (on && result.wasOk(), true);
+        if (result.failed())
+            view.showStatusMessage (juce::String::fromUTF8 (result.getError().c_str()), true);
+        else
+            view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了，AI 应用现在连不进来。"));
+        return true;
+    }
+    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
+        view.showLightView (false);   // nor behind the light instrument
+
+    // Nothing happens behind the start screen: a shortcut that is not about
+    // files shows the workspace it works on first.
+    if (view.isHomeScreenVisible() && info.commandID != newProject && info.commandID != openProject && info.commandID != audioSettings
+        && info.commandID != showHome && info.commandID != handControl)
+        view.showHomeScreen (false);
+
     // These two start or stop a recording themselves.
     if (info.commandID == recordToggle)  { (void) toggleRecording(); return true; }
-    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayStop(); return true; }
+    if (info.commandID == showHome)      { goHome(); return true; }
+    if (info.commandID == handControl)
+    {
+        // Later, not now: it may be the hand itself that chose this, and then the
+        // camera is still busy reporting that very hand.
+        juce::MessageManager::callAsync ([this, stillThere = std::weak_ptr<bool> (alive)]
+        {
+            if (! stillThere.expired())
+                setHandControl (! view.getHandControl().isEnabled());
+        });
+        return true;
+    }
+    if (info.commandID == playStop)      { endMasterVolumeDrag(); togglePlayPause(); return true; }
 
     // A keyboard shortcut can arrive while the mouse still drags the fader or
     // while recording (Ctrl+S, Ctrl+Z, ...): finish that first so the action sees it.
@@ -2551,7 +3906,7 @@ bool AppController::perform (const InvocationInfo& info)
             return true;
         }
 
-        case playStop:      togglePlayStop(); return true;
+        case playStop:      togglePlayPause(); return true;
         case goToStart:
             session.setPositionSeconds (0.0);
             refreshPosition();
@@ -2572,7 +3927,17 @@ bool AppController::perform (const InvocationInfo& info)
             (void) quantizeNotes (roll.getContent().clipId, roll.getSelectedNotes(), roll.getGridBeats());
             return true;
         }
-        case selectAllNotesCommand: view.getWorkspaces().getPianoRoll().selectAll(); return true;
+        case selectAllNotesCommand:
+            if (view.getWorkspaces().getCurrentWorkspace() == Workspace::compose)
+                view.getWorkspaces().getPianoRoll().selectAll();
+            else
+                view.getWorkspaces().getArrangeView().selectAllClips();
+            return true;
+        case copySelectionCommand: (void) copySelection(); return true;
+        case cutSelectionCommand: (void) cutSelection(); return true;
+        case pasteClipboardCommand: (void) pasteClipboard(); return true;
+        case duplicateSelectionCommand: (void) duplicateSelection(); return true;
+        case clearSelectionCommand: clearSelection(); return true;
         case zoomIn:        view.getWorkspaces().getArrangeView().zoomIn(); return true;
         case zoomOut:       view.getWorkspaces().getArrangeView().zoomOut(); return true;
         case zoomToFit:     view.getWorkspaces().getArrangeView().zoomToFit(); return true;
@@ -2586,7 +3951,8 @@ bool AppController::perform (const InvocationInfo& info)
         case showCompose:
         case showMix:
         case showAIStudio:
-            view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
+            if (info.commandID == showMix) view.getWorkspaces().toggleMixer();
+            else view.getWorkspaces().showWorkspace (workspaceForCommand (info.commandID));
             commandManager.commandStatusChanged();
             return true;
 
@@ -2635,13 +4001,24 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, splitAtPlayheadCommand);
             menu.addCommandItem (&commandManager, deleteClipCommand);
             menu.addSeparator();
+            menu.addCommandItem (&commandManager, copySelectionCommand);
+            menu.addCommandItem (&commandManager, cutSelectionCommand);
+            menu.addCommandItem (&commandManager, pasteClipboardCommand);
+            menu.addCommandItem (&commandManager, duplicateSelectionCommand);
+            menu.addCommandItem (&commandManager, clearSelectionCommand);
+            menu.addSeparator();
             menu.addCommandItem (&commandManager, selectAllNotesCommand);
             menu.addCommandItem (&commandManager, quantizeNotesCommand);
             menu.addSeparator();
             menu.addCommandItem (&commandManager, analyseClipsCommand);
             break;
         case 2:
-            for (auto id : { showArrange, showCompose, showMix, showAIStudio })
+            menu.addCommandItem (&commandManager, showHome);
+            menu.addCommandItem (&commandManager, handControl);
+            menu.addCommandItem (&commandManager, lightInstrument);
+            menu.addCommandItem (&commandManager, letAiAct);
+            menu.addSeparator();
+            for (auto id : { showArrange, showMix, showAIStudio })
                 menu.addCommandItem (&commandManager, id);
             menu.addSeparator();
             for (auto id : { zoomIn, zoomOut, zoomToFit })

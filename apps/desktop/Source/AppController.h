@@ -5,6 +5,10 @@
 
 #include "ClipAnalyser.h"
 #include "MainComponent.h"
+#include "PlanetList.h"
+#if AURORA_HAND_VISION
+ #include "HandCamera.h"
+#endif
 
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/CloudModel.h"
@@ -14,6 +18,8 @@
 #include "aurora/agent/McpSocketServer.h"
 #include "aurora/agent/ToolRegistry.h"
 #include "aurora/analysis/ClipAnalysisStore.h"
+#include "aurora/body/BodyServer.h"
+#include "BandCaller.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -26,6 +32,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace aurora::desktop
 {
@@ -71,16 +79,26 @@ public:
         addInstrumentTrackCommand,
         quantizeNotesCommand,
         selectAllNotesCommand,
+        copySelectionCommand,
+        cutSelectionCommand,
+        pasteClipboardCommand,
+        duplicateSelectionCommand,
+        clearSelectionCommand,
         importMidiCommand,
         exportMidiCommand,
-        analyseClipsCommand
+        analyseClipsCommand,
+        showHome,
+        handControl,
+        lightInstrument,
+        letAiAct
     };
 
     /** Menu item ids of Transport > Recording Input (not commands: they only pick a device). */
     static constexpr int recordingInputMenuBase = 0x3000;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
-    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave);
+    AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
+                   bool playtestAutoApprove = false);
     ~AppController() override;
 
     juce::ApplicationCommandManager& getCommandManager() noexcept { return commandManager; }
@@ -97,6 +115,18 @@ public:
     bool needsDiscardConfirmation();
 
     bool isPlaying() const;
+
+    /** Back to the start screen; the project stays open. Playback pauses, and a
+        recording has to be stopped first. */
+    void goHome();
+
+    /** Turns the camera and the hand on or off. Off at every start. */
+    void setHandControl (bool);
+
+    /** Shows which AIs are connected (the planets in AI Studio and on the start screen). */
+    void refreshAgents();
+    /** Makes a new, empty planet and opens it; returns its id. */
+    juce::String createPlanet();
 
     /** Set by the smoke test so that no message box appears (errors still go to the status bar). */
     bool suppressDialogs = false;
@@ -159,6 +189,7 @@ public:
     core::Result deleteTrack (engine::TrackId);
     core::Result setTrackMute (engine::TrackId, bool muted);
     core::Result setTrackSolo (engine::TrackId, bool solo);
+    core::Result setInstrument (engine::TrackId, engine::InstrumentPreset);
 
     /** MIDI (M3a), each one undo step through its command. */
     core::Result addInstrumentTrack();
@@ -211,6 +242,13 @@ public:
         McpSocketServer::connectionFile() unless mcpConnectionFile is set first. */
     core::Result setMcpEnabled (bool enabled, bool remember);
     bool isMcpEnabled() const;
+    /** Lets AI apps change the project, play and stop without asking each time
+        (agent::mayRunUnasked); every change stays one undo step. Off until the
+        user switches it on. `remember` stores the choice. */
+    void setAiActsUnasked (bool, bool remember);
+    bool doesAiActUnasked() const noexcept { return aiActsUnasked; }
+    /** Where what the user wants changed in AURORA is written down, one line each. */
+    juce::File feedbackFile;
     /** Turns MCP on at start-up if the user left it on (not called by the smoke test). */
     void restoreAssistantSettings();
     juce::File mcpConnectionFile;
@@ -220,6 +258,9 @@ public:
         model is installed, previewAiRequest asks the model on a background thread
         and the preview appears when it answers (Cancel stops it). */
     bool isLocalModelAvailable() const;
+    /** The smoke test switches this off, so that its result does not depend on
+        whether this computer has the model. */
+    bool localModelAllowed = true;
     void downloadOrCancelLocalModel();
 
     /** M6e: the cloud tier, after the rules and the local model. `newApiKey`
@@ -232,11 +273,30 @@ public:
     /** Where cloud requests go (the smoke test points it at a local fake). */
     std::string cloudUrl = agent::cloud::anthropicMessagesUrl;
 
+    /** Lets the user call the players of their list into the studio, and starts
+        those that come with AURORA a little later (not called by the smoke test). */
+    void enableBand (const juce::File& list);
+
     /** The MCP server, for the smoke test. */
     agent::McpServer& getMcpServer() noexcept   { return *mcpServer; }
 
-    /** Starts recording from the chosen input, or stops it and adds what was
-        recorded as clips on new tracks (one undo step, "Record"). */
+    /** Opens the local connection a brain uses (docs/BODY_LINK.md). The default file is
+        in the user's settings folder; the smoke test passes its own. */
+    core::Result startBodyLink (const juce::File& connectionFile = {});
+    /** Recent projects and orb preferences; from then on they are saved too. */
+    void restoreHomeSettings();
+    bool isBodyServerListening() const noexcept { return bodyServer != nullptr && bodyServer->isRunning(); }
+    /** The drummer that follows a brain ("跟着我打鼓"). Off until the user asks. */
+    void setDrummerEnabled (bool);
+    /** False, with a notice, when no external brain is connected. */
+    bool setDrummerSource (bool external);
+    double getDrummerBpm() const noexcept;
+    bool isDrummerEnabled() const noexcept;
+    bool isBodyClientConnected() const noexcept { return bodyServer != nullptr && bodyServer->isConnected(); }
+
+    /** Starts recording from the chosen input, or stops it and adds the take
+        at the captured playhead on the selected/last recording track (one
+        undo step, "Record"). */
     core::Result toggleRecording();
     bool isRecording() const;
 
@@ -279,6 +339,7 @@ public:
     /** What the 30 Hz timer does: stop at the end of the content, refresh
         Play/Stop and the position. Public so the smoke test can run it directly. */
     void updateTransport();
+    void watchSoundDevice();
 
     //==============================================================================
     // Autosave and recovery
@@ -325,12 +386,21 @@ private:
     void importAudioWithChooser();
     void openAudioSettings();
     void setTempoFromText (const juce::String&);
-    void togglePlayStop();
+    void togglePlayPause();
+    void stopTransport();
     void exportWavWithChooser();
     void importMidiWithChooser();
     void exportMidiWithChooser();
     void beginMasterVolumeDrag();
     void endMasterVolumeDrag();
+    core::Result moveClips (std::vector<ClipMoveRequest>);
+    core::Result copySelection();
+    core::Result cutSelection();
+    core::Result pasteClipboard();
+    core::Result duplicateSelection();
+    void clearSelection();
+    core::Result transactClipCommands (const std::string& description, std::vector<std::unique_ptr<commands::Command>>,
+                                       const juce::String& successMessage);
 
     /** Commits a fader drag that is still open, so that save, undo, quit and
         every other action see it as one finished undo step. Called first by
@@ -361,10 +431,26 @@ private:
     bool shownAsPlaying = false;
     bool shownAsRecording = false;
     int recordingInput = 0;
+    engine::TrackId recordingTargetTrack = 0;
+    double recordingStartSeconds = 0.0;
+    double transportStartSeconds = 0.0;
+    bool recordingPaused = false;
     bool masterDragOpen = false;    ///< a fader drag's CommandBus transaction is open
     engine::ClipId openMidiClipId = 0;   ///< the clip the piano roll shows
     engine::TrackId automationTrackId = 0;   ///< the track the automation editor shows (0 = closed)
     juce::String automationKey = "0:volume"; ///< its parameter, "<effectId>:<parameterId>"
+
+    struct ClipboardClip
+    {
+        engine::EditItemSnapshot snapshot;
+        engine::TrackId trackId = 0;
+        double startSeconds = 0.0, lengthSeconds = 0.0;
+    };
+    enum class EditClipboardKind { empty, clips, notes };
+    EditClipboardKind editClipboardKind = EditClipboardKind::empty;
+    std::vector<ClipboardClip> clipClipboard;
+    std::vector<PianoRollNote> noteClipboard;
+    double noteClipboardFirstBeat = 0.0;
     PianoRollContent makePianoRollContent() const;
     MixContent makeMixContent() const;
 
@@ -397,6 +483,12 @@ private:
     agent::cloud::CloudSettings cloudSettings;
     std::unique_ptr<agent::cloud::CloudUsageLedger> cloudUsage = std::make_unique<agent::cloud::CloudUsageLedger>();   ///< in memory until restoreAssistantSettings
     bool cloudSettingsPersist = false;
+    PlanetList planets;
+    void savePlanets();
+   #if AURORA_HAND_VISION
+    std::unique_ptr<HandCamera> handCamera;
+   #endif
+    void planetsChanged();
     void stopThinking();
     std::shared_ptr<bool> aliveToken = std::make_shared<bool> (true);   ///< background results check it
     int aiRequestSerial = 0;                     ///< a model answer for an older request is ignored
@@ -410,11 +502,29 @@ private:
     /** Tells a waiting MCP client that its change was not applied, and why. */
     void declineMcpRequest (const std::string& reason);
     void refreshMcpState();
+    /** Tools for what is not in the project: playing, the light instrument, the user's wishes. */
+    void registerBodyTools();
+    bool aiActsUnasked = false;
     void requestApproval (std::uint64_t ticket, agent::PendingChange, const std::string& clientName,
                           std::function<void (const agent::ExecutionReport&)> done) override;
     void withdrawApproval (std::uint64_t ticket, const std::string& reason) override;
 
     project::Autosave* autosave = nullptr;
+    struct BodyAudioCallback;
+    struct BodyMicSender;
+    std::unique_ptr<body::BodyServer> bodyServer;
+    std::unique_ptr<body::AudioBridge> audioBridge;
+    std::unique_ptr<BandCaller> band;
+    std::unique_ptr<BodyAudioCallback> bodyAudio;
+    std::unique_ptr<BodyMicSender> bodyMicSender;
+    void updateBody();
+    void updateDrummerStrip();
+    std::uint32_t shownFailovers = 0;
+    void rememberRecentProject (const juce::File& folder);
+    juce::StringArray recentProjects;
+    bool homeSettingsPersist = false;   ///< only after restoreHomeSettings (the smoke test never writes the user's settings)
+    std::atomic<body::AiState> bodyState { body::AiState::resting };
+    bool playtestAutoApprove = false;
     bool autosaveWritten = false;   ///< this session wrote (or recovered) the slot
     commands::CommandBus::HistoryPosition autosavedPosition = 0;
     juce::uint32 lastAutosaveCheckMs = 0;
@@ -423,6 +533,9 @@ private:
     std::map<std::pair<engine::TrackId, engine::EffectId>, std::string> pluginWindowStates;
     commands::CommandBus::HistoryPosition pluginWindowCheckPosition = 0;
     juce::uint32 lastPluginWindowCheckMs = 0;
+    double watchedPosition = -1.0;        ///< watchSoundDevice
+    juce::uint32 watchedSinceMs = 0;
+    int soundRestarts = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };

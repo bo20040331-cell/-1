@@ -47,9 +47,10 @@ struct ToolSpec
     /** At least one of these groups must be fully given, e.g. {{"track"}, {"track_name"}}.
         Empty = no such rule. Exactly one group may be given. */
     std::vector<std::vector<std::string>> oneOf;
-    /** True: the tool builds a Command (needs the user's approval and is undoable).
-        False: the tool only reads the project and answers with JSON. */
+    /** True: the tool builds an undoable Command. False for reads and actions. */
     bool modifiesProject = true;
+    /** Action tools are approved and executed, but do not create Commands or transactions. */
+    bool requiresApproval = false;
 
     /** JSON Schema ("type": "object") of the arguments, for MCP clients. */
     Json inputSchema() const;
@@ -69,6 +70,10 @@ struct Tool
 
     /** Read-only tools: answer with JSON. Must not change the project. */
     std::function<core::Result (const Json& arguments, Json& answer)> read;
+    /** Approved non-command action. */
+    std::function<core::Result (const Json& arguments, std::string& result)> act;
+    /** Optional side-effect-free check run both when previewing and approving an action. */
+    std::function<core::Result (const Json& arguments)> checkAction;
 };
 
 /** The tools the agent knows. Message thread only. */

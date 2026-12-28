@@ -15,9 +15,9 @@ AuroraDesktop (apps/desktop)            JUCE GUI 應用程式，輸出 AURORA.ex
 ├── ArrangeView                         多軌時間軸：音軌標頭（M/S/X）、小節尺規、片段與波形、播放線、縮放捲動（M2a）；
 │                                       選取、拖曳移動、拖邊修剪、吸附拍子、拖入檔案（M2b，拖動中只顯示預覽，放開才送出一個命令）；
 │                                       只負責顯示，使用者操作經回呼交給 AppController 轉成命令；波形用 JUCE AudioThumbnail（背景執行緒讀檔）
-├── AssistantPanel                      AI Studio 的 AI 助手（M6b）：輸入一句話、看步驟、Apply／Cancel、Undo AI change；只負責顯示，AppController 呼叫 Agent
+├── AssistantPanel                      AI 助手的狀態（M6b；對話畫面是小球上方的 AssistantPopup），以及 AI Studio 裡被點選星球的設定（名字、放哪個 AI、該 AI 的連線）
 ├── PianoRollView                       Compose 的鋼琴卷簾（M3a）：一個 MIDI 片段的音符，加／選／移／改長度／刪除；只負責顯示，放開滑鼠才回報一個改動
-├── AIStudioView                        AI Studio 工作區（M5b）：AnalysisPanel（每個音訊片段的速度／調性、Analyse、Analyse All、Use Tempo）；下方預留給 M6 的 AI 助手面板
+├── AIStudioView                        AI Studio 工作區（M5b）：AnalysisPanel（每個音訊片段的速度／調性、Analyse、Analyse All、Use Tempo）；上方是 AgentSky：每顆星球（PlanetButton，和大球同一種玻璃球，顏色與星環由星球 id 隨機生成）放一個 AI，名單在 PlanetList，已接上的也出現在 HomeScreen
 ├── ClipAnalyser                        M5b 背景分析執行緒：讀片段聲音（decodeMonoAudio）→ estimateTempo／estimateKey → 交回 UI 執行緒存進 ClipAnalysisStore
 ├── MixView                             Mix 工作區（M4a）：每軌推桿、聲像、M／S、電平表，總輸出；拖動以交易包成一個 Undo 步驟
 ├── AudioSettingsDialog                 輸出裝置、取樣率、緩衝區大小
@@ -52,6 +52,12 @@ aurora_agent_llm (core/agent/llm)       本機小模型（M6d）：唯一連結 
 
 aurora-mcp (apps/mcp-bridge)            AI 應用程式啟動的小程式：MCP stdin/stdout ⇄ 本機 socket ⇄ AURORA（McpSocketServer，在 core/agent/daw）
 
+aurora_body (core/body)                 訊框、節拍時鐘、排程、試聽、跟拍鼓手（純 C++；大腦介面在 BeatSource.h）；aurora_body_server 是只綁 127.0.0.1 的連線，AppController 擁有它。見 docs/BODY_LINK.md。
+
+aurora_hand (core/hand)                 手的形狀 → 游標、按、拖（純 C++）；aurora_hand_vision 在相機畫面裡認最多兩隻手（見 HAND_CONTROL.md）
+
+aurora_jam (core/jam)                   光琴：會聽、會接話的四個樂手與聲音合成（純 C++，不綁平台；見 LIGHT_INSTRUMENT.md）
+
 aurora_project (core/project)           純 C++20
 ├── ProjectSettings                     名稱、Tempo、拍號、取樣率與驗證規則
 ├── ProjectCommands                     SetTempo／SetTimeSignature／RenameProject
@@ -64,6 +70,12 @@ aurora_analysis (core/analysis)         純 C++20，不依賴其他 AURORA 模�
 ├── estimateTempo                       速度（BPM）偵測
 ├── estimateKey                         調性偵測
 └── ClipAnalysisStore                   每個片段的分析結果（依片段目前播放的檔案範圍；修剪後視為未分析），只在 UI 執行緒使用
+
+aurora_theory (core/theory)             純 C++20＋nlohmann/json，不依賴其他 AURORA 模組（見 THEORY.md）
+├── Note／Clip／TimeSignature            以拍為單位的音符與片段；拍、小節、秒換算
+├── Key／spellPitch／scaleDegree         依調性拼寫音名（Eb 不寫 D#）、級數
+├── detectKey／refineMinorForm          從音符判斷調性（Krumhansl–Kessler＋旋律線索）與小調種類
+└── validateClip／parseClipJson／緊湊文字   片段驗證、JSON 讀入前把關、可來回轉換的文字格式
 
 aurora_commands (core/commands)         純 C++20
 ├── Command                             validate／apply／revert 介面
@@ -80,6 +92,7 @@ aurora_engine_tests (tests/engine)      Catch2，用真正的 Tracktion Engine �
 相依方向：`apps/desktop → core/engine → core/project → core/commands → core/foundation`；AI 助手：`core/agent/daw → core/engine＋core/agent → core/commands`（`core/agent` 本身不依賴 engine 與 JUCE）。
 
 - **Tracktion**：只有 `core/engine` 的 `.cpp` 會 include。公開標頭完全不出現 Tracktion 型別：`EngineHost` 與 `EditSession` 以不透明的 `Impl` 持有 Tracktion 物件（定義在 `.cpp`；`src/EngineHostImpl.h` 只有前置宣告），對外介面只用 AURORA、JUCE 與標準型別（例如片段 id 是 `ClipId`＝`uint64_t`）。桌面程式不直接使用任何 Tracktion 型別。
+- **`core/theory`** 獨立於其他模組（標準函式庫＋nlohmann/json），離線、可重現；會配置記憶體，不可在音訊執行緒呼叫。目前還沒有其他模組呼叫它，接到 AI 助手與 Compose 工作區是下一步。
 - **`core/analysis`** 獨立於其他模組（只用標準函式庫），之後由 `core/engine`／桌面程式在背景執行緒呼叫；不可在音訊執行緒呼叫。
 - **JUCE**：桌面程式本身是 JUCE GUI 程式，大量使用 JUCE；`core/engine` 也使用 JUCE。`core/foundation`、`core/commands`、`core/project`、`core/agent` 不依賴 JUCE，所以 `aurora_tests` 不必編譯 JUCE。
 - JUCE 與 Tracktion 的模組原始碼只在 `aurora_engine` 這個靜態函式庫裡編譯一次，桌面程式與引擎測試連結它。

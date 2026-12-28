@@ -5,12 +5,22 @@
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/DawTools.h"
 #include "aurora/agent/RuleBasedIntentParser.h"
+#include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/TrackCommands.h"
+#include "aurora/engine/testing/HostedAudio.h"
+#include "aurora/project/ProjectCommands.h"
 #include "EngineTestHost.h"
+#include "EngineTestUtils.h"
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <vector>
+#include <cstdlib>
+#include <chrono>
 
 using namespace aurora;
 using agent::Json;
@@ -24,10 +34,15 @@ namespace
         project::ProjectDocument document;
         agent::ToolRegistry tools;
         agent::Agent agent { tools, document.getCommandBus() };
+        int lifecycleCalls = 0;
 
         Project()
         {
-            REQUIRE (agent::registerDawTools (tools, session, document).wasOk());
+            agent::ProjectActions actions;
+            actions.createNew = [this] { ++lifecycleCalls; return core::Result::ok(); };
+            actions.open = [this] (const std::filesystem::path&) { ++lifecycleCalls; return core::Result::ok(); };
+            actions.save = [this] (const std::optional<std::filesystem::path>&) { ++lifecycleCalls; return core::Result::ok(); };
+            REQUIRE (agent::registerDawTools (tools, session, document, std::move (actions)).wasOk());
         }
 
         /** Parses, prepares and approves; returns the report. */
@@ -65,7 +80,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 9);
+    CHECK (specs.size() == 31);
 
     for (const auto* spec : specs)
     {
@@ -75,6 +90,369 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 
     CHECK_FALSE (p.tools.find ("get_project")->spec.modifiesProject);
     CHECK (p.tools.find ("set_track_mute")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_instrument")->spec.modifiesProject);
+    CHECK (p.tools.find ("duplicate_clip")->spec.modifiesProject);
+    CHECK (p.tools.find ("add_midi_clip")->spec.modifiesProject);
+    CHECK (p.tools.find ("add_notes")->spec.modifiesProject);
+    CHECK (p.tools.find ("remove_notes")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_track_volume")->spec.modifiesProject);
+    CHECK (p.tools.find ("set_track_pan")->spec.modifiesProject);
+    CHECK (p.tools.find ("undo")->spec.requiresApproval);
+    CHECK (p.tools.find ("redo")->spec.requiresApproval);
+    CHECK (p.tools.find ("export_wav")->spec.requiresApproval);
+    CHECK (p.tools.find ("import_audio")->spec.modifiesProject);
+    CHECK_FALSE (p.tools.find ("get_clip_notes")->spec.modifiesProject);
+}
+
+TEST_CASE ("Project lifecycle actions use injected callbacks and protect unsaved work", "[engine][agent]")
+{
+    Project p;
+    agent::PendingChange pending;
+    for (const auto* name : { "new_project", "open_project", "save_project" })
+    {
+        Json args = Json::object();
+        if (std::string (name) != "new_project") args["path"] = (std::filesystem::temp_directory_path() / "aurora-action-not-created.aurora").string();
+        REQUIRE (p.agent.prepareAction (name, args, pending).wasOk());
+        CHECK (p.agent.approve (std::move (pending)).succeeded);
+    }
+    CHECK (p.lifecycleCalls == 3);
+    REQUIRE (p.agent.prepareAction ("open_project", Json { { "path", "relative-project" } }, pending).wasOk());
+    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.agent.prepareAction ("save_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed()); // an existing location is never overwritten
+    CHECK (p.lifecycleCalls == 3);
+    const auto uniqueSuffix = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto appearsAfterPreview = std::filesystem::temp_directory_path()
+                                     / ("aurora-save-action-appears-after-preview-" + std::to_string (uniqueSuffix));
+    std::error_code pathError;
+    REQUIRE_FALSE (std::filesystem::exists (appearsAfterPreview, pathError));
+    REQUIRE (p.agent.prepareAction ("save_project", Json { { "path", appearsAfterPreview.string() } }, pending).wasOk());
+    REQUIRE (std::filesystem::create_directory (appearsAfterPreview, pathError));
+    CHECK_FALSE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.lifecycleCalls == 3);
+    std::filesystem::remove_all (appearsAfterPreview, pathError);
+    REQUIRE (p.document.execute (std::make_unique<project::RenameProjectCommand> (p.document.getSettingsForCommands(), "Changed")).wasOk());
+    CHECK (p.agent.prepareAction ("new_project", Json::object(), pending).failed());
+    CHECK (p.agent.prepareAction ("open_project", Json { { "path", std::filesystem::temp_directory_path().string() } }, pending).failed());
+
+    for (const auto* name : { "new_project", "open_project" })
+    {
+        Project changedAfterPreview;
+        Json args = Json::object();
+        if (std::string (name) == "open_project") args["path"] = std::filesystem::temp_directory_path().string();
+        REQUIRE (changedAfterPreview.agent.prepareAction (name, args, pending).wasOk());
+        REQUIRE (changedAfterPreview.document.execute (std::make_unique<project::RenameProjectCommand> (
+            changedAfterPreview.document.getSettingsForCommands(), "Unsaved after preview")).wasOk());
+        CHECK_FALSE (changedAfterPreview.agent.approve (std::move (pending)).succeeded);
+        CHECK (changedAfterPreview.lifecycleCalls == 0);
+    }
+}
+
+TEST_CASE ("Approved action tools execute without opening an undo transaction", "[engine][agent]")
+{
+    Project p;
+    auto& bus = p.document.getCommandBus();
+    REQUIRE (bus.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepareAction ("undo", Json::object(), pending).wasOk());
+    const auto historyBefore = bus.getHistoryPosition();
+    const auto report = p.agent.approve (std::move (pending));
+    CHECK (report.succeeded);
+    CHECK (report.action);
+    CHECK (report.undoDescription == "Undid Add Track");
+    CHECK (bus.getHistoryPosition() != historyBefore); // undo changes history position, action creates no additional step
+    CHECK (bus.getNumUndoSteps() == 0);
+    REQUIRE (p.agent.prepareAction ("redo", Json::object(), pending).wasOk());
+    CHECK (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (bus.getNumUndoSteps() == 1);
+
+    CHECK (p.agent.prepareAction ("redo", Json::object(), pending).failed()); // nothing left to redo
+    REQUIRE (bus.beginTransaction ("test").wasOk());
+    CHECK (p.agent.prepareAction ("undo", Json::object(), pending).failed());
+    bus.rollbackTransaction();
+}
+
+TEST_CASE ("Undo and redo actions refuse while recording", "[engine][agent][record]")
+{
+    engine::testing::HostedAudio audio (tests::getEngineHost(), 44100.0, 512, 2);
+    Project p;
+    p.session.setRecordingFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aurora-agent-action-recording"));
+    juce::AudioBuffer<float> input (2, audio.getBlockSize());
+    input.clear();
+    audio.process (input);
+    const auto inputs = p.session.getAudioInputs();
+    REQUIRE_FALSE (inputs.empty());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    for (const auto* name : { "undo", "redo" })
+    {
+        agent::PendingChange pending;
+        const auto prepared = p.agent.prepareAction (name, Json::object(), pending);
+        CHECK (prepared.failed());
+        CHECK (prepared.getError().find ("recording") != std::string::npos);
+    }
+    (void) p.session.stopRecording();
+
+    REQUIRE (p.document.getCommandBus().execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepareAction ("undo", Json::object(), pending).wasOk());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto report = p.agent.approve (std::move (pending));
+    CHECK_FALSE (report.succeeded);
+    CHECK (report.error.find ("recording") != std::string::npos);
+    (void) p.session.stopRecording();
+}
+
+TEST_CASE ("WAV action rejects unsafe target paths before rendering", "[engine][agent]")
+{
+    Project p;
+    const auto* exportTool = p.tools.find ("export_wav");
+    REQUIRE (exportTool != nullptr);
+    const auto root = std::filesystem::temp_directory_path();
+    std::string result;
+    auto call = [&] (const std::string& path, const std::string& directory)
+    {
+        return exportTool->act (Json { { "path", path }, { "directory", directory } }, result);
+    };
+    CHECK (call ("relative.wav", root.string()).failed());
+    CHECK (call ((root / "outside.wav").string(), (root / "missing-aurora-export-dir").string()).failed());
+    CHECK (call ((root / "wrong.mp3").string(), root.string()).failed());
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    auto existing = temp.folder.getChildFile ("aurora-existing.wav");
+    REQUIRE (existing.replaceWithText ("keep this original WAV placeholder"));
+    REQUIRE (existing.existsAsFile());
+    CHECK (call (existing.getFullPathName().toStdString(), temp.folder.getFullPathName().toStdString()).failed());
+    CHECK (existing.loadFileAsString() == "keep this original WAV placeholder");
+    agent::PendingChange pending;
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "bad.mp3").string() }, { "directory", root.string() } }, pending).failed());
+    CHECK (p.agent.prepareAction ("export_wav", Json { { "path", (root / "missing-aurora-export-dir" / "bad.wav").string() }, { "directory", (root / "missing-aurora-export-dir").string() } }, pending).failed());
+    if (const auto* systemRoot = std::getenv ("SystemRoot"); systemRoot != nullptr)
+        CHECK (call ((std::filesystem::path (systemRoot) / "aurora-rejected.wav").string(), systemRoot).failed());
+}
+
+TEST_CASE ("WAV directory containment handles roots and boundaries", "[engine][agent]")
+{
+#if defined (_WIN32)
+    CHECK_FALSE (agent::isInsideDirectory (R"(D:\exports)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows\Logs)", R"(C:\Windows)"));
+    CHECK (agent::isInsideDirectory (R"(C:\Windows)", R"(C:\Windows)"));
+    CHECK_FALSE (agent::isInsideDirectory (R"(C:\)", R"(C:\Windows)"));
+#else
+    CHECK (agent::isInsideDirectory ("/tmp/exports/logs", "/tmp/exports"));
+    CHECK (agent::isInsideDirectory ("/tmp/exports", "/tmp/exports"));
+    CHECK_FALSE (agent::isInsideDirectory ("/tmp", "/tmp/exports"));
+#endif
+}
+
+TEST_CASE ("WAV action prepare rejects recording and transactions", "[engine][agent][record]")
+{
+    engine::testing::HostedAudio audio (tests::getEngineHost(), 44100.0, 512, 2);
+    Project p;
+    tests::TempFolder temp;
+    REQUIRE (temp.folder.createDirectory());
+    const auto path = temp.folder.getChildFile ("aurora-recording-export.wav").getFullPathName().toStdString();
+    const auto directory = temp.folder.getFullPathName().toStdString();
+    const Json args { { "path", path }, { "directory", directory } };
+    agent::PendingChange pending;
+    p.session.setRecordingFolder (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("aurora-agent-export-recording"));
+    juce::AudioBuffer<float> input (2, audio.getBlockSize());
+    input.clear();
+    audio.process (input);
+    REQUIRE_FALSE (p.session.getAudioInputs().empty());
+    REQUIRE (p.session.startRecording (0).wasOk());
+    const auto recording = p.agent.prepareAction ("export_wav", args, pending);
+    CHECK (recording.failed());
+    CHECK (recording.getError().find ("recording") != std::string::npos);
+    (void) p.session.stopRecording();
+    REQUIRE (p.document.getCommandBus().beginTransaction ("test").wasOk());
+    CHECK (p.agent.prepareAction ("export_wav", args, pending).failed());
+    p.document.getCommandBus().rollbackTransaction();
+}
+
+TEST_CASE ("DAW tools: track volume and pan require approval and undo", "[engine][agent][mixer]")
+{
+    Project p;
+    REQUIRE (p.run ("add a track").succeeded);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("set_track_volume", { { "track", 1 }, { "db", -6.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (-6.0f).margin (0.01));
+    REQUIRE (p.agent.prepare (p.plan ("set_track_pan", { { "track", 1 }, { "pan", 0.5 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.5f).margin (0.01));
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.0f).margin (0.01));
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f).margin (0.01));
+}
+
+TEST_CASE ("DAW tools: import_audio is an approved undoable command", "[engine][agent][audio]")
+{
+    Project p;
+    tests::TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("mcp-import.wav"), 0.25);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("import_audio", { { "path", engine::toUtf8 (wav) } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    REQUIRE (p.session.getAudioClips().size() == 1);
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioClips().empty());
+}
+
+TEST_CASE ("DAW tools: MIDI clip and note tools use approval and undoable commands", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    auto tracks = p.session.getAudioTracks();
+    REQUIRE (tracks.size() == 1);
+    agent::PendingChange pending;
+    REQUIRE (p.agent.prepare (p.plan ("add_midi_clip", { { "track", 1 }, { "start_beat", 2.0 }, { "length_beats", 8.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 1);
+    const auto id = clips.front().clipId;
+    REQUIRE (p.agent.prepare (p.plan ("add_notes", { { "clip_id", id }, { "pitch", 64 }, { "start_beat", 1.0 }, { "length_beats", 0.5 }, { "velocity", 91 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    Json notes;
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0]["pitch"] == 64);
+    CHECK (notes[0]["start_beat"] == 1.0);
+    CHECK (notes[0]["length_beats"] == 0.5);
+    CHECK (notes[0]["velocity"] == 91);
+    REQUIRE (p.agent.prepare (p.plan ("remove_notes", { { "clip_id", id }, { "pitch", 64 }, { "start_beat", 1.0 } }), pending).wasOk());
+    REQUIRE (p.agent.approve (std::move (pending)).succeeded);
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    CHECK (notes.empty());
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", id } }, notes).wasOk());
+    CHECK (notes.size() == 1);
+    REQUIRE (notes.size() == 1);
+    CHECK (notes[0]["pitch"] == 64);
+    CHECK (notes[0]["start_beat"] == 1.0);
+    CHECK (notes[0]["length_beats"] == 0.5);
+    CHECK (notes[0]["velocity"] == 91);
+}
+
+TEST_CASE ("DAW tools: invalid inputs fail without changing the project", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("add an audio track").succeeded);
+    const auto undoSteps = p.document.getCommandBus().getNumUndoSteps();
+
+    agent::PendingChange change;
+    auto result = p.agent.prepare (p.plan ("set_track_volume", { { "track", 1 }, { "db", engine::EditSession::maxTrackVolumeDb + 1.0 } }), change);
+    CHECK (result.failed());
+    result = p.agent.prepare (p.plan ("set_track_pan", { { "track", 1 }, { "pan", 1.1 } }), change);
+    CHECK (result.failed());
+    CHECK (p.session.getAudioTracks()[0].volumeDb == Approx (0.0f).margin (0.01));
+    CHECK (p.session.getAudioTracks()[0].pan == Approx (0.0f));
+    result = p.agent.prepare (p.plan ("import_audio", { { "path", "missing-file.WAV" } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("does not exist") != std::string::npos);
+    result = p.agent.prepare (p.plan ("import_audio", { { "path", "unsupported.txt" } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("supported extensions") != std::string::npos);
+
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    REQUIRE (p.agent.prepare (p.plan ("add_midi_clip", { { "track", 2 }, { "start_beat", 0.0 }, { "length_beats", 4.0 } }), change).wasOk());
+    REQUIRE (p.agent.approve (std::move (change)).succeeded);
+    const auto clip = p.session.getMidiClips().front();
+    const auto beforeMidi = p.session.getMidiClips();
+    const auto beforeTracks = p.session.getAudioTracks();
+    const auto stepsBeforeFailures = p.document.getCommandBus().getNumUndoSteps();
+
+    result = p.agent.prepare (p.plan ("add_notes", { { "clip_id", 999999 }, { "pitch", 64 }, { "start_beat", 0.0 }, { "length_beats", 1.0 }, { "velocity", 91 } }), change);
+    CHECK (result.failed());
+    result = p.agent.prepare (p.plan ("add_notes", { { "clip_id", clip.clipId }, { "pitch", 64 }, { "start_beat", 3.5 }, { "length_beats", 1.0 }, { "velocity", 91 } }), change);
+    CHECK (result.failed());
+    CHECK (result.getError().find ("4.000000") != std::string::npos);
+    result = p.agent.prepare (p.plan ("add_midi_clip", { { "track", 1 }, { "start_beat", 0.0 }, { "length_beats", 4.0 } }), change);
+    CHECK (result.failed());
+
+    CHECK (p.session.getMidiClips().size() == beforeMidi.size());
+    CHECK (p.session.getMidiClips()[0].clipId == beforeMidi[0].clipId);
+    CHECK (p.session.getMidiClips()[0].notes.empty());
+    CHECK (p.session.getAudioClips().empty());
+    CHECK (p.session.getAudioTracks().size() == beforeTracks.size());
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == stepsBeforeFailures);
+    CHECK (stepsBeforeFailures == undoSteps + 2);   // added instrument track and MIDI clip
+}
+
+TEST_CASE ("DAW tools: set_instrument uses an undoable command", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    REQUIRE (p.run ("set track 1 to bass").succeeded);
+    REQUIRE (p.session.getAudioTracks().size() == 1);
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
+    CHECK (p.document.getCommandBus().getUndoDescription().find ("Set Instrument") == 0);
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Piano");
+    REQUIRE (p.document.getCommandBus().redo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].instrumentPreset == "Bass");
+}
+
+TEST_CASE ("DAW tools: duplicate_clip repeats a clip in one undoable change", "[engine][agent][clips]")
+{
+    Project p;
+    tests::TempFolder temp;
+    const auto wav = tests::writeSineWav (temp.folder.getChildFile ("repeat.wav"), 0.5);
+    REQUIRE (p.document.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    REQUIRE (p.document.execute (std::make_unique<engine::AddTrackCommand> (p.session)).wasOk());
+    const auto track = p.session.getAudioTracks()[1].trackId;
+    REQUIRE (p.document.execute (std::make_unique<engine::ImportAudioClipCommand> (p.session, wav, 0.0, track)).wasOk());
+    const auto original = p.session.getAudioClips()[0];
+    const auto steps = p.document.getCommandBus().getNumUndoSteps();
+
+    const auto report = p.run ("把第二轨的片段重复 4 次");
+    REQUIRE (report.succeeded);
+    CHECK (p.session.getAudioClips().size() == 5);
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == steps + 1);
+    std::vector<double> starts;
+    for (const auto& clip : p.session.getAudioClips())
+        starts.push_back (clip.startSeconds);
+    std::sort (starts.begin(), starts.end());
+    REQUIRE (starts.size() == 5);
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        CHECK (starts[i] == Approx ((double) i * 0.5).margin (0.01));
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    REQUIRE (p.session.getAudioClips().size() == 1);
+    CHECK (p.session.getAudioClips()[0].clipId == original.clipId);
+    REQUIRE (p.document.getCommandBus().redo().wasOk());
+    CHECK (p.session.getAudioClips().size() == 5);
+}
+
+TEST_CASE ("DAW tools: duplicate_clip addresses a MIDI clip by track sequence", "[engine][agent][midi]")
+{
+    Project p;
+    auto trackCommand = std::make_unique<engine::AddTrackCommand> (p.session, -1, engine::TrackKind::instrument);
+    auto* trackRaw = trackCommand.get();
+    REQUIRE (p.document.execute (std::move (trackCommand)).wasOk());
+    auto clipCommand = std::make_unique<engine::CreateMidiClipCommand> (p.session, trackRaw->getTrackId(), 0.0, 4.0);
+    auto* clipRaw = clipCommand.get();
+    REQUIRE (p.document.execute (std::move (clipCommand)).wasOk());
+    REQUIRE (p.document.execute (std::make_unique<engine::AddNotesCommand> (p.session, clipRaw->getClipId(),
+                                                                           std::vector { engine::MidiNoteInfo { 60, 0.0, 1.0, 100 } })).wasOk());
+    const auto steps = p.document.getCommandBus().getNumUndoSteps();
+
+    agent::PendingChange change;
+    REQUIRE (p.agent.prepare (p.plan ("duplicate_clip", { { "track", 1 }, { "sequence", 1 }, { "times", 2 } }), change).wasOk());
+    const auto report = p.agent.approve (std::move (change));
+    REQUIRE (report.succeeded);
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 3);
+    std::sort (clips.begin(), clips.end(), [] (const auto& a, const auto& b) { return a.startBeat < b.startBeat; });
+    CHECK (clips[0].startBeat == Approx (0.0));
+    CHECK (clips[1].startBeat == Approx (4.0));
+    CHECK (clips[2].startBeat == Approx (8.0));
+    CHECK (clips[0].notes == clips[1].notes);
+    CHECK (clips[0].notes == clips[2].notes);
+    CHECK (p.document.getCommandBus().getNumUndoSteps() == steps + 1);
+
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getMidiClips().size() == 1);
 }
 
 TEST_CASE ("DAW tools: one sentence becomes one undoable change", "[engine][agent]")
@@ -129,7 +507,9 @@ TEST_CASE ("DAW tools: get_project describes the project", "[engine][agent]")
     CHECK (j["tracks"][0]["track"] == 1);
     CHECK (j["tracks"][0]["name"] == "Track 1");
     CHECK (j["tracks"][0]["kind"] == "audio");
+    CHECK (j["tracks"][0]["instrument"] == "");
     CHECK (j["tracks"][1]["kind"] == "instrument");
+    CHECK (j["tracks"][1]["instrument"] == "Piano");
     CHECK (j["tracks"][1]["solo"] == true);
     CHECK (j["tracks"][1]["midi_clips"] == 0);
 }
@@ -201,4 +581,204 @@ TEST_CASE ("DAW tools: a failing step rolls back the earlier ones", "[engine][ag
     CHECK (p.document.getSettings().tempoBpm == Approx (120.0));
     CHECK (p.session.getAudioTracks().size() == 1);
     CHECK (p.document.getCommandBus().getNumUndoSteps() == 1);   // only "add a track"
+}
+
+TEST_CASE ("DAW tools: a whole part is written in one undoable step", "[engine][agent][midi]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    const auto apply = [&p] (const std::string& tool, const Json& args)
+    {
+        agent::PendingChange change;
+        const auto prepared = p.agent.prepare (p.plan (tool, args), change);
+        INFO (prepared.getError());
+        return prepared.wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 4 }, { "length_beats", 8 }, { "name", "Hook" }, { "notes", "60:0:1 64:1.5:0.5:90  67:7:1" } }));
+    auto clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 1);
+    CHECK (clips[0].startBeat == Approx (4.0));
+    CHECK (clips[0].name == "Hook");
+    REQUIRE (clips[0].notes.size() == 3);
+    CHECK (clips[0].notes[1].pitch == 64);
+    CHECK (clips[0].notes[1].startBeat == Approx (1.5));
+    CHECK (clips[0].notes[1].velocity == 90);
+
+    auto& bus = p.document.getCommandBus();
+    REQUIRE (bus.undo().wasOk());
+    CHECK (p.session.getMidiClips().empty());
+    REQUIRE (bus.redo().wasOk());
+    REQUIRE (p.session.getMidiClips().size() == 1);
+    CHECK (p.session.getMidiClips()[0].notes.size() == 3);
+
+    // Nonsense changes nothing.
+    for (const auto* notes : { "", "60", "60:0", "60:0:1:90:1", "60:x:1", "128:0:1", "60:-1:1", "60:0:0", "60.5:0:1", "60:0:1:0", "60:7.5:1", "60:0:1 60:0:1", "60:0:1:" })
+    {
+        INFO (notes);
+        CHECK_FALSE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 0 }, { "length_beats", 8 }, { "notes", notes } }));
+        CHECK (p.session.getMidiClips().size() == 1);
+    }
+
+    // Cut, move, delete by the ID that get_project gives.
+    const auto id = p.readProject()["midi_clips"][0]["clip_id"];
+    CHECK_FALSE (apply ("split_clip", { { "clip_id", id }, { "beat", 2 } }));      // outside the clip
+    REQUIRE (apply ("split_clip", { { "clip_id", id }, { "beat", 6 } }));
+    clips = p.session.getMidiClips();
+    REQUIRE (clips.size() == 2);
+    REQUIRE (apply ("move_clip", { { "clip_id", id }, { "start_beat", 20 } }));
+    CHECK (p.session.findMidiClip (id.get<engine::ClipId>())->startBeat == Approx (20.0));
+    CHECK_FALSE (apply ("move_clip", { { "clip_id", id } }));
+    REQUIRE (apply ("delete_clip", { { "clip_id", id } }));
+    CHECK (p.session.getMidiClips().size() == 1);
+    CHECK_FALSE (apply ("delete_clip", { { "clip_id", id } }));
+    REQUIRE (bus.undo().wasOk());
+    CHECK (p.session.getMidiClips().size() == 2);
+}
+
+TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engine][agent]")
+{
+    Project p;
+    for (const auto* spec : p.tools.list())
+    {
+        INFO (spec->name);
+        const bool always = spec->name == "export_wav" || spec->name == "new_project" || spec->name == "open_project" || spec->name == "save_project"
+                            || spec->name == "get_project" || spec->name == "get_clip_notes" || spec->name == "get_notes" || spec->name == "listen_back";
+        CHECK (agent::mayRunUnasked (p.plan (spec->name, Json::object()), p.tools) == ! always);
+    }
+    CHECK_FALSE (agent::mayRunUnasked ({}, p.tools));
+    CHECK_FALSE (agent::mayRunUnasked (p.plan ("no_such_tool", Json::object()), p.tools));
+    auto mixed = p.plan ("set_tempo", { { "bpm", 90 } });
+    mixed.steps.push_back ({ "save_project", Json::object(), "" });
+    CHECK_FALSE (agent::mayRunUnasked (mixed, p.tools));
+}
+
+TEST_CASE ("DAW tools: one call reads the mix and everybody's notes", "[engine][agent]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 8 }, { "length_beats", 8 }, { "notes", "62:4:1 60:1.5:1" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 2 }, { "start_beat", 0 }, { "length_beats", 4 }, { "notes", "40:0:2:90" } }));
+    REQUIRE (apply ("set_track_volume", { { "track", 2 }, { "db", -7.5 } }));
+    REQUIRE (apply ("set_track_pan", { { "track", 2 }, { "pan", 0.25 } }));
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["chords"].empty());   // one note at a time says no chord
+    CHECK (project["unsaved_changes"] == true);
+    CHECK (project["saved_before"] == false);
+    CHECK (project["tracks"][1]["volume_db"] == -7.5);
+    CHECK (project["tracks"][1]["pan"] == 0.25);
+    CHECK (project["tracks"][1]["output"] == "Master");
+    CHECK (project["tracks"][1]["effects"] == Json::array());
+
+    Json notes;
+    REQUIRE (p.agent.read ("get_notes", Json::object(), notes).wasOk());
+    REQUIRE (notes["tracks"].size() == 2);
+    CHECK (notes["tracks"][0]["notes"][0] == Json::array ({ 60, 9.5, 1.0, 100 }));   // in time order
+    CHECK (notes["tracks"][0]["notes"][1][0] == 62);
+    CHECK (notes["tracks"][1]["notes"].size() == 1);
+
+    REQUIRE (p.agent.read ("get_notes", { { "from_beat", 0 }, { "to_beat", 8 } }, notes).wasOk());
+    CHECK (notes["tracks"].size() == 1);
+    REQUIRE (p.agent.read ("get_notes", { { "track", 1 } }, notes).wasOk());
+    CHECK (notes["tracks"].size() == 1);
+    CHECK (p.agent.read ("get_notes", { { "from_beat", 8 }, { "to_beat", 8 } }, notes).failed());
+}
+
+TEST_CASE ("DAW tools: the project says where its chords change", "[engine][agent][chords]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("set_instrument", { { "track", 2 }, { "instrument", "drum_kit" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 4 }, { "length_beats", 8 }, { "notes", "57:0:4 60:0:4 64:0:4 53:4:4 57:4:4 60:4:4" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 2 }, { "start_beat", 0 }, { "length_beats", 12 }, { "notes", "36:0:4 38:0:4 42:0:4" } }));   // drums are no chord
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    REQUIRE (project["chords"].size() == 2);
+    CHECK (project["chords"][0][0] == 4.0);
+    CHECK (project["chords"][0][1] == "Am");
+    CHECK (project["chords"][1][0] == 8.0);
+    CHECK (project["chords"][1][1] == "F");
+
+    REQUIRE (apply ("set_track_mute", { { "track", 1 }, { "muted", true } }));
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["chords"].empty());
+}
+
+TEST_CASE ("DAW tools: listening back needs something that was played", "[engine][agent][listen]")
+{
+    Project p;
+    auto& history = tests::getEngineHost().getOutputHistory();
+    history.clear();
+    Json heard;
+    CHECK (p.agent.read ("listen_back", Json::object(), heard).failed());
+
+    history.prepare (48000.0);
+    std::vector<float> block (480);
+    for (int b = 0; b < 400; ++b)   // four seconds of A minor
+    {
+        for (std::size_t i = 0; i < block.size(); ++i)
+        {
+            const auto t = (b * 480.0 + static_cast<double> (i)) / 48000.0;
+            block[i] = static_cast<float> (0.15 * (std::sin (t * 6.283185307 * 220.0) + std::sin (t * 6.283185307 * 261.63) + std::sin (t * 6.283185307 * 329.63)));
+        }
+        history.push (block.data(), block.data(), block.size());
+    }
+    const auto started = std::chrono::steady_clock::now();
+    REQUIRE (p.agent.read ("listen_back", { { "seconds", 20 } }, heard).wasOk());
+    WARN ("listen_back of 4 s took " << std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count() << " s");
+    CHECK (heard["seconds"] == 4.0);
+    REQUIRE (heard["chords_heard"].size() >= 1);
+    CHECK (heard["chords_heard"][0]["chord"] == "Am");
+    CHECK_FALSE (heard.contains ("to_beat"));   // not playing
+    CHECK (p.agent.read ("listen_back", { { "seconds", 500 } }, heard).failed());
+    history.clear();
+}
+
+TEST_CASE ("DAW tools: AIs that play along see the playhead, how far each track is written, and can name their track", "[engine][agent]")
+{
+    Project p;
+    const auto apply = [&p] (const char* tool, Json args)
+    {
+        agent::PendingChange change;
+        return p.agent.prepare (p.plan (tool, std::move (args)), change).wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    REQUIRE (apply ("add_track", { { "kind", "instrument" } }));
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 224 }, { "length_beats", 32 }, { "notes", "60:1.5:1" } }));
+
+    Json project;
+    REQUIRE (p.agent.read ("get_project", Json::object(), project).wasOk());
+    CHECK (project["playing"] == false);
+    CHECK (project["playhead_beat"] == 0.0);
+    CHECK (project["tracks"][0]["written_until_beat"] == 256.0);
+    CHECK (project["midi_clips"][0]["start_beat"] == 224.0);
+    CHECK (project["midi_clips"][0]["length_beats"] == 32.0);
+
+    Json notes;
+    REQUIRE (p.agent.read ("get_clip_notes", { { "clip_id", project["midi_clips"][0]["clip_id"] } }, notes).wasOk());
+    CHECK (notes[0]["start_beat"] == 1.5);
+    CHECK (notes[0]["project_beat"] == 225.5);
+
+    const auto before = p.session.getAudioTracks()[0].name;
+    REQUIRE (apply ("rename_track", { { "track", 1 }, { "name", " GPT 貝斯 " } }));
+    CHECK (p.session.getAudioTracks()[0].name == "GPT 貝斯");
+    REQUIRE (p.document.getCommandBus().undo().wasOk());
+    CHECK (p.session.getAudioTracks()[0].name == before);
+    CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", "  " } }));
+    CHECK_FALSE (apply ("rename_track", { { "track", 1 }, { "name", std::string (61, 'x') } }));
+    CHECK_FALSE (apply ("rename_track", { { "track", 9 }, { "name", "x" } }));
 }

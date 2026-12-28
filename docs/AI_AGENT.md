@@ -8,6 +8,7 @@ AURORA 的 AI 助手讓使用者用一句話操作 DAW，例如「把第二軌�
 
 | 塊 | 內容 | 狀態 |
 |---|---|---|
+| M3d | 新增 `set_instrument` 工具，支援七種內建樂器與 Undo／Redo | 本地實作完成；待 CI 編譯與測試 |
 | M6a | 助手核心（`core/agent`）、離線規則解析、操作專案的工具（`core/agent/daw`） | 完成，已合併（PR #12） |
 | M6b | AI Studio 的助手面板（`AssistantPanel`，放在 M5 的 AIStudioView 分析面板下方）：輸入一句話 → 看步驟 → Apply／Cancel → Undo AI change | 完成，已合併（PR #26） |
 | M6c | MCP 伺服器（標準 MCP，stdio）：任何支援 MCP 的用戶端（Claude Desktop、OpenCode 等，可接免費模型）都能用同一套工具操作 AURORA；修改仍需使用者在 AURORA 裡按 Apply | 完成，已合併（PR #27） |
@@ -82,7 +83,8 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 
 | 工具 | 參數 | 命令 |
 |---|---|---|
-| `get_project`（唯讀） | 無 | 回傳名稱、tempo、拍號、總音量、長度、軌道清單（編號、名稱、種類、靜音、獨奏、片段數） |
+| `get_project`（唯讀） | 無 | 回傳名稱、tempo、拍號、總音量、長度、軌道清單（編號、名稱、種類、靜音、獨奏、片段數）、調（`key`）與和弦（`chords`：從所有非鼓的音符算出，看不出來就留空，不猜） |
+| `listen_back`（唯讀） | `seconds` | 剛才真的從 AURORA 出去的聲音：響度、峰值、調、速度、和弦、對應的拍子。播放前先說「還沒播過」 |
 | `set_tempo` | `bpm`（20–999）或 `change_bpm` | SetTempoCommand；相對變化會限制在合法範圍 |
 | `set_time_signature` | `numerator`、`denominator` | SetTimeSignatureCommand |
 | `rename_project` | `name` | RenameProjectCommand |
@@ -121,8 +123,11 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 | 獨奏第三軌、只聽軌道 1、solo／unsolo track 1 | `set_track_solo` |
 | 總音量調小一點（-3 dB）、總音量調到 -6 dB、make the master quieter | `set_master_volume` |
 | 把第二軌調小聲、把第二軌音量調到 -12 | `set_track_volume`（M4 合併後才有此工具） |
+| 把第二軌換成電鋼琴、把第一軌換成鼓組 | `set_instrument`（Piano、Electric Piano、Bass、Pad、Lead、Pluck、Drum Kit；可 Undo） |
 | 給第二軌加混響／延遲／壓縮／EQ | `add_effect`（M4 合併後才有此工具） |
 | 把專案改名為「夏天」、rename the project to Summer | `rename_project` |
+
+`set_instrument` 的 AI 參數為 `track` 或 `track_name` 加上 `instrument`。穩定值為 `piano`、`electric_piano`、`bass`、`pad`、`lead`、`pluck`、`drum_kit`。規則式解析器接受中文與英文音色名稱；修改只透過 `SetInstrumentCommand` 寫入，並由 CommandBus 管理 Undo／Redo。
 
 - 軌道：「第二軌」「第 2 條軌」「軌道 2」「track 2」，或引號中的名稱（「"Vocal" 軌」、`track "Vocal"`）。中文數字一到九百九十九、「兩」、「負」都可以；「一點」「一些」「一下」不當成數字 1。
 - 「去掉／刪除 … 混響」這類**移除效果器**的說法一律拒絕，絕不會被當成刪除音軌。
@@ -132,7 +137,7 @@ aurora_mcp_bridge / aurora-mcp     apps/mcp-bridge（M6c）：AI 應用程式啟
 
 ## 助手面板（M6b）
 
-AI Studio 分頁是 `AssistantPanel`（獨立的 Component；M5 的 AIStudioView 完成後會放在其中一區）。
+對話在右下角小球上方的 `AssistantPopup`；`AssistantPanel` 保存狀態。AI Studio 沒有聊天區，是一片星空：「生出星球」→ 選一個 AI 放上去 → 取名字。Aurora 自己的大腦（BodyLink）不在名單裡：它就是首頁最大那顆星球，接上會亮、下面寫「Aurora，已接上」，沒接上則變暗。其他接上的 AI 會以小星球出現在首頁。新接上的 AI 若還沒有星球會自動得到一顆；使用者移除過的不會自己回來。名單存在 `Assistant.settings` 的 `planets`。移除星球不會切斷那個 AI 的連線。
 
 - 輸入一句話，按 Enter 或 **Preview**：`AppController::previewAiRequest` 用規則解析並 `Agent::prepare`，面板列出步驟（要靠前面步驟的會註明「執行時再檢查」）。**專案不會改變。**
 - **Apply**：`applyAiChange` 先結束推桿拖動，錄音中則拒絕；再 `Agent::approve`。成功後顯示「Done」，整組是一個 Undo 步驟；失敗則顯示原因，專案不變。
@@ -153,12 +158,27 @@ AI 應用程式 ──stdin/stdout（MCP, JSON-RPC 一行一則）──▶ auro
 
 - **開關**：AI Studio 的「Allow AI apps (MCP)」，預設關閉，記在 `<使用者應用程式資料>/AURORA/Assistant.settings`。打開時只在 127.0.0.1 的空閒埠聆聽，並把埠號與隨機權杖寫入 `<使用者應用程式資料>/AURORA/mcp.json`（Windows：`%APPDATA%\AURORA\mcp.json`；非 Windows 一建立就是只有本人可讀寫（0600），做不到就不啟動）；關閉或正常結束時刪除。沒有正確權杖的連線會收到「Not authorised」並被斷開。
 - **工具**：`tools/list` 提供所有唯讀工具（立即回答）、每個修改工具（一次呼叫＝提議一步）以及 `propose_change`（多步、一次 Undo）。說明文字會告訴 AI：修改必須等使用者在 AURORA 按 Apply，回答在那之後才會來。
-- **同意流程**：提議先經 `Agent::prepare` 檢查（不合格立即回錯誤，使用者不會看到），再顯示在助手面板（摘要前標示用戶端名稱），並切到 AI Studio。Apply → 執行並回報結果；Cancel、使用者改打別的指令、另一個提議取代、預覽後專案有變、關掉 MCP → 回報「未套用」與原因。一次只有一個等待中的提議。用戶端送 `notifications/cancelled` 或斷線時，它等待中的提議會從面板撤下（依 MCP 規定，被取消的請求不再回答）。
+- **同意流程**：提議先經 `Agent::prepare` 檢查（不合格立即回錯誤，使用者不會看到），再打開小球的對話顯示（寫明是哪個用戶端想改），不切換頁面。Apply → 執行並回報結果；Cancel、使用者改打別的指令、另一個提議取代、預覽後專案有變、關掉 MCP → 回報「未套用」與原因。一次只有一個等待中的提議。用戶端送 `notifications/cancelled` 或斷線時，它等待中的提議會從面板撤下（依 MCP 規定，被取消的請求不再回答）。
 - **aurora-mcp**：放在 AURORA 旁邊（建置後自動複製；Windows CI 一起上傳）。AURORA 沒開或 MCP 關閉時，每個請求都回「AURORA is not running, or MCP is off…」；下一個請求會再試一次連線。stdin 結束時，最多等 10 分鐘把還欠的回答收完再結束。可用環境變數 `AURORA_MCP_CONNECTION_FILE` 指定連線檔。
 - **版本**：支援 MCP 協定 2025-06-18、2025-03-26、2024-11-05（用戶端要求的版本不支援時回最新版）。`initialize` 必須帶字串 `protocolVersion`。
 - **防護**：欄位型別不對的訊息一律回錯誤，不會讓 AURORA 出例外。單行超過 1 MB（aurora-mcp 與 AURORA 都檢查）、一個用戶端有超過 64 則訊息排隊等訊息執行緒、未讀回覆超過 8 MB，或有回覆要寫但用戶端 3 秒都不讀：該用戶端被斷開。
 
+### 讓 AI 直接動手（使用者自己打開）
+
+開始畫面的「交给 Claude」、View 選單的 **Let Claude Act**，或 AI Studio 裡的「让它直接动手」。預設關閉，只有使用者能打開，設定記在這台電腦（`mcpActsUnasked`）。
+
+- 打開後，`agent::mayRunUnasked` 准許的步驟不用按 Apply 就執行：可撤銷的 Command，以及 `undo`、`redo`、`transport`、`light_instrument`、`write_down_feedback`。走的仍是 `Agent::approve` 同一條路，每次呼叫一個 Undo 步驟。
+- `new_project`、`open_project`、`save_project`、`export_wav` 永遠要問。
+- 正在錄音等不能改的時候，直接回錯誤，不會讓 AI 一直等。
+- 對所有連進來的 AI 應用程式都有效，不只 Claude。
+
+這條路多了幾個工具：`write_midi_clip`（一次寫完一段，`notes` 是 `音高:開始:長度[:力度]`，以空格分開）、`split_clip`、`move_clip`、`delete_clip`、`transport`（播放、停止、移動播放線）、`light_instrument`（指揮光琴的四個樂手）、`write_down_feedback` 與 `get_feedback`（使用者對 AURORA 的意見，存在 `<使用者應用程式資料>/AURORA/Feedback.txt`，不上傳）。
+
+還沒有的：效果器、自動化、總線、修剪、量化、開始錄音；AI 也讀不到播放線、選取、音量與實際聲音。
+
 ### 設定 AI 應用程式
+
+Claude Desktop 可以直接安裝 `Aurora.mcpb`（`apps/mcp-bridge/claude-extension/manifest.json` 加上 `server/aurora-mcp.exe`，用 `mcpb pack` 打包）。其他程式用下面的設定。
 
 按 AI Studio 的「Copy setup」會複製 Claude Desktop 等用的格式（`claude_desktop_config.json`）：
 
@@ -171,6 +191,10 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 ```json
 { "mcp": { "aurora": { "type": "local", "command": ["C:\\...\\aurora-mcp.exe"], "enabled": true } } }
 ```
+
+### 看得出是誰
+
+`McpServer::displayName()` 把技術名字換成大家認得的（`codex-mcp-client` → GPT）。AI 用 `write_midi_clip` 寫的片段名稱會簽上作者（「GPT｜貝斯」）。
 
 ## 本機小模型（M6d）
 
@@ -194,6 +218,26 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 **誠實說明**：雲端開發環境連不到 huggingface.co（網路政策阻擋），所以**真正的 Qwen 模型還沒有實際跑過**。
 已測：llama.cpp 編譯與連結、文法能被 llama.cpp 接受、聊天模板（用 llama.cpp 附的只有詞表的 Qwen2 檔）、缺檔／壞檔的錯誤、提示與解析。
 真模型的測試（`[.model]`，需設環境變數 `AURORA_TEST_LLM_MODEL=<gguf 路徑>`）預設隱藏。小模型對複雜句子可能產生不理想的計畫，這正是要使用者先看步驟再按 Apply 的原因。
+
+### 自己的小助手（底模 + LoRA）
+
+`AdapterAgent`（`core/agent`，純 C++）接的是專案自己練的小模型：一個開放底模加一個 LoRA。它回一個扁平 JSON：`{"action","params"}`、`{"action":"refuse","reason"}` 或 `{"action":"ask","question"}`。
+
+- **放哪裡**：`%APPDATA%\AURORA\Models\aurora-agent\`，或 AURORA 資料夾旁邊的 `Aurora小助手腦\`。裡面要有 `aurora-agent.json`（`name`、`base`、`adapter`、`system_prompt`，提示詞裡的 `{tracks}`、`{tempo}` 會換成現在的專案）和兩個 GGUF。找到就優先用它，沒有才用上面的一般模型。
+- **權重不在這個 repo**，AURORA 也不會下載或上傳它。
+- **防護在身體這邊**：需要音軌時，用使用者的話決定是哪一軌；沒說清楚就反問，不採用模型猜的編號。沒說數字的「大聲／小聲一點」從現在的音量加減。文法只准上面三種形式，參數不能巢狀。之後一樣要預覽、按套用、可以復原。
+- 測試：`AdapterAgentTests.cpp` 不需要模型；設 `AURORA_TEST_AGENT_BRAIN` 指到資料夾，會用真的模型跑一次。
+
+- **做完回頭看**：按套用之後，`lookBack()` 重新讀專案，核對真的改到了才說做好；沒改到就照實說。
+
+## 從 AURORA 叫人進來（樂手名單）
+
+AI 程式連進 AURORA 之後，AURORA 沒辦法反過來叫醒它們；但它們多半有指令版，本機的樂手也是程式。`BandRoster`（`core/agent`，純 C++）讀使用者的名單，`BandCaller`（桌面版）負責開程式。
+
+- **名單**：`%APPDATA%\AURORA\band.json`，或 AURORA 資料夾旁邊的 `樂手名單.json`。每位：`name`、`call`（別名）、`client`（連進來時的名字）、`program`（由上往下找，第一個存在的就用；可用 `%LOCALAPPDATA%` 等和一個 `*`）、`arguments`（`{prompt}` 換成交代的話）、`folder`、`stays`（本機樂手，留著不走）、`with_aurora`＋`with_aurora_arguments`（跟 AURORA 一起開，先坐著等）、`brain`。
+- **怎麼叫**：在即興工作室打名字開頭，或名字加「來／叫／進／找／請」；「大家進來」叫全部。只是提到名字不會叫。
+- **安全**：只有使用者自己打的字能叫人，AI 說的話不行，也沒有工具能改名單。只開 `.exe`，不經過命令列殼層，使用者的話是一個完整參數。開起來的程式跟 AURORA 一起結束（Windows job object），輸出寫在名單旁的 `樂手紀錄`。
+- 名單含個人電腦路徑，不放進 repo。
 
 ## 雲端模型（M6e）
 
@@ -223,6 +267,15 @@ key 不會顯示在畫面上（輸入後即清空，只提示「Key saved」）�
 **誠實說明**：雲端開發環境沒有 API key，也不應花使用者的錢，所以**尚未真的呼叫過 Anthropic**。已測：請求內容（key 只在標頭）、各種回答與錯誤的讀取、
 每月上限與換月、以及透過本機 127.0.0.1 的假伺服器走完真正的 HTTP 來回（`tests/engine/CloudModelClientTests.cpp`）。Linux 版 JUCE 未開 curl，所以 HTTPS 只在 Windows／macOS 有效（Linux 只是開發檢查）。
 
+## 重複片段工具
+
+`core/agent/daw` 註冊 `duplicate_clip`，用 `RepeatClipCommand` 複製音訊或 MIDI 片段，音訊仍引用同一個來源檔。工具需要 `times`（1–64），並以其中一種方式指定片段：
+
+- `{ "clip": 123, "times": 4 }`：指定片段 id。
+- `{ "track": 2, "sequence": 1, "times": 4 }`：指定音軌及片段排序位置；省略 `sequence` 時使用該軌第一段。也可用 `track_name` 代替 `track`。
+
+解析器支援「把第二軌的片段重複 4 次」與「repeat the clip on track 2 four times」。重複緊接在原片段之後；工具預覽、核准、驗證、執行與 Undo 都遵守一般 Agent 的 CommandBus 交易流程。
+
 ## 執行緒
 
 除了本機模型的推論與雲端請求（背景執行緒「AURORA AI」，只產生 Plan，不碰專案），全部在訊息（UI）執行緒執行，和 CommandBus 一樣。助手不碰音訊執行緒；工具只建立命令，命令由 CommandBus 執行。
@@ -241,10 +294,41 @@ MCP 的 socket 接受連線與讀取在背景執行緒，每行訊息用 `Messag
 - `tests/agent/CloudModelTests.cpp`（`aurora_tests`）：雲端請求內容、回答與各種錯誤、每月上限與換月、損壞的用量紀錄被拒且不會拋例外。
 - `tests/engine/CloudUsageLedgerTests.cpp`（`aurora_engine_tests`）：兩個「視窗」與 8 個執行緒同時用，送出次數剛好等於上限；損壞的檔案擋下請求；存不了檔就不送。
 - `tests/engine/CloudModelClientTests.cpp`（`aurora_engine_tests`）：對本機假伺服器的真正 HTTP 來回、錯誤原因、連不上、伺服器一直不回答時按取消在幾秒內結束。
-- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、執行中失敗整組回復。
+- `tests/engine/AgentDawToolsTests.cpp`（`aurora_engine_tests`）：在真正的 EditSession／ProjectDocument 上，一句話 → 一個 Undo 步驟、`get_project`、相對變化與範圍、軌道名稱、錯誤訊息、`duplicate_clip` 重複後的位置與 Undo、執行中失敗整組回復。
 
 ## 目前的限制
 
 - 只懂固定說法；不支援「所有軌」「最後一軌」、一次指定多條軌（「第二軌和第三軌」）。
 - 本機模型尚未用真模型實際跑過（見 M6d）；雲端模型（M6e）尚未用真的 key 呼叫過；目前只支援 Anthropic（Claude）。用 MCP 時，理解句子的是使用者自己的 AI 應用程式。
 - 尚未在開發者的 Windows 電腦上實機試用；雲端 Linux 編譯與測試只是開發檢查。
+# M6f assistant help chat
+
+M6f adds a scrollable assistant transcript and a free, offline help catalog in
+`core/agent/HelpKnowledge`. It classifies obvious questions before plan parsing
+and answers supported topics (recording, import, MIDI, mixing, effects, export,
+save/recovery, MCP, and local/cloud models). Unknown questions list the topics.
+Project edits continue through the existing plan preview and Apply flow.
+
+When cloud is enabled, questions use a free-form cloud answer. Otherwise,
+questions with a known offline topic use the catalog and can show a suggested
+command button. Pressing it submits the text through `previewAiRequest`, so it
+still requires the regular preview and Apply. Unknown questions use a cloud
+model when enabled; the request is cancellable and counted by
+`CloudUsageLedger`. It receives the project JSON summary and no audio or file
+paths. Local-model free-form question answering remains incomplete: the local
+planner currently emits validated plans only.
+
+## MCP MIDI clip tools
+
+`add_midi_clip` creates an empty MIDI clip on an existing instrument track. It takes `track` or `track_name`, plus `start_beat` and `length_beats` (project beats). `get_project` includes the `midi_clips` array with each clip ID so a client can address it. `add_notes` adds one note using `clip_id`, `pitch`, `start_beat`, `length_beats`, and `velocity`; note beats are relative to the clip content. `remove_notes` removes the note identified by `clip_id`, `pitch`, and `start_beat`. `get_clip_notes` returns the note pitch, relative start, length, and velocity without approval. Changes use the existing MIDI commands and go through the standard preview, approval, and CommandBus undo path.
+
+## 核准後執行的 MCP 動作
+
+`tools/list` 現在也包含需核准的動作工具。單一動作會先顯示在 AI Studio，等待使用者按 Apply（或開啟 `--playtest-auto-approve`），再執行；成功與拒絕原因都會回傳。它們不建立 Command，也不新增 undo transaction。
+
+- `undo`、`redo`：使用 CommandBus；錄音或 transaction 期間拒絕，沒有對應歷史時回報原因。
+- `export_wav`：需要絕對 `path` 與已存在的 `directory`；輸出必須是該資料夾的直接子檔、`.wav` 副檔名，且不能覆蓋現有檔案或寫入 Windows 系統／程式目錄。例如 `{ "path": "D:/Exports/song.wav", "directory": "D:/Exports" }`。
+- `new_project`、`open_project`：目前專案有未存檔改動時拒絕。`open_project` 的 `path` 是絕對專案路徑。
+- `save_project`：省略 `path` 存回目前專案；提供新絕對路徑時只接受尚不存在的位置。
+
+桌面專案生命週期由 `AppController` 注入 `ProjectActions` 回呼，agent core 不依賴 desktop app。動作的預覽會顯示工具名與參數。`propose_change` 仍只接受可撤銷的 Command 工具。

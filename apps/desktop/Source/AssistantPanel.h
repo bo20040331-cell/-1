@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "AgentPlanets.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
@@ -9,7 +11,7 @@
 namespace aurora::desktop
 {
 
-/** What the assistant proposes, as the panel shows it. */
+/** What the assistant proposes, as the orb's conversation shows it. */
 struct AssistantPreview
 {
     struct Step
@@ -19,17 +21,16 @@ struct AssistantPreview
         juce::String explanation;         ///< the plan's own words, shown after it, dimmed
     };
 
+    juce::String from;      ///< the AI app that proposes it; empty: the user asked for it here
     juce::String summary;
     std::vector<Step> steps;
 };
 
-/** The AI assistant (M6b): type a sentence, see the steps, Apply or Cancel,
-    and undo the last AI change. Only shows things and reports clicks; the
-    AppController turns them into Agent calls, so every change still goes
-    through the Command API (AGENTS.md §6).
-
-    A self-contained Component, so it can sit in the AI Studio tab now and in
-    a region of the full AI Studio view later. */
+/** The AI assistant's state (M6b) and the settings of the AIs. The conversation
+    itself is the AssistantPopup above the orb; it sends through this class and
+    follows it. What shows here, in AI Studio, is only the settings of the
+    planet the user picked. The AppController turns the callbacks into Agent
+    calls, so every change still goes through the Command API (AGENTS.md §6). */
 class AssistantPanel final : public juce::Component
 {
 public:
@@ -39,8 +40,14 @@ public:
     std::function<void()> onApply;
     std::function<void()> onCancel;
     std::function<void()> onUndo;
+    /** The preview, message, answer or thinking state changed (AssistantPopup follows it). */
+    std::function<void()> onStateChanged;
     /** "Allow AI apps (MCP)" was switched (by the user). */
     std::function<void (bool)> onMcpToggled;
+    /** "Act by themselves" was switched (by the user). */
+    std::function<void (bool)> onAutoApplyToggled;
+    void setAutoApplyState (bool on)                       { autoApplyToggle.setToggleState (on, juce::dontSendNotification); }
+    bool isAutoApplyOn() const                             { return autoApplyToggle.getToggleState(); }
     /** "Copy setup" was pressed. */
     std::function<void()> onCopyMcpSetup;
 
@@ -79,25 +86,55 @@ public:
 
     /** One line under the steps: a result (accent colour) or an error (red). */
     void showMessage (const juce::String&, bool isError);
+    void showAnswer (const juce::String& question, const juce::String& answer);
+    void showAnswer (const juce::String& question, const juce::String& answer, const juce::String& suggestedCommand);
+    /** The answer to the last request, empty when that was no question. */
+    const juce::String& getLastAnswer() const noexcept     { return lastAnswer; }
     juce::String getMessage() const                        { return message.getText(); }
 
     void setUndoEnabled (bool);
-    bool isUndoEnabled() const                             { return undoButton.isEnabled(); }
-    /** Example sentences, one line each (at most two lines fit). */
-    void setExamples (const juce::StringArray& lines);
+    bool isUndoEnabled() const noexcept                    { return undoEnabled; }
 
     /** The typed request (the smoke test types through this). */
     void setRequestText (const juce::String&);
-    juce::String getRequestText() const                    { return input.getText(); }
+    /** Sends the typed request, like the button and Enter. */
+    void submit()                                          { requestPreview(); }
+    juce::String getRequestText() const                    { return requestText; }
+    /** The command that would do what the last answer explains, if any. */
+    bool hasSuggestedCommand() const                       { return answerCommand.isNotEmpty(); }
+    void triggerSuggestedCommand();
+
+    /** An AI that can be put on a planet: its key (PlanetList) and name. */
+    struct AiChoice { juce::String ai, name; };
+    /** Shows one planet: its name, the AI on it, and that AI's settings. */
+    void showPlanet (const AgentInfo&, const std::vector<AiChoice>&, const juce::String& givenName);
+    const AgentInfo& getShownPlanet() const noexcept       { return shown; }
+    std::function<void (const juce::String& planet, const juce::String& name)> onPlanetNamed;
+    std::function<void (const juce::String& planet, const juce::String& ai)> onPlanetAiChosen;
+    std::function<void (const juce::String& planet)> onPlanetRemoved;
+    /** Do what the user would do in the name box and the list. */
+    void enterName (const juce::String&);
+    void chooseAi (const juce::String& ai);
+    static constexpr int settingsHeight = 176;
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     void requestPreview();
+    void updateVisibility();
 
-    juce::Label title, hint, examples, message, mcpStatus;
+    void nameEdited();
+    AgentInfo shown;
+    std::vector<AiChoice> choices;
+    juce::TextEditor nameBox;
+    juce::ComboBox aiBox;
+    juce::TextButton removeButton { juce::String::fromUTF8 ("移除星球") };
+    juce::String requestText;
+    bool undoEnabled = false;
+    juce::Label nameLabel, aiLabel, hint, message, mcpStatus;
     juce::ToggleButton mcpToggle { "Allow AI apps (MCP)" };
+    juce::ToggleButton autoApplyToggle { juce::String::fromUTF8 ("让它直接动手，不用每次问我") };
     juce::TextButton copySetupButton { "Copy setup" };
     void cloudEdited();
     juce::ToggleButton cloudToggle { "Cloud model" };
@@ -107,11 +144,9 @@ private:
     juce::Label localModelStatus;
     juce::TextButton localModelButton;
     bool thinking = false;
-    juce::TextEditor input;
-    juce::TextButton previewButton { "Preview" }, applyButton { "Apply" }, cancelButton { "Cancel" },
-                     undoButton { "Undo AI change" };
+    juce::String answerCommand, lastAnswer;
+    void stateChanged()                                    { if (onStateChanged) onStateChanged(); }
     AssistantPreview preview;
-    juce::Rectangle<int> stepsArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AssistantPanel)
 };

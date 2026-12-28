@@ -23,6 +23,32 @@ const LocalModelInfo& defaultLocalModel()
     return info;
 }
 
+AssistantBrain readAssistantBrain (const juce::File& folder)
+{
+    AssistantBrain brain;
+    const auto info = juce::JSON::parse (folder.getChildFile ("aurora-agent.json"));
+    const auto file = [&] (const char* key)
+    {
+        // Plain names only: the file must not point outside its folder.
+        const auto name = info.getProperty (key, {}).toString();
+        return name.isNotEmpty() && name == juce::File::createLegalFileName (name) && ! name.startsWithChar ('.')
+                 ? folder.getChildFile (name) : juce::File();
+    };
+    brain.name = info.getProperty ("name", "Aurora").toString().substring (0, 40);
+    brain.base = file ("base");
+    brain.adapter = file ("adapter");
+    brain.systemPrompt = info.getProperty ("system_prompt", {}).toString().toStdString();
+    return brain;
+}
+
+AssistantBrain findAssistantBrain()
+{
+    if (auto brain = readAssistantBrain (localModelFolder().getChildFile ("aurora-agent")); brain.isValid())
+        return brain;
+    return readAssistantBrain (juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory()
+                                   .getSiblingFile (juce::String::fromUTF8 ("Aurora小助手腦")));
+}
+
 juce::File localModelFolder()
 {
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)

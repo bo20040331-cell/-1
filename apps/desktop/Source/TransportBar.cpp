@@ -8,15 +8,33 @@ namespace aurora::desktop
 
 TransportBar::TransportBar()
 {
-    playStopButton.setTooltip ("Play / Stop (Space)");
-    playStopButton.onClick = [this] { if (onPlayStopClicked) onPlayStopClicked(); };
-    addAndMakeVisible (playStopButton);
+    homeButton.setTooltip (juce::String::fromUTF8 ("回开始画面（专案会留着）"));
+    homeButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    homeButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    homeButton.onClick = [this] { if (onHomeClicked) onHomeClicked(); };
+    addAndMakeVisible (homeButton);
 
-    recordButton.setTooltip ("Record / Stop recording (R)");
+    stopButton.setTooltip ("Stop and return to the transport start");
+    stopButton.setColour (juce::TextButton::textColourOffId, theme::stopped);
+    stopButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    stopButton.setColour (juce::TextButton::buttonOnColourId, theme::buttonPressed);
+    stopButton.onClick = [this] { if (onStopClicked) onStopClicked(); };
+    addAndMakeVisible (stopButton);
+
+    playButton.setTooltip ("Play / Pause (Space)");
+    playButton.setColour (juce::TextButton::textColourOffId, theme::playing);
+    playButton.setColour (juce::TextButton::textColourOnId, theme::text);
+    playButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    playButton.setColour (juce::TextButton::buttonOnColourId, theme::playingActive);
+    playButton.onClick = [this] { if (onPlayClicked) onPlayClicked(); };
+    addAndMakeVisible (playButton);
+
+    recordButton.setTooltip ("Record / Pause recording (R)");
     recordButton.setClickingTogglesState (false);
-    recordButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffe05050));
-    recordButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffc03030));
-    recordButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    recordButton.setColour (juce::TextButton::textColourOffId, theme::record);
+    recordButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordActive);
+    recordButton.setColour (juce::TextButton::textColourOnId, theme::text);
     recordButton.onClick = [this] { if (onRecordClicked) onRecordClicked(); };
     addAndMakeVisible (recordButton);
 
@@ -28,16 +46,16 @@ TransportBar::TransportBar()
         addAndMakeVisible (*caption);
     }
 
-    tempoValue.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    tempoValue.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     tempoValue.setEditable (false, true, false);   // double-click to edit
     tempoValue.setTooltip ("Double-click to change the tempo");
     tempoValue.onTextChange = [this] { if (onTempoEdited) onTempoEdited (tempoValue.getText()); };
     addAndMakeVisible (tempoValue);
 
-    timeSigValue.setFont (juce::FontOptions (20.0f, juce::Font::bold));
+    timeSigValue.setFont (juce::FontOptions (14.0f, juce::Font::bold));
     addAndMakeVisible (timeSigValue);
 
-    positionValue.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.0f, juce::Font::bold));
+    positionValue.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::bold));
     positionValue.setColour (juce::Label::textColourId, theme::accent);
     positionValue.setJustificationType (juce::Justification::centred);
     positionValue.setTooltip ("Playback position (minutes:seconds)");
@@ -53,11 +71,23 @@ TransportBar::TransportBar()
     masterVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 70, 22);
     masterVolume.setTooltip ("Master volume (double-click: back to 0 dB)");
     masterVolume.setValue (0.0, juce::dontSendNotification);
-    masterVolume.setColour (juce::Slider::thumbColourId, theme::accent);
+    masterVolume.setColour (juce::Slider::thumbColourId, theme::wineSoft);
     masterVolume.onDragStart = [this] { if (onMasterVolumeDragStarted) onMasterVolumeDragStarted(); };
     masterVolume.onValueChange = [this] { if (onMasterVolumeChanged) onMasterVolumeChanged ((float) masterVolume.getValue()); };
     masterVolume.onDragEnd = [this] { if (onMasterVolumeDragEnded) onMasterVolumeDragEnded(); };
     addAndMakeVisible (masterVolume);
+
+    assistantOrbButton.setTooltip (juce::String::fromUTF8 ("显示或隐藏助手小球"));
+    assistantOrbButton.setColour (juce::TextButton::buttonColourId, theme::controlStrip);
+    assistantOrbButton.setColour (juce::TextButton::textColourOffId, theme::orbLavender);
+    assistantOrbButton.onClick = [this] { if (onAssistantOrbClicked) onAssistantOrbClicked(); };
+    addAndMakeVisible (assistantOrbButton);
+    mixerButton.setTooltip ("Mixer (X)");
+    mixerButton.setColour (juce::TextButton::buttonColourId, theme::button);
+    mixerButton.setColour (juce::TextButton::buttonOnColourId, theme::wine);
+    mixerButton.setColour (juce::TextButton::textColourOffId, theme::text);
+    mixerButton.onClick = [this] { if (onMixerClicked) onMixerClicked(); };
+    addAndMakeVisible (mixerButton);
 }
 
 void TransportBar::setMasterVolumeDb (float db)
@@ -67,13 +97,11 @@ void TransportBar::setMasterVolumeDb (float db)
 
 void TransportBar::setPlaying (bool playing)
 {
-    playStopButton.setButtonText (playing ? "Stop" : "Play");
-    playStopButton.setToggleState (playing, juce::dontSendNotification);
+    playButton.setToggleState (playing, juce::dontSendNotification);
 }
 
 void TransportBar::setRecording (bool recording)
 {
-    recordButton.setButtonText (recording ? "Stop Rec" : "Rec");
     recordButton.setToggleState (recording, juce::dontSendNotification);
 }
 
@@ -94,23 +122,32 @@ void TransportBar::setPositionText (const juce::String& text)
 
 void TransportBar::paint (juce::Graphics& g)
 {
-    g.fillAll (theme::panel);
+    g.setGradientFill (juce::ColourGradient (theme::controlStrip, 0.0f, 0.0f,
+                                             theme::controlStripBottom, 0.0f, (float) getHeight(), false));
+    g.fillAll();
     g.setColour (theme::outline);
     g.drawHorizontalLine (getHeight() - 1, 0.0f, (float) getWidth());
 
-    g.setColour (theme::text);
-    g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-    g.drawText ("AURORA", getLocalBounds().removeFromLeft (120).withTrimmedLeft (14), juce::Justification::centredLeft);
+    auto controls = juce::Rectangle<int> (8 + homeWidth, 8, 132, 40);
+    g.setColour (theme::background);
+    g.fillRoundedRectangle (controls.toFloat(), 8.0f);
+    g.setColour (theme::outline);
+    g.drawRoundedRectangle (controls.toFloat().reduced (0.5f), 8.0f, 1.0f);
 }
 
 void TransportBar::resized()
 {
     auto area = getLocalBounds().reduced (8);
-    area.removeFromLeft (120);   // brand
+    // The right side first, so a narrow window shortens the fader, not the buttons.
+    assistantOrbButton.setBounds (area.removeFromRight (40).withHeight (36).withY (10));
+    area.removeFromRight (8);
+    mixerButton.setBounds (area.removeFromRight (100).withHeight (36).withY (10));
+    area.removeFromRight (8);
 
-    playStopButton.setBounds (area.removeFromLeft (80));
-    area.removeFromLeft (6);
-    recordButton.setBounds (area.removeFromLeft (80));
+    homeButton.setBounds (area.removeFromLeft (homeWidth).withTrimmedRight (8));
+    auto controls = area.removeFromLeft (132); // joined transport controls
+    for (auto* b : { &recordButton, &playButton, &stopButton })
+        b->setBounds (controls.removeFromLeft (44));
     area.removeFromLeft (12);
     positionValue.setBounds (area.removeFromLeft (120));
     area.removeFromLeft (12);

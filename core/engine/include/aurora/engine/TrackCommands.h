@@ -93,12 +93,12 @@ private:
     TrackId trackId, destination, previous = 0;
 };
 
-/** Turns a track's mute or solo on or off.
-    Command names: "set_track_mute", "set_track_solo". */
+/** Turns a track's mute, solo or recording arm on or off.
+    Command names: "set_track_mute", "set_track_solo", "set_track_record_arm". */
 class SetTrackFlagCommand final : public commands::Command
 {
 public:
-    enum class Flag { mute, solo };
+    enum class Flag { mute, solo, recordArm };
 
     SetTrackFlagCommand (EditSession&, TrackId, Flag, bool on);
 
@@ -117,6 +117,45 @@ private:
     Flag flag;
     bool on;
     bool wasOn = false;
+};
+
+/** Gives a track another name. Command name: "rename_track". */
+class RenameTrackCommand final : public commands::Command
+{
+public:
+    RenameTrackCommand (EditSession&, TrackId, std::string name);
+
+    std::string getName() const override   { return "rename_track"; }
+    std::string getDescription() const override;
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    std::string name, before;
+};
+
+/** Changes a MIDI track's built-in instrument. Command name: "set_instrument".
+    Undo restores the whole prior track snapshot, including the exact plug-in
+    state, MIDI clips and track parameters. */
+class SetInstrumentCommand final : public commands::Command
+{
+public:
+    SetInstrumentCommand (EditSession&, TrackId, InstrumentPreset);
+
+    std::string getName() const override         { return "set_instrument"; }
+    std::string getDescription() const override;
+    core::Result validate() const override;
+    core::Result apply() override;
+    void revert() override;
+
+private:
+    EditSession& session;
+    TrackId trackId;
+    InstrumentPreset preset;
+    EditItemSnapshot previous;
 };
 
 } // namespace aurora::engine
