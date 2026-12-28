@@ -64,7 +64,7 @@ struct Reply
 
 /** The tools a brain that asks for them may use: what changes the project and can be
     undone, and the improvisation studio. Never files, reads or other actions. */
-Json toolsFor (const ToolRegistry&);
+Json toolsFor (const ToolRegistry&, bool leadsThePlayers = true);
 
 /** What one step does, in the user's language, from the very values that run.
     `trackNames` is brought up to date, so that later steps name the right track. */

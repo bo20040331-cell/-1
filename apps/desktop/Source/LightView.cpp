@@ -77,9 +77,6 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     };
     bandButton.setTooltip (zh ("照规则跟着你弹的伴奏，不是 AI"));
     bandButton.onClick = [this] { showBandMenu(); };
-    guestButton.setTooltip (zh ("请接上的 AI 乐手（像史丹佛）来跟你即兴。再按一次请他们离开"));
-    guestButton.setColour (juce::TextButton::buttonOnColourId, theme::accent);
-    guestButton.onClick = [this] { inviteGuest (! instrument.getGuest().isInvited()); };
     cameraButton.onClick = [this] { if (onCamera) onCamera(); };
     midiButton.setTooltip (zh ("把伴奏弹的音送到别的乐器，例如 iPad 上的 GarageBand"));
     midiButton.onClick = [this] { showMidiMenu(); };
@@ -96,7 +93,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     keepButton.onClick = [this] { keepJustPlayed(); };
     keepButton.setWantsKeyboardFocus (true);
     addChildComponent (keepButton);
-    for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &guestButton, &cameraButton, &closeButton })
+    for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &cameraButton, &closeButton })
     {
         b->setWantsKeyboardFocus (true);
         addAndMakeVisible (b);
@@ -107,21 +104,12 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     conversation.setReadOnly (true);
     conversation.setCaretVisible (false);
     conversation.setTitle (zh ("大家说的话"));
-    conversation.setTextToShowWhenEmpty (zh ("这里说的话，接上的 AI 都看得到。"), theme::dimText);
-    sayBox.setTitle (zh ("跟大家说"));
-    sayBox.setTextToShowWhenEmpty (zh ("跟大家说……"), theme::dimText);
-    sayBox.setInputRestrictions (500);
-    sayBox.setIndents (10, 7);
-    sayBox.onReturnKey = [this] { if (onSay && onSay (sayBox.getText())) sayBox.clear(); };
-    sayBox.onEscapeKey = [this] { grabKeyboardFocus(); };
-    for (auto* e : { &conversation, &sayBox })
-    {
-        e->setFont (juce::FontOptions (15.0f));
-        e->setColour (juce::TextEditor::backgroundColourId, theme::button.withAlpha (e == &sayBox ? 0.75f : 0.0f));
-        e->setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
-        e->setColour (juce::TextEditor::textColourId, theme::text);
-        addAndMakeVisible (e);
-    }
+    conversation.setTextToShowWhenEmpty (zh ("点中间的大星球，打字或用说的：它带着大家，也会回你。"), theme::dimText);
+    conversation.setFont (juce::FontOptions (15.0f));
+    conversation.setColour (juce::TextEditor::backgroundColourId, theme::button.withAlpha (0.0f));
+    conversation.setColour (juce::TextEditor::outlineColourId, juce::Colours::transparentBlack);
+    conversation.setColour (juce::TextEditor::textColourId, theme::text);
+    addAndMakeVisible (conversation);
     addAndMakeVisible (light);
     setCameraOn (false);
     showSettings();
@@ -135,9 +123,6 @@ LightView::~LightView()
 
 void LightView::showSettings()
 {
-    const bool invited = instrument.getGuest().isInvited();
-    guestButton.setButtonText (zh (invited ? "AI 乐手：来了" : "请 AI 乐手来"));
-    guestButton.setToggleState (invited, juce::dontSendNotification);
     keyButton.setButtonText (keyName (instrument.getKey()));
     voiceButton.setButtonText (zh (voiceNames[(int) instrument.getVoice()]));
     if (midiOutput != nullptr)
@@ -165,7 +150,7 @@ void LightView::toggleRecording()
     }
     tape.start (instrument.getClock());
     caption.setText (zh (planets.empty() || instrument.getGuest().isInvited() ? "在录了。弹完再按一次，你和每个乐手会各放一轨到 Arrange。"
-                                                                              : "在录了。AI 乐手还没来，只有伴奏；要他们一起弹，按「请 AI 乐手来」。"), juce::dontSendNotification);
+                                                                              : "在录了。AI 乐手还没来，只有伴奏；要他们一起弹，跟大星球说「请乐手进来」。"), juce::dontSendNotification);
     showRecording();
 }
 
@@ -247,6 +232,12 @@ void LightView::showBandMenu()
     juce::PopupMenu menu;
     const bool playing = instrument.getShown().playing;
     menu.addItem (zh (playing ? "停止伴奏" : "开始伴奏"), [this, playing] { playing ? instrument.stopBand() : instrument.startBand(); });
+    if (onPlayProject)
+        menu.addItem (zh ("专案一起播放（大家跟着它的和弦和小节）"), true, projectPlays, [this] { onPlayProject(); });
+    juce::PopupMenu styles;
+    for (int i = 0; i < jam::numStyles; ++i)
+        styles.addItem (zh (jam::styleName ((jam::Style) i)), true, instrument.getStyle() == (jam::Style) i, [this, i] { instrument.setStyle ((jam::Style) i); });
+    menu.addSubMenu (zh ("曲风：") + zh (jam::styleName (instrument.getStyle())), styles);
     menu.addSeparator();
     for (const auto& [manner, name] : { std::pair { jam::Manner::mixed, "自由变化" }, { jam::Manner::together, "一起合奏" }, { jam::Manner::turns, "一问一答" } })
         menu.addItem (zh (name), true, instrument.getManner() == manner, [this, m = manner] { instrument.setManner (m); });
@@ -293,16 +284,6 @@ void LightView::setAgents (const std::vector<AgentInfo>& agents)
     }
     placePlanets();
     light.toFront (false);
-}
-
-void LightView::setAnswering (bool isThinking, bool online)
-{
-    const auto words = zh (isThinking ? (online ? "Aurora 在想……（GPT 代答，文字会送到网上）" : "Aurora 在想……")
-                                      : (online ? "跟大家说……（GPT 代答，文字会送到网上）" : "跟大家说……"));
-    if (sayBox.getTextToShowWhenEmpty() == words)
-        return;
-    sayBox.setTextToShowWhenEmpty (words, isThinking ? theme::text : theme::dimText);
-    sayBox.repaint();
 }
 
 void LightView::addMessage (const juce::String& from, const juce::String& text, bool byUser)
@@ -536,6 +517,8 @@ void LightView::refresh()
     lastSpeaker = who;
     if (wasPlaying && ! shown.playing)
         caption.setText (zh ("伴奏停了。没人弹 45 秒会自己休息，你一弹就回来；是你关的，就再按「伴奏」。"), juce::dontSendNotification);
+    if (shown.playing && ! wasPlaying && caption.getText().startsWith (zh ("伴奏停了")))
+        caption.setText (zh ("伴奏开始了。想换曲风，按「伴奏」选，或跟大星球说「换蓝调」。"), juce::dontSendNotification);
     wasPlaying = shown.playing;
 
     for (const auto& p : planets)
@@ -556,7 +539,19 @@ void LightView::refresh()
     orb.setState (shown.playing ? ParticleOrb::State::play : talkingTo != "aurora" ? ParticleOrb::State::rest : talkSpeaks ? ParticleOrb::State::speak : ParticleOrb::State::listen);
     orb.setBeat (shown.step / 4.0, shown.playing);
     bandButton.setButtonText (zh (shown.playing ? "伴奏：开" : "伴奏：关"));
-    tempo.setText (shown.playing ? zh ("每分钟 92 拍") : juce::String(), juce::dontSendNotification);
+    juce::StringArray band;
+    if (shown.playing)
+    {
+        band.add (zh (jam::styleName (instrument.getStyle())));
+        if (shown.chord)
+            band.add (juce::String (jam::chordName (*shown.chord)));
+        band.add (zh ("每分钟 ") + juce::String (juce::roundToInt (instrument.getBpm())) + zh (" 拍"));
+        if (instrument.isFollowing())
+            band.add (zh ("跟着专案"));
+    }
+    if (instrument.getGuest().isInvited())
+        band.add (listening.isEmpty() ? zh ("在等 AI 乐手") : listening + zh (" 在一起弹"));
+    tempo.setText (band.joinIntoString (zh (" · ")), juce::dontSendNotification);
     if (hadLight || ! ribbon.empty() || ! threads.empty())
         light.repaint();
 }
@@ -634,7 +629,7 @@ void LightView::resized()
         return;
     auto row = getLocalBounds().removeFromTop (60).reduced (16, 10);
     // Everything has its place down to the smallest window; there it only gets narrower.
-    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1240.0f);
+    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1092.0f);
     const auto place = [&row, fit] (juce::Component& c, int width, int gapAfter)
     {
         c.setBounds (row.removeFromRight (juce::roundToInt ((float) width * fit)));
@@ -643,7 +638,6 @@ void LightView::resized()
     place (closeButton, 84, 16);
     place (cameraButton, 150, 8);
     place (bandButton, 100, 8);
-    place (guestButton, 140, 8);
     if (midiButton.isVisible())
         place (midiButton, 150, 16);
     place (voiceButton, 84, 8);
@@ -653,15 +647,13 @@ void LightView::resized()
     place (recordButton, 110, 8);
     place (keepButton, 130, 0);
 
-    caption.setBounds (20, h - 82, w - 40, 26);
-    const auto sayWidth = juce::jmin (560, w - 40);
-    sayBox.setBounds ((w - sayWidth) / 2, h - 50, sayWidth, 36);
-    sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (86);
+    caption.setBounds (20, h - 42, w - 40, 26);
+    sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (48);
     conversation.setBounds (16, sky.getBottom() - h / 4, juce::jmin (380, w / 3), h / 4);
 
     const auto big = juce::jlimit (90, 300, juce::jmin (w / 5, sky.getHeight() * 2 / 5));
     orb.setBounds (juce::Rectangle<int> (big * 6 / 5, big * 6 / 5).withCentre ({ w / 2, sky.getY() + sky.getHeight() * 42 / 100 }));
-    tempo.setBounds (orb.getBounds().withY (orb.getBottom() + 2).withHeight (22).expanded (40, 0));
+    tempo.setBounds (orb.getBounds().withY (orb.getBottom() + 2).withHeight (22).expanded (180, 0));
     brainLine.setBounds (tempo.getBounds().withSizeKeepingCentre (260, 24));
     tempo.setBounds (tempo.getBounds().translated (0, 24));
     youLine.setBounds (juce::Rectangle<int> (80, 24).withCentre ({ w / 2, sky.getBottom() - 14 }));

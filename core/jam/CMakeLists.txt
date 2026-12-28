@@ -9,6 +9,8 @@ add_library(aurora_jam STATIC
     include/aurora/jam/GuestLink.h
     include/aurora/jam/JamTape.h
     include/aurora/jam/StudioSound.h
+    include/aurora/jam/Song.h
+    include/aurora/jam/Conductor.h
     src/Harmony.cpp
     src/Players.cpp
     src/Synth.cpp
@@ -16,7 +18,9 @@ add_library(aurora_jam STATIC
     src/MidiTap.cpp
     src/GuestLink.cpp
     src/JamTape.cpp
-    src/StudioSound.cpp)
+    src/StudioSound.cpp
+    src/Song.cpp
+    src/Conductor.cpp)
 add_library(aurora::jam ALIAS aurora_jam)
 target_include_directories(aurora_jam PUBLIC include)
 target_compile_features(aurora_jam PUBLIC cxx_std_20)

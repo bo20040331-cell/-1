@@ -1574,7 +1574,9 @@ private:
                             mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 70 }, { "method", "tools/call" },
                                           { "params", { { "name", "studio_talk" }, { "arguments", { { "wait_seconds", 30 } } } } } }, collect);
                             check (mcpReplies.size() == before, "an AI waits in the studio");
-                            check (page.onSay (juce::String::fromUTF8 ("大家好，今天弹什么？")) && mcpReplies.size() == before + 1
+                            const auto tell = [&view] (const char* words) { view.getAssistantPopup().submit (juce::String::fromUTF8 (words)); };
+                            tell ("大家好，今天弹什么？");
+                            check (mcpReplies.size() == before + 1
                                      && mcpReplies.back().dump().find ("from_user") != std::string::npos, "it hears the user at once");
                             mcp.handle ({ { "jsonrpc", "2.0" }, { "id", 71 }, { "method", "tools/call" },
                                           { "params", { { "name", "studio_talk" }, { "arguments", { { "say", "E minor, 90 BPM?" } } } } } }, collect);
@@ -1590,13 +1592,29 @@ private:
                             check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos
                                      && ask ("hear_light_instrument", agent::Json::object()).find ("60:") == std::string::npos,
                                    "an AI neither hears nor sounds before the user invites it");
-                            page.getGuestButton().onClick();
-                            check (page.getGuestButton().getToggleState(), "the button says that they came");
+                            tell ("请乐手进来");
+                            page.refresh();
+                            check (page.getBandLine().contains (juce::String::fromUTF8 ("AI 乐手")), "the line says that they are awaited");
                             check (view.getLightInstrument().getGuest().isInvited()
                                      && ask ("answer_light_instrument", phrase).find ("Not invited") == std::string::npos, "the user lets it in");
-                            page.getGuestButton().onClick();
-                            check (! page.getGuestButton().getToggleState(), "and that they left");
-                            view.getLightInstrument().stopBand();
+                            tell ("换蓝调");
+                            check (view.getLightInstrument().getStyle() == jam::Style::blues
+                                     && jam::chordsInWords (view.getLightInstrument().getSong()).find ("7 ") != std::string::npos,
+                                   "one sentence to the big planet changes the players' style and chords");
+                            const auto lead = [&] (agent::Json arguments)
+                            {
+                                (void) ask ("light_instrument", std::move (arguments));
+                                view.getWorkspaces().getAssistantPanel().onApply();   // another app asks first; the user says yes
+                                return mcpReplies.back().dump();
+                            };
+                            check (lead ({ { "style", "jazz" }, { "chords", "Dm7 G7 Cmaj7" } }).find ("Dm7 G7 Cmaj7") != std::string::npos, "an AI that leads is told who plays what");
+                            check (lead ({ { "chords", "hello" } }).find ("Dm7 G7 Cmaj7") == std::string::npos
+                                     && jam::chordsInWords (view.getLightInstrument().getSong()) == "Dm7 G7 Cmaj7", "chords that cannot be read change nothing");
+                            tell ("大家停");
+                            page.refresh();
+                            check (! view.getLightInstrument().getGuest().isInvited() && page.getBandLine().isEmpty(), "and everybody stops");
+                            view.getLightInstrument().setStyle (jam::Style::own);
+                            view.showAssistantPopup (false);
                             check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos, "and out again");
                             mcpReplies.resize (before);   // the checks after this count the answers about changes
                         }

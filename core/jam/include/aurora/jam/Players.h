@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aurora/jam/Harmony.h"
+#include "aurora/jam/Song.h"
 
 #include <array>
 #include <cstddef>
@@ -84,9 +85,16 @@ public:
     double getBpm() const noexcept                      { return bpm; }
     double sixteenth() const noexcept                   { return 15.0 / bpm; }
 
-    /** Chords for the bars to come, round and round: one degree 1..7 in each four bits,
-        the first bar lowest, up to eight. 0: they choose by what you play. */
-    void setChords (std::uint32_t packed) noexcept      { chords = packed; }
+    /** The length of the next step: in a swinging style two long ones, two short ones. */
+    double stepSeconds() const noexcept                 { return sixteenth() * (startOf (position + 1) - startOf (position)); }
+    /** When a step begins, in even sixteenths from the first bar. */
+    double startOf (int step) const noexcept;
+
+    /** The style, and the chords of the bars. Bars without a chord: they choose by what you play. */
+    void setSong (const Song& s) noexcept               { song = s; }
+    const Song& getSong() const noexcept                { return song; }
+    /** The song has moved: go on from this step. What is being said ends. */
+    void goTo (int step) noexcept;
     /** How hard they play while you leave it to them, 0..1. 0.5 is their own way. */
     void setMood (float) noexcept;
 
@@ -116,6 +124,8 @@ public:
     int getSecond() const noexcept                      { return seconding ? second : nobody; }
     int getSpokenNote() const noexcept                  { return speaking ? spokenNote : 0; }
     int getDegree() const noexcept                      { return degree; }
+    /** What sounds underneath, as a name; none while they choose by degree. */
+    std::optional<ChordOf> getChord() const noexcept    { return chordNow; }
     float getEnergy() const noexcept                    { return energy; }
 
     /** The last time somebody turned to somebody. count goes up with each. */
@@ -145,6 +155,10 @@ private:
     struct Heard { int pitch = 60; double start = 0.0, length = 0.0; };
 
     int chooseChord (int bar) noexcept;
+    ChordOf::Notes chordNotes() const noexcept;
+    bool isInChord (int note) const noexcept;
+    int fitted (int note) const noexcept;
+    void playStyle (SoundList&, int s, int bar, int lead, float behind) noexcept;
     Phrase yourPhrase() const noexcept;
     void converse (double now) noexcept;
     void speak (int to, const Phrase&) noexcept;
@@ -169,7 +183,8 @@ private:
     double lastHeard = -100.0;
     float energy = 0.5f;
     int degree = 1;
-    std::uint32_t chords = 0;
+    Song song;
+    std::optional<ChordOf> chordNow;
     float mood = 0.5f;
 
     // Their conversation.

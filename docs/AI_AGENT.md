@@ -215,7 +215,7 @@ Aurora 自己的大腦還沒練好之前，可以先由 GPT 回答和做事。
 - **設定檔**：位置同上，檔名 `aurora-gpt.json`，多兩個欄位：`"tools": true`（要工具清單，可以一次回好幾步）、`"online": true`（文字會離開電腦，畫面要寫出來）。有這個檔就由它回答，Aurora 自己的大腦不會被叫醒；View 選單可以隨時換回來。換人時對話清空，兩邊看不到彼此的對話。
 - **程式**：`apps/gpt-brain/aurora_gpt.py`。經過這台電腦上已經登入的 Codex（`codex app-server`）用使用者自己的 ChatGPT 帳號，不用金鑰；看到按次收費的帳號就拒絕。GPT 沒有 shell、沒有網路工具，只在空資料夾裡，只能回 JSON。
 - **送出去的**：打的字或聽寫出來的字、這段對話、專案的軌道和音符。不送聲音、檔案、任何 Aurora 大腦的東西。
-- **協定**：請求多了 `"to"`（在跟哪顆星球說話）、`"tools"`、`project` 裡的 `midi_clips`、`notes` 等；回答可以是 `{"action": "plan", "reply", "steps": [{"tool", "arguments"}], "play"}`。工具只有會改專案、能復原的那些，加上 `light_instrument`；沒有檔案、讀取和存檔。`Talk::read` 檢查每一步，刪軌道一定要使用者自己說刪；請求裡有 `"early": true` 時，程式可以先送一行 `{"saying": "第一句話"}`，畫面先顯示，音符寫完再送答案；畫面上每一步的字由 `brain::inWords` 從真正要做的值寫出來。
+- **協定**：請求多了 `"to"`（在跟哪顆星球說話）、`"tools"`、`project` 裡的 `midi_clips`、`notes` 等；回答可以是 `{"action": "plan", "reply", "steps": [{"tool", "arguments"}], "play"}`。工具只有會改專案、能復原的那些，加上 `light_instrument`（只給大星球；小星球是一個樂手，不帶別人）；`project.studio` 寫著即興工作室現在的樣子；沒有檔案、讀取和存檔。`Talk::read` 檢查每一步，刪軌道一定要使用者自己說刪；請求裡有 `"early": true` 時，程式可以先送一行 `{"saying": "第一句話"}`，畫面先顯示，音符寫完再送答案；畫面上每一步的字由 `brain::inWords` 從真正要做的值寫出來。
 - **照舊先看過才做**：按「套用」或說「好」。使用者打開「讓它直接動手」才會直接做。
 - 傷心、想不開的話不送給它（`SmallTalk`）。它沒回答時只說原因，不會偷偷換別人。
 - **測試**：`python3 scripts/check_gpt_brain.py`（假的 Codex，不用帳號）。
