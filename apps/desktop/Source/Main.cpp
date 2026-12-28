@@ -161,7 +161,9 @@ public:
             controller->offerRecovery();
             controller->restoreAssistantSettings();   // MCP on, if the user left it on
             controller->enableBand (BandCaller::findList());
-            controller->enableBrain (BrainCaller::findSetup());
+            controller->enableBrain (BrainCaller().findSetup());
+            controller->enableStandIn (BrainCaller ("GPT", "aurora-gpt.json").findSetup());
+            controller->enableVoice (controller->getVoiceChat().findSetup());
         }
     }
 
@@ -1531,7 +1533,15 @@ private:
                     handAt (hand::SampleShape::open, centreOf (home.getOrb()), 120);
                     saveShot ("-hand-home");
                     clickOn (centreOf (*home.getPlanets().front()).translated (0.0f, -20.0f));
-                    check (! view.isHomeScreenVisible() && panel.isVisible(), "the hand touches a planet and it opens");
+                    check (view.isHomeScreenVisible() && view.getAssistantPopup().isVisible()
+                             && view.getAssistantPopup().getWho() == home.getPlanets().front()->getInfo().name
+                             && controller->getTalkingTo() == home.getPlanets().front()->getInfo().id, "the hand touches a planet and can talk to it");
+                    view.getAssistantPopup().submit (juce::String::fromUTF8 ("你好"));
+                    check (view.getAssistantPopup().getReplyText().isNotEmpty(), "the planet answers");
+                    controller->talkTo ({}, false);
+                    check (view.getAssistantPopup().getWho() == "Aurora", "the big planet is Aurora");
+                    view.showAssistantPopup (false);
+                    view.showHomeScreen (false);
 
                     auto& fader = view.getTransportBar().getMasterVolumeSlider();
                     const auto volume = editSession->getMasterVolumeDb();

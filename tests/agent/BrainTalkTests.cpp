@@ -206,3 +206,99 @@ TEST_CASE ("Brain: the rules' plans get what only the project knows", "[agent][b
     CHECK (finish ("把第一轨调小声", { "set_track_volume", { { "track", 1 }, { "change_db", -3.0 } }, "" })[0].arguments == Json ({ { "track", 1 }, { "db", -9.0 } }));
     CHECK (finish ("x", { "set_track_volume", { { "track_name", "Drums" }, { "change_db", 30.0 } }, "" })[0].arguments.at ("db") == 6.0);
 }
+
+//==============================================================================
+namespace
+{
+    /** A registry that also has what must never be offered. */
+    agent::ToolRegistry fullTools()
+    {
+        auto r = tools();
+        const auto add = [&r] (const char* name, bool modifies, bool action)
+        {
+            agent::Tool t;
+            t.spec.name = name;
+            t.spec.description = name;
+            t.spec.modifiesProject = modifies;
+            t.spec.requiresApproval = action;
+            if (modifies) t.makeCommand = [] (const Json&, std::unique_ptr<commands::Command>&) { return Result::ok(); };
+            else if (action) t.act = [] (const Json&, std::string&) { return Result::ok(); };
+            else t.read = [] (const Json&, Json&) { return Result::ok(); };
+            REQUIRE (r.add (std::move (t)).wasOk());
+        };
+        add ("write_midi_clip", true, false);
+        add ("import_audio", true, false);
+        add ("get_notes", false, false);
+        add ("save_project", false, true);
+        add ("light_instrument", false, true);
+        return r;
+    }
+
+    Json step (const char* tool, Json arguments) { return { { "tool", tool }, { "arguments", std::move (arguments) } }; }
+    Json plan (Json steps, bool play = false) { return { { "action", "plan" }, { "reply", "好，来一段。" }, { "steps", std::move (steps) }, { "play", play } }; }
+}
+
+TEST_CASE ("Brain: a brain may ask for tools, and says when it is online", "[agent][brain]")
+{
+    brain::Setup setup;
+    REQUIRE (brain::parseSetup (R"({"program": "a", "tools": true, "online": true})", setup).wasOk());
+    CHECK ((setup.tools && setup.online));
+    REQUIRE (brain::parseSetup (R"({"program": "a", "online": "yes"})", setup).wasOk());
+    CHECK_FALSE ((setup.tools || setup.online));
+
+    // Nothing that touches files, reads or acts outside the project.
+    std::vector<std::string> names;
+    for (const auto& t : brain::toolsFor (fullTools()))
+        names.push_back (t.at ("name").get<std::string>());
+    const auto has = [&names] (const char* n) { return std::find (names.begin(), names.end(), n) != names.end(); };
+    CHECK ((has ("write_midi_clip") && has ("light_instrument") && has ("add_track")));
+    CHECK_FALSE ((has ("import_audio") || has ("get_notes") || has ("save_project")));
+}
+
+TEST_CASE ("Brain: several steps at once, said in plain words", "[agent][brain]")
+{
+    Chat c;
+    c.t = fullTools();
+    const auto r = c.said ("第五拍开始来一段钢琴，C 和弦", plan ({ step ("add_track", { { "kind", "instrument" } }),
+                                                                  step ("rename_track", { { "track", 5 }, { "name", "钢琴" } }),
+                                                                  step ("write_midi_clip", { { "track", 5 }, { "start_beat", 4 }, { "length_beats", 4 }, { "notes", "60:0:4 64:0:4 67:0:4" } }) }, true));
+    REQUIRE (r.kind == Kind::change);
+    CHECK (r.playAfter);
+    CHECK (r.text == "好，来一段。");
+    REQUIRE (r.plan.steps.size() == 3);
+    CHECK (r.plan.steps[0].explanation == "加一轨乐器");
+    CHECK (r.plan.steps[2].explanation == "第 5 轨「钢琴」，从第 5 拍开始写 4 拍，3 个音（C4 E4 G4）");
+
+    // The last answer goes along note by note, older ones only as a sentence.
+    const auto sent = [&c] { return Json::parse (c.talk.request ("t", "x", c.p, 0, Json::array(), Json::array(), "Magenta")); };
+    CHECK (sent().at ("history").back().at ("answer").at ("steps").size() == 3);
+    CHECK (sent().at ("to") == "Magenta");
+    c.talk.lastWasDone();
+    c.said ("谢谢", { { "action", "chat" }, { "reply", "不会" } });
+    CHECK_FALSE (sent().at ("history").front().at ("answer").contains ("steps"));
+}
+
+TEST_CASE ("Brain: a plan cannot do what was not asked for or not offered", "[agent][brain]")
+{
+    Chat c;
+    c.t = fullTools();
+    // One step in braces: MSVC copies the step, GCC makes a list of one. So the lists are written out.
+    const auto kind = [&c] (const char* said, Json steps) { return c.said (said, plan (std::move (steps))).kind; };
+    CHECK (kind ("加鼓", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
+    CHECK (kind ("换一段旋律", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
+    CHECK (kind ("换一段旋律", Json::array ({ step ("delete_clip", { { "clip_id", 1 } }) })) == Kind::change);
+    CHECK (kind ("删掉第一轨", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::change);
+    CHECK (kind ("加鼓", Json::array ({ step ("import_audio", { { "path", "/etc/passwd" } }) })) == Kind::say);
+    CHECK (kind ("加鼓", Json::array ({ step ("run_program", {}) })) == Kind::say);
+    CHECK (kind ("开始即兴", Json::array ({ step ("light_instrument", { { "open", true } }) })) == Kind::change);
+    CHECK (kind ("开始即兴", Json::array ({ step ("light_instrument", { { "open", true } }), step ("add_track", Json::object()) })) == Kind::say);
+    CHECK (kind ("我昨天删掉了钢琴", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
+    CHECK (kind ("加鼓", Json::array()) == Kind::say);
+    CHECK (kind ("加鼓", { "text", 3, Json() }) == Kind::say);
+}
+
+TEST_CASE ("Brain: yes and no by voice", "[agent][brain]")
+{
+    for (const char* yes : { "好", "好啊。", "套用", "可以", "OK", "就这样吧" }) CHECK (brain::saysDoIt (yes));
+    for (const char* other : { "不好", "好像太快了", "可以再慢一点", "不要", "" }) CHECK_FALSE (brain::saysDoIt (other));
+}

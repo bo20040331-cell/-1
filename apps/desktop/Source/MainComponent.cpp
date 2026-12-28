@@ -138,6 +138,8 @@ void MainComponent::placeAssistant()
     orb.setVisible (! orbHidden && ! home.isVisible());
     orb.setBounds (getWidth() - 100, bottom - 100, 84, 84);
 
+    if (lightView.isOpen())   // beside the say box; the conversation is in the other corner
+        return popup.setBounds (getWidth() - 346, juce::jmax (70, getHeight() - 398), 330, juce::jmin (340, getHeight() - 78));
     const auto popupBottom = home.isVisible() ? bottom : bottom - 108;
     const auto height = juce::jlimit (200, 340, popupBottom - 12);
     popup.setBounds (getWidth() - 346, juce::jmax (8, popupBottom - height), 330, height);

@@ -24,6 +24,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/BandCaller.cpp
     Source/BrainCaller.h
     Source/BrainCaller.cpp
+    Source/VoiceChat.h
+    Source/VoiceChat.cpp
     Source/ChildProgram.h
     Source/ChildProgram.cpp
     Source/MidiBandOutput.h
@@ -80,6 +82,7 @@ target_link_libraries(AuroraDesktop
         aurora::body_server
         aurora::hand
         aurora::jam
+        aurora::voice
         aurora::engine
         aurora::agent_daw
     PUBLIC

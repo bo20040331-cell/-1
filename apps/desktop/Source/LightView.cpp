@@ -30,7 +30,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     setOpaque (true);
     setWantsKeyboardFocus (true);
     setTitle (zh ("即兴工作室"));
-    orb.setInterceptsMouseClicks (false, false);
+    orb.onClick = [this] { if (onPlanet) onPlanet ({}); };   // it takes its own clicks
     addAndMakeVisible (orb);
     for (size_t p = 0; p < colours.size(); ++p)
         colours[p] = ParticleOrb::Style::planet (PlanetButton::seedFor (playerIds[p])).high;
@@ -313,7 +313,7 @@ void LightView::open (bool shouldBeOpen)
     setVisible (shouldBeOpen);
     if (shouldBeOpen)
     {
-        caption.setText (zh ("手张开就出声，越高音越高。没开相机，用滑鼠按住拖也行。"), juce::dontSendNotification);
+        caption.setText (zh ("手张开就出声，越高音越高。没开相机，用滑鼠按住拖也行。点一颗星球，就能用说的跟它聊。"), juce::dontSendNotification);
         lastRefresh = 0.0;
         startTimerHz (60);
         if (isShowing())
@@ -350,13 +350,45 @@ void LightView::play (int index, juce::Point<float> position, float loudness)
     instrument.sing ((size_t) index, h.note, juce::jlimit (0.0f, 1.0f, position.x / (float) juce::jmax (1, getWidth())), h.loud);
 }
 
+juce::String LightView::planetAt (juce::Point<float> p) const
+{
+    for (const auto& planet : planets)
+    {
+        const auto globe = planet->getBounds().withTrimmedBottom (PlanetButton::labelHeight);
+        if (globe.getCentre().toFloat().getDistanceFrom (p) < (float) juce::jmin (globe.getWidth(), globe.getHeight()) * 0.4f)
+            return planet->getInfo().id;
+    }
+    return {};
+}
+
+void LightView::setTalkingTo (const juce::String& id, bool talking, bool speaks)
+{
+    talkingTo = ! talking ? juce::String() : id.isEmpty() ? juce::String ("aurora") : id;
+    talkSpeaks = talking && speaks;
+    for (auto& p : planets)
+        p->setSelected (p->getInfo().id == talkingTo);
+    repaint();
+}
+
 void LightView::mouseDown (const juce::MouseEvent& e)
 {
+    pressed = e.mods.isLeftButtonDown() ? planetAt (e.position) : juce::String();
+    if (pressed.isNotEmpty())
+        return;   // a planet is for talking, the sky around it for playing
     if (e.mods.isLeftButtonDown() && isSkyAt (e.position))
         play (0, e.position, 0.6f);
 }
 void LightView::mouseDrag (const juce::MouseEvent& e) { if (hands[0].loud > 0.0f) play (0, e.position, 0.6f); }
-void LightView::mouseUp (const juce::MouseEvent& e)   { play (0, e.position, 0.0f); }
+void LightView::mouseUp (const juce::MouseEvent& e)
+{
+    if (const auto planet = std::exchange (pressed, {}); planet.isNotEmpty())
+    {
+        if (planetAt (e.position) == planet && onPlanet)
+            onPlanet (planet);
+        return;
+    }
+    play (0, e.position, 0.0f);
+}
 
 bool LightView::keyPressed (const juce::KeyPress& key)
 {
@@ -427,7 +459,7 @@ void LightView::refresh()
     wasPlaying = shown.playing;
 
     for (const auto& p : planets)
-        p->setSounding (time < speakingUntil && p->getInfo().ai == speaking ? 1.0f : 0.0f);
+        p->setSounding ((time < speakingUntil && p->getInfo().ai == speaking) || (talkSpeaks && p->getInfo().id == talkingTo) ? 1.0f : 0.0f);
 
     if (shown.exchange.count != exchanges)
     {
@@ -441,7 +473,7 @@ void LightView::refresh()
                              juce::dontSendNotification);
     }
 
-    orb.setState (shown.playing ? ParticleOrb::State::play : ParticleOrb::State::rest);
+    orb.setState (shown.playing ? ParticleOrb::State::play : talkingTo != "aurora" ? ParticleOrb::State::rest : talkSpeaks ? ParticleOrb::State::speak : ParticleOrb::State::listen);
     orb.setBeat (shown.step / 4.0, shown.playing);
     bandButton.setButtonText (zh (shown.playing ? "伴奏：开" : "伴奏：关"));
     tempo.setText (shown.playing ? zh ("每分钟 92 拍") : juce::String(), juce::dontSendNotification);

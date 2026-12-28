@@ -21,17 +21,24 @@
         {"action": "chat", "reply"} | {"action": "ask", "question"}
         | {"action": "refuse", "reason"} | {"action": "<what to do>", "params": {...}}
 
+    A brain that asks for "tools" in its setup also gets them with every request, and
+    may answer with several steps at once (a part, note by note, from any beat):
+
+        {"action": "plan", "reply", "steps": [{"tool", "arguments"}], "play": <bool>}
+
     The answer changes nothing: it becomes a Plan (preview, then Apply) or one of
     the few buttons in `Kind`. Plain C++, tested without a model. */
 namespace aurora::agent::brain
 {
 
 /** How the program is started: aurora-brain.json
-    {"name", "program": [first one that exists], "arguments": []}. */
+    {"name", "program": [first one that exists], "arguments": [], "tools", "online"}. */
 struct Setup
 {
     std::string name;
     std::vector<std::string> programs, arguments;
+    bool tools = false;    ///< gets the tools and may answer with a whole plan
+    bool online = false;   ///< what is typed leaves this computer: the screen says so
 };
 core::Result parseSetup (const std::string& json, Setup& out);
 
@@ -50,9 +57,18 @@ struct Reply
 {
     enum class Kind { say, change, undo, redo, play, stop, save };
     Kind kind = Kind::say;
-    std::string text;   ///< for `say`
+    std::string text;   ///< for `say`; for a whole plan its one sentence about it
     Plan plan;          ///< for `change`
+    bool playAfter = false;   ///< for a whole plan: let the user hear it once it is applied
 };
+
+/** The tools a brain that asks for them may use: what changes the project and can be
+    undone, and the improvisation studio. Never files, reads or other actions. */
+Json toolsFor (const ToolRegistry&);
+
+/** What one step does, in the user's language, from the very values that run.
+    `trackNames` is brought up to date, so that later steps name the right track. */
+std::string inWords (const PlanStep&, std::vector<std::string>& trackNames);
 
 /** One conversation: what was said, and what each answer was. */
 class Talk
@@ -60,6 +76,11 @@ class Talk
 public:
     /** The line to send. `project` is get_project's answer, `selectedTrack` from 1 (0: none). */
     std::string request (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const;
+
+    /** The same for a brain with tools: also what is written where, the tools, and who
+        the user is talking to (`to`: a planet's name). `notes` is get_notes' answer. */
+    std::string request (const std::string& token, const std::string& said, const Json& project, int selectedTrack,
+                         const Json& notes, const Json& tools, const std::string& to) const;
 
     /** Reads the answer and remembers it. Whatever the model says, a line that is
         no order (SmallTalk::isNotAnOrder) changes nothing, deleting needs the
@@ -85,6 +106,8 @@ public:
 private:
     struct Turn { std::string said; Json answer; bool onlyShown = false; };
     void add (const std::string& said, Json answer, bool onlyShown = false);
+    Json lineFor (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const;
+    Reply readPlan (const Json& answer, const std::string& said, const std::string& before, const ToolRegistry&, const Json& project);
     std::vector<Turn> turns;
     static constexpr std::size_t longest = 40;
 };
@@ -93,6 +116,10 @@ private:
     only add an empty track; this gives it the sound and the name. "把第二轨调小声": they
     say by how much; this turns it into the level the tool takes. */
 void finishRulePlan (Plan&, const std::string& said, const Json& project);
+
+/** One step that a short line says completely (a tempo, a level, mute): the rules may
+    do it at once even while a brain that plans is there. */
+bool isPlain (const Plan&);
 
 /** Everyday talk the brain may answer itself. Not: a user in distress (that goes to
     no model), and who Aurora is and what she can do (only written lines are true there). */
@@ -103,5 +130,8 @@ std::optional<Reply::Kind> buttonFor (const std::string& said);
 
 /** "Leave it" to something that is only shown so far ("取消", "不要", "算了", "no"). */
 bool saysLeaveIt (const std::string& said);
+
+/** "Do it" to something that is shown ("好", "套用", "可以", "ok"): by voice there is no button. */
+bool saysDoIt (const std::string& said);
 
 } // namespace aurora::agent::brain

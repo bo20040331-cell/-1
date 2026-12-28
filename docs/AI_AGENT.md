@@ -208,6 +208,28 @@ OpenCode（`opencode.json` 的 `mcp`，格式見 https://opencode.ai/docs/mcp-se
 - **先後**：危急的話只用寫好的回覆，不給模型；存檔、播放、停、復原、重做是整句比對；再來是寫和弦／鼓、內建說明、內建規則，其他才問大腦。大腦開不起來或斷線時，改用下面的小模型或固定回覆，一分鐘後再試。
 - **測試**：`tests/agent/BrainTalkTests.cpp`、`tests/engine/BrainTests.cpp`、自我檢查，以及 `scripts/check_brain.py`（用假大腦開真的 AURORA 聊天）。這些不證明任何模型聽得懂。
 
+### 先由別的 AI 代答（`aurora-gpt.json`）
+
+Aurora 自己的大腦還沒練好之前，可以先由 GPT 回答和做事。
+
+- **設定檔**：位置同上，檔名 `aurora-gpt.json`，多兩個欄位：`"tools": true`（要工具清單，可以一次回好幾步）、`"online": true`（文字會離開電腦，畫面要寫出來）。有這個檔就由它回答，Aurora 自己的大腦不會被叫醒；View 選單可以隨時換回來。換人時對話清空，兩邊看不到彼此的對話。
+- **程式**：`apps/gpt-brain/aurora_gpt.py`。經過這台電腦上已經登入的 Codex（`codex app-server`）用使用者自己的 ChatGPT 帳號，不用金鑰；看到按次收費的帳號就拒絕。GPT 沒有 shell、沒有網路工具，只在空資料夾裡，只能回 JSON。
+- **送出去的**：打的字或聽寫出來的字、這段對話、專案的軌道和音符。不送聲音、檔案、任何 Aurora 大腦的東西。
+- **協定**：請求多了 `"to"`（在跟哪顆星球說話）、`"tools"`、`project` 裡的 `midi_clips`、`notes` 等；回答可以是 `{"action": "plan", "reply", "steps": [{"tool", "arguments"}], "play"}`。工具只有會改專案、能復原的那些，加上 `light_instrument`；沒有檔案、讀取和存檔。`Talk::read` 檢查每一步，刪軌道一定要使用者自己說刪；畫面上每一步的字由 `brain::inWords` 從真正要做的值寫出來。
+- **照舊先看過才做**：按「套用」或說「好」。使用者打開「讓它直接動手」才會直接做。
+- 傷心、想不開的話不送給它（`SmallTalk`）。它沒回答時只說原因，不會偷偷換別人。
+- **測試**：`python3 scripts/check_gpt_brain.py`（假的 Codex，不用帳號）。
+
+### 用說的（`VoiceChat`）
+
+在首頁點星球打開對話，按「用說的」；在即興工作室點星球就直接開始聽。每顆星球各有一段對話；小星球本身只會彈，由代答的 AI 或 Aurora 回答，畫面會寫。
+
+- **順序**：聽 → 停一秒算說完 → 聽寫 → 想 → 念出來 → 再聽。念的時候和放音樂的時候不聽。按鈕可以提早說完、打斷、或停下。
+- **聲音**：用系統預設的麥克風，只有在聽的時候才打開；只在記憶體裡，不存檔，只交給本機的語音程式。念出來走 AURORA 自己的輸出。
+- **語音程式**：`aurora-voice.json`，開法跟大腦一樣。一行一問：`{"token", "op": "hear", "wav": <base64, 16 kHz 單聲道 16 位元>, "tracks": [軌名]}` → `{"said"}`；`{"token", "op": "speak", "text"}` → `{"wav"}`。關掉對話一分鐘後就結束它，把記憶體還回去；60 秒沒人說話也會自己停。
+- **程式**：`core/voice`（切句子、換取樣率、執行緒間傳聲音，純 C++）、`apps/desktop/Source/VoiceChat`。音訊執行緒只從無鎖的環狀緩衝讀寫。
+- **測試**：`tests/voice/SpeechTests.cpp`、`scripts/check_voice.py`（假麥克風、假喇叭、假耳朵，開真的 AURORA 對話）。這些不證明真人的聲音聽得懂，也不證明 Windows 上的麥克風。
+
 ## 本機小模型（M6d）
 
 **何時用**：按 Preview 時先給規則解析器；它回報「聽不懂」（`parse(text, notUnderstood)`）且模型已下載時，才交給本機模型。
