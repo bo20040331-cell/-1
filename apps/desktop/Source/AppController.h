@@ -105,6 +105,7 @@ public:
     /** View menu: whether "look it up" may go online. */
     static constexpr int webLookupMenuId = 0x3201;
     static constexpr int notebookMenuId = 0x3210;
+    static constexpr int askHelperMenuId = 0x3211;
     /** View menu: whether Aurora talks with her new brain (BrainTalk.h) or as before. */
     static constexpr int newBrainMenuId = 0x3202;
     /** View menu: whether another AI answers for Aurora until her own brain is ready. */
@@ -299,6 +300,7 @@ public:
     /** Whether the assistant may look something up on Wikipedia when the user asks
         (docs/AI_AGENT.md). Kept in the user's settings. */
     void setWebLookupAllowed (bool);
+    void setHelperAllowed (bool);
     bool isWebLookupAllowed() const noexcept    { return webLookupAllowed; }
     /** Replaces Wikipedia's address (the smoke test never goes online). */
     std::string webLookupSite;
@@ -549,12 +551,12 @@ private:
     std::pair<juce::StringArray, juce::StringArray> getAiPlayers() const;
     void updateJam();
     agent::Json notesFor (const juce::String& request) const;
-    void takeNote (const agent::brain::Reply&);
+    void takeNote (const agent::brain::Reply&, const char* by);
     void storeNotes();
     void showNotebook();
     void setNotebookOn (bool);
     static std::string keyName (jam::Key);
-    notebook::Notebook notes;   ///< what was looked up and is worth keeping; only on this computer
+    notebook::Notebook learned;   ///< what was looked up and is worth keeping; only on this computer
     juce::File notebookFile;
     bool notebookOn = true;
     mutable std::vector<theory::SongChord> projectChords;   ///< as the timeline shows them
@@ -568,7 +570,22 @@ private:
     juce::uint32 brainFailedMs = 0;   ///< 0: it did not; else it is left alone for a while
     void wakeBrain();   ///< starts it if it sleeps, and says so in the conversation
     bool canBrainTalk() const;
-    void askBrain (const juce::String& request);
+    /** @param lookItUp GPT is asked before Aurora says anything herself */
+    void askBrain (const juce::String& request, bool lookItUp = false);
+    /** One question of the user on its way through Aurora's own brain, and what GPT told her about it. */
+    struct Errand
+    {
+        juce::String request;
+        std::string line, firstAnswer;
+        int port = 0, serial = 0;
+        std::vector<agent::brain::Helped> helped;
+        std::shared_ptr<std::atomic<bool>> cancel;
+    };
+    void sendToBrain (Errand);
+    void askHelper (Errand, const std::string& question);
+    void hearHelped (const Errand&, const std::string& answerLine);
+    bool mayAskHelper() const { return helperAllowed && ! isStandingIn() && standIn.isThere() && standIn.getSetup().online; }
+    bool helperAllowed = true;   ///< Aurora may ask GPT by herself what she does not know
     /** It is not there after all: says so once and answers the old way. */
     void answerWithoutBrain (const juce::String& request, const std::string& why);
     core::Result pressButton (agent::brain::Reply::Kind, const juce::String& request);

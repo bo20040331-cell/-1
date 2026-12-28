@@ -353,3 +353,59 @@ TEST_CASE ("Brain: what was looked up is talk with its sources, whatever the pag
     kept["query"] = "天气";
     CHECK (c.said ("查天气", kept).isWorthKeeping);
 }
+
+TEST_CASE ("Brain: what she does not know she asks somebody else, and only talks about it", "[agent][brain]")
+{
+    const std::string unsure = Json { { "action", "chat" }, { "reply", "这个我不知道，不想乱讲。" } }.dump();
+    const auto asks = [] (const char* q) { return Json { { "action", "ask_helper" }, { "question", q } }.dump(); };
+    std::vector<brain::Helped> soFar;
+    for (const char* today : { "明天台北天气怎么样", "今天有什么新闻", "what's the weather in Taipei" })
+        CHECK (brain::needsToday (today));
+    for (const char* other : { "黑洞是怎么来的", "把鼓静音", "你好", "我不想活了，看到新闻很难过" })
+        CHECK_FALSE (brain::needsToday (other));
+
+    CHECK (brain::wantsHelp (unsure, "黑洞是怎么来的", soFar) == "黑洞是怎么来的");
+    CHECK (brain::wantsHelp (asks ("黑洞怎么形成"), "黑洞是怎么来的", soFar) == "黑洞怎么形成");
+    CHECK_FALSE (brain::wantsHelp (Json { { "action", "chat" }, { "reply", "是恒星塌缩来的。" } }.dump(), "黑洞是怎么来的", soFar));
+    CHECK_FALSE (brain::wantsHelp (Json { { "action", "undo" } }.dump(), "黑洞是怎么来的", soFar));
+    CHECK_FALSE (brain::wantsHelp ("not json", "黑洞是怎么来的", soFar));
+    CHECK_FALSE (brain::wantsHelp (unsure, "把鼓删掉", soFar));          // to be done here: GPT cannot
+    CHECK_FALSE (brain::wantsHelp (asks ("他怎么了"), "我不想活了", soFar));   // goes to nobody
+    CHECK_FALSE (brain::wantsHelp (asks ("用户说我不想活了"), "黑洞是怎么来的", soFar));
+
+    const auto line = Json::parse (brain::helperRequest ("key", "黑洞怎么形成", soFar, true));
+    CHECK (line == Json { { "token", "key" }, { "helper", true }, { "said", "黑洞怎么形成" }, { "before", Json::array() }, { "web", true } });   // and nothing else
+
+    brain::Helped got;
+    CHECK (brain::readHelper (Json { { "action", "refuse" }, { "reason", "额度用完了" } }.dump(), "q", got).getError() == "额度用完了");
+    CHECK (brain::readHelper ("", "q", got).failed());
+    Json said { { "action", "chat" }, { "reply", "恒星塌缩。" }, { "keep", true } };
+    said["sources"] = Json::array ({ Json { { "title", "NASA" }, { "url", "https://science.nasa.gov/a" } } });
+    REQUIRE (brain::readHelper (said.dump(), "黑洞怎么形成", got).wasOk());
+    CHECK (got.isWorthKeeping);
+    soFar.push_back (got);
+
+    CHECK_FALSE (brain::wantsHelp (unsure, "黑洞是怎么来的", soFar));                  // she has been told
+    CHECK_FALSE (brain::wantsHelp (asks ("黑洞怎么形成"), "黑洞是怎么来的", soFar));   // the same again
+    CHECK (brain::wantsHelp (asks ("多大的恒星才会"), "黑洞是怎么来的", soFar).has_value());
+    CHECK (Json::parse (brain::helperRequest ("key", "多大的恒星才会", soFar, false))["before"][0]["answer"] == "恒星塌缩。");
+    const auto again = Json::parse (brain::withHelp (R"({"token":"t","said":"x"})", soFar, true));
+    CHECK (again["helped"][0]["question"] == "黑洞怎么形成");
+    CHECK (again["helper"] == true);
+
+    Chat c;
+    c.t = fullTools();
+    const auto own = c.talk.readHelped (Json { { "action", "chat" }, { "reply", "大恒星烧完就塌下去变成的。" } }.dump(), "黑洞是怎么来的", soFar);
+    CHECK (own.text == "大恒星烧完就塌下去变成的。");
+    CHECK (own.sources.size() == 1);
+    CHECK (own.timesHelped == 1);
+    for (const auto& a : { unsure, std::string ("not json"), Json { { "action", "delete_track" }, { "params", { { "track", 1 } } } }.dump() })
+    {
+        const auto r = c.talk.readHelped (a, "黑洞是怎么来的", soFar);
+        CHECK (r.kind == Kind::say);
+        CHECK (r.text == "这个我自己不会，GPT 是这样说的：恒星塌缩。");
+    }
+    soFar.resize (brain::mostHelp, got);
+    CHECK_FALSE (brain::wantsHelp (asks ("还有呢"), "黑洞是怎么来的", soFar));
+    CHECK (Json::parse (brain::withHelp (R"({"token":"t"})", soFar, true))["helper"] == false);
+}

@@ -809,7 +809,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     // Looking something up goes online only when the user asks for it.
     // A stand-in that is online anyway can look up everything, not only the encyclopedia.
     if (const bool gptLooksUp = standsIn && webLookupAllowed && answering().getSetup().online && answering().getSetup().tools;
-        ! gptLooksUp && agent::WebLookup::isAskedFor (request.toStdString()))
+        ! standsIn && brainTalks && webLookupAllowed && mayAskHelper()
+        && (agent::WebLookup::isAskedFor (request.toStdString()) || agent::brain::needsToday (request.toStdString())))
+    {
+        askBrain (request, true);
+        return core::Result::ok();
+    }
+    else if (! gptLooksUp && agent::WebLookup::isAskedFor (request.toStdString()))
     {
         lookUp (request);
         return core::Result::ok();
@@ -955,19 +961,19 @@ agent::Json AppController::notesFor (const juce::String& request) const
 {
     auto found = agent::Json::array();
     if (notebookOn)
-        for (const auto& n : notes.find (request.toStdString()))
+        for (const auto& n : learned.find (request.toStdString()))
             found.push_back ({ { "asked", n.asked }, { "text", n.text }, { "date", n.date } });
     return found;
 }
 
-void AppController::takeNote (const agent::brain::Reply& reply)
+void AppController::takeNote (const agent::brain::Reply& reply, const char* by)
 {
     if (! notebookOn)
         return;
-    notebook::Note n { 0, reply.lookedUp, reply.text, juce::Time::getCurrentTime().formatted ("%Y-%m-%d").toStdString(), isStandingIn() ? "GPT 上网查的" : "上网查的", {} };
+    notebook::Note n { 0, reply.lookedUp, reply.text, juce::Time::getCurrentTime().formatted ("%Y-%m-%d").toStdString(), by, {} };
     for (const auto& s : reply.sources)
         n.sources.push_back ({ s.title, s.url });
-    if (notes.add (std::move (n)) != 0)
+    if (learned.add (std::move (n)) != 0)
         storeNotes();
 }
 
@@ -975,15 +981,15 @@ void AppController::storeNotes()
 {
     if (notebookFile == juce::File())
         return;   // no settings are kept (self-check)
-    if (notebookFile.getParentDirectory().createDirectory().failed() || ! notebookFile.replaceWithText (juce::String::fromUTF8 (notes.toJson().c_str()), false, false, "\n"))
+    if (notebookFile.getParentDirectory().createDirectory().failed() || ! notebookFile.replaceWithText (juce::String::fromUTF8 (learned.toJson().c_str()), false, false, "\n"))
         view.showStatusMessage (juce::String::fromUTF8 ("学习笔记本存不进去：") + notebookFile.getFullPathName(), true);
 }
 
 void AppController::showNotebook()
 {
-    NotebookView::show (notes, notebookOn,
-                        { [this] (int id) { if (notes.remove (id)) storeNotes(); },
-                          [this] { notes.clear(); storeNotes(); },
+    NotebookView::show (learned, notebookOn,
+                        { [this] (int id) { if (learned.remove (id)) storeNotes(); },
+                          [this] { learned.clear(); storeNotes(); },
                           [this] (bool on) { setNotebookOn (on); } }, &view);
 }
 
@@ -1527,6 +1533,7 @@ namespace
     constexpr const char* planetsKey = "planets";
     constexpr const char* webLookupKey = "webLookupAllowed";
     constexpr const char* notebookKey = "learningNotebook";
+    constexpr const char* askHelperKey = "auroraAsksGpt";
     constexpr const char* newBrainKey = "newBrain";
     constexpr const char* standInKey = "standIn";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
@@ -1542,6 +1549,22 @@ void AppController::setNotebookOn (bool on)
     {
         juce::PropertiesFile settings (assistantSettingsOptions());
         settings.setValue (notebookKey, on);
+        (void) settings.saveIfNeeded();
+    }
+}
+
+void AppController::setHelperAllowed (bool allowed)
+{
+    helperAllowed = allowed;
+    if (! allowed && ! isStandingIn())
+    {
+        cancelAiChange();   // a question on its way is stopped too
+        standIn.sleep();
+    }
+    if (cloudSettingsPersist)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (askHelperKey, allowed);
         (void) settings.saveIfNeeded();
     }
 }
@@ -1828,9 +1851,10 @@ void AppController::restoreAssistantSettings()
     setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
     webLookupAllowed = settings.getBoolValue (webLookupKey, true);
+    helperAllowed = settings.getBoolValue (askHelperKey, true);
     notebookFile = settings.getFile().getSiblingFile ("Notebook.json");
     notebookOn = settings.getBoolValue (notebookKey, true);
-    if (notebookFile.existsAsFile() && ! notes.fromJson (notebookFile.loadFileAsString().toStdString()))
+    if (notebookFile.existsAsFile() && ! learned.fromJson (notebookFile.loadFileAsString().toStdString()))
         (void) notebookFile.moveFileTo (notebookFile.getNonexistentSibling());   // unreadable: kept beside it, never overwritten
     newBrainOn = settings.getBoolValue (newBrainKey, true);
     standInOn = settings.getBoolValue (standInKey, true);
@@ -2122,7 +2146,7 @@ void AppController::setNewBrain (bool on)
     view.showStatusMessage (juce::String::fromUTF8 (on ? "Aurora 换上新大脑了" : "Aurora 换回之前的大脑了"));
 }
 
-void AppController::askBrain (const juce::String& request)
+void AppController::askBrain (const juce::String& request, bool lookItUp)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
     const auto serial = ++aiRequestSerial;
@@ -2164,32 +2188,134 @@ void AppController::askBrain (const juce::String& request)
         }
         else
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
-        aiWorker.addJob ([this, alive, serial, cancelFlag, request, line, port = hello.port]
+        Errand errand { request, line, {}, hello.port, serial, {}, cancelFlag };
+        if (lookItUp)
+            return askHelper (std::move (errand), request.substring (0, 200).toStdString());
+        sendToBrain (std::move (errand));
+    });
+}
+
+namespace
+{
+    juce::String siteNames (const agent::brain::Reply& reply)
+    {
+        juce::StringArray names;
+        for (const auto& s : reply.sources)
+        {
+            const auto site = juce::URL (juce::String::fromUTF8 (s.url.c_str())).getDomain();
+            names.addIfNotAlreadyThere (site.startsWith ("www.") ? site.substring (4) : site);
+        }
+        return names.joinIntoString (juce::String::fromUTF8 ("、"));
+    }
+}
+
+void AppController::sendToBrain (Errand errand)
+{
+    if (! isStandingIn())
+        errand.line = agent::brain::withHelp (errand.line, errand.helped, mayAskHelper(), notesFor (errand.request));
+    aiWorker.addJob ([this, alive = std::weak_ptr<bool> (aliveToken), errand]
+    {
+        const auto serial = errand.serial;
+        const auto& line = errand.line;
+        std::string answer;
+        const auto result = agent::brain::ask (errand.port, line, 120000, errand.cancel.get(), answer, 256 * 1024, [this, alive, serial] (const std::string& words)
+        {
+            juce::MessageManager::callAsync ([this, alive, serial, words = juce::String::fromUTF8 (words.c_str()).trim()]
+            {
+                if (alive.expired() || serial != aiRequestSerial || words.isEmpty())
+                    return;
+                saidEarly = words;
+                view.getWorkspaces().getAssistantPanel().showMessage (words + juce::String::fromUTF8 (words.contains (juce::String::fromUTF8 ("上网查")) ? "\n正在查……" : "\n正在写，写好会先给你看……"), false);
+                view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (isStandingIn() ? "（GPT 代答）" : ""), words, false);
+            });
+        });
+        juce::MessageManager::callAsync ([this, alive, errand, result, answer]
+        {
+            if (alive.expired() || errand.serial != aiRequestSerial)
+                return;
+            if (result.failed() && errand.helped.empty())
+                return answerWithoutBrain (errand.request, result.getError());
+            if (mayAskHelper())
+                if (const auto question = agent::brain::wantsHelp (answer, errand.request.toStdString(), errand.helped))
+                {
+                    auto next = errand;
+                    if (next.firstAnswer.empty())
+                        next.firstAnswer = answer;
+                    return askHelper (std::move (next), *question);
+                }
+            aiThinkingCancel = nullptr;
+            view.getWorkspaces().getAssistantPanel().setThinking (false);
+            if (! errand.helped.empty())
+                return hearHelped (errand, answer);
+            (void) hearBrain (answer, errand.request);
+        });
+    });
+}
+
+void AppController::askHelper (Errand errand, const std::string& question)
+{
+    view.getWorkspaces().getAssistantPanel().showMessage (juce::String::fromUTF8 (errand.helped.empty() ? "我去问一下 GPT……\n送到网上的只有这一句：" : "还差一点，我再问 GPT……\n送到网上的只有这一句：")
+                                                          + juce::String::fromUTF8 (question.c_str()), false);
+    if (errand.helped.empty())
+        view.getLightView().addMessage (getTalkingName(), juce::String::fromUTF8 ("我去问一下 GPT。"), false);
+    standIn.whenAwake ([this, alive = std::weak_ptr<bool> (aliveToken), errand, question] (const agent::brain::Hello& hello)
+    {
+        if (alive.expired() || errand.serial != aiRequestSerial)
+            return;
+        const auto line = agent::brain::helperRequest (hello.token, question, errand.helped, webLookupAllowed);
+        aiWorker.addJob ([this, alive, errand, question, line, port = hello.port, why = hello.error]
         {
             std::string answer;
-            const auto result = agent::brain::ask (port, line, 120000, cancelFlag.get(), answer, 256 * 1024, [this, alive, serial] (const std::string& words)
+            agent::brain::Helped got;
+            auto result = why.empty() ? agent::brain::ask (port, line, 120000, errand.cancel.get(), answer) : core::Result::fail (why);
+            if (result.wasOk())
+                result = agent::brain::readHelper (answer, question, got);
+            juce::MessageManager::callAsync ([this, alive, errand, result, got]
             {
-                juce::MessageManager::callAsync ([this, alive, serial, words = juce::String::fromUTF8 (words.c_str()).trim()]
-                {
-                    if (alive.expired() || serial != aiRequestSerial || words.isEmpty())
-                        return;
-                    saidEarly = words;
-                    view.getWorkspaces().getAssistantPanel().showMessage (words + juce::String::fromUTF8 (words.contains (juce::String::fromUTF8 ("上网查")) ? "\n正在查……" : "\n正在写，写好会先给你看……"), false);
-                    view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (isStandingIn() ? "（GPT 代答）" : ""), words, false);
-                });
-            });
-            juce::MessageManager::callAsync ([this, alive, serial, request, result, answer]
-            {
-                if (alive.expired() || serial != aiRequestSerial)
+                if (alive.expired() || errand.serial != aiRequestSerial)
                     return;
-                if (result.failed())
-                    return answerWithoutBrain (request, result.getError());
+                if (result.wasOk())
+                {
+                    auto next = errand;
+                    next.helped.push_back (got);
+                    return sendToBrain (std::move (next));
+                }
                 aiThinkingCancel = nullptr;
                 view.getWorkspaces().getAssistantPanel().setThinking (false);
-                (void) hearBrain (answer, request);
+                if (! errand.helped.empty())
+                    return hearHelped (errand, {});
+                // Nobody could help: her own first answer, and why there is no better one.
+                const auto own = agent::Json::parse (errand.firstAnswer, nullptr, false);
+                const auto words = juce::String::fromUTF8 (own.is_object() && own.contains ("reply") && own["reply"].is_string() ? own["reply"].get<std::string>().c_str() : "这个我不知道。");
+                brainTalk().remember (errand.request.toStdString(), words.toStdString());
+                standInAnswered = false;
+                view.getWorkspaces().getAssistantPanel().showAnswer (errand.request, words + juce::String::fromUTF8 ("\n\n想问 GPT，但没问成：") + juce::String::fromUTF8 (result.getError().c_str()));
+                aloud = words;
             });
         });
     });
+}
+
+void AppController::hearHelped (const Errand& errand, const std::string& answerLine)
+{
+    for (const auto& h : errand.helped)
+        if (h.isWorthKeeping)
+        {
+            agent::brain::Reply found;
+            found.lookedUp = h.question;
+            found.text = h.answer;
+            found.sources = h.sources;
+            takeNote (found, "GPT 上网查的");
+        }
+    const auto reply = brainTalk().readHelped (answerLine, errand.request.toStdString(), errand.helped);
+    standInAnswered = false;
+    aloud = juce::String::fromUTF8 (reply.text.c_str());
+    auto text = aloud + juce::String::fromUTF8 ("\n\n问过 GPT");
+    if (reply.timesHelped > 1)
+        text << juce::String::fromUTF8 ("（") << reply.timesHelped << juce::String::fromUTF8 (" 次）");
+    if (! reply.sources.empty())
+        text << juce::String::fromUTF8 ("，它上网查的，来源：") << siteNames (reply);
+    view.getWorkspaces().getAssistantPanel().showAnswer (errand.request, text, {}, reply.sources.empty() ? juce::String() : juce::String::fromUTF8 (reply.sources.front().url.c_str()));
 }
 
 void AppController::answerWithoutBrain (const juce::String& request, const std::string& why)
@@ -2223,18 +2349,12 @@ core::Result AppController::hearBrain (const std::string& answerLine, const juce
     using Kind = agent::brain::Reply::Kind;
     if (reply.kind == Kind::say && ! reply.sources.empty())
     {
-        juce::StringArray names;
-        for (const auto& s : reply.sources)
-        {
-            const auto site = juce::URL (juce::String::fromUTF8 (s.url.c_str())).getDomain();
-            names.addIfNotAlreadyThere (site.startsWith ("www.") ? site.substring (4) : site);
-        }
         const auto text = juce::String::fromUTF8 (reply.text.c_str());
-        panel.showAnswer (request, text + juce::String::fromUTF8 ("\n\n上网查的，来源：") + names.joinIntoString (juce::String::fromUTF8 ("、"))
+        panel.showAnswer (request, text + juce::String::fromUTF8 ("\n\n上网查的，来源：") + siteNames (reply)
                                        + (reply.isWorthKeeping && notebookOn ? juce::String::fromUTF8 ("\n记进学习笔记本了。") : juce::String()), {},
                           juce::String::fromUTF8 (reply.sources.front().url.c_str()));
         if (reply.isWorthKeeping)
-            takeNote (reply);
+            takeNote (reply, isStandingIn() ? "GPT 上网查的" : "上网查的");
         aloud = text;   // nobody wants to hear addresses
         return core::Result::ok();
     }
@@ -5001,6 +5121,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addItem (notebookMenuId, juce::String::fromUTF8 ("学习笔记本……"), true, false);
             if (standIn.isThere())
                 menu.addItem (standInMenuId, juce::String::fromUTF8 ("先由 GPT 代答（文字会送到网上；不勾就换回 Aurora 自己）"), true, standInOn);
+            if (standIn.isThere() && brain.isThere())
+                menu.addItem (askHelperMenuId, juce::String::fromUTF8 ("Aurora 不会的可以自己去问 GPT（只送出那一句问题）"), true, helperAllowed);
             if (brain.isThere())
                 menu.addItem (newBrainMenuId, juce::String::fromUTF8 ("Aurora 用新大脑（不勾就换回之前的）"), true, newBrainOn);
            #if AURORA_HAS_LOCAL_LLM
@@ -5048,6 +5170,8 @@ void AppController::menuItemSelected (int menuItemID, int)
         showNotebook();
     if (menuItemID == standInMenuId)
         setStandIn (! standInOn);
+    if (menuItemID == askHelperMenuId)
+        setHelperAllowed (! helperAllowed);
     if (menuItemID == newBrainMenuId)
         setNewBrain (! newBrainOn);
     if (menuItemID == webLookupMenuId)

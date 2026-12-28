@@ -18,6 +18,8 @@ ANSWERS = {
     "再小 2": {"action": "set_track_volume", "params": {"track": 1, "db": -4}},
     "弄怪一點": {"action": "format_disk", "params": {}},
     "嗯那個": "not json at all",
+    "黑洞是怎麼來的": {"action": "ask_helper", "question": "黑洞怎麼形成"},
+    "企鵝會飛嗎": {"action": "chat", "reply": "這個我不知道，不想亂講。"},
     "慢慢想": "slow", "昏倒": "die",
 }
 
@@ -31,7 +33,12 @@ def be_brain(hello, notes):
             request = json.loads(self.rfile.readline())
             assert request["token"] == "key"
             with open(notes, "a") as f: f.write(json.dumps(request, ensure_ascii=False) + "\n")
-            answer = ANSWERS.get(request["said"], {"action": "chat", "reply": "嗯，" + request["said"]})
+            if request.get("helper") and "tools" not in request and "project" not in request:      # this one is GPT, asked by Aurora
+                answer = {"action": "refuse", "reason": "GPT 的额度暂时用完了"} if "企鵝" in request["said"] and Path(notes + ".empty").exists() else \
+                         {"action": "chat", "reply": "GPT說：" + request["said"], "sources": [{"title": "NASA", "url": "https://science.nasa.gov/x"}], "keep": False}
+            elif len(request.get("helped") or []) == 1 and "黑洞" in request["said"]: answer = {"action": "ask_helper", "question": "多大的恆星才會"}
+            elif len(request.get("helped") or []) == 2: answer = {"action": "chat", "reply": "大恆星燒完塌下去變的。"}
+            else: answer = ANSWERS.get(request["said"], {"action": "chat", "reply": "嗯，" + request["said"]})
             if answer == "die": os._exit(3)
             if answer == "slow": time.sleep(30)
             self.wfile.write((answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)).encode() + b"\n")
@@ -61,7 +68,7 @@ class Check(check_aurora.Check):
         self.click(*self.box); self.x("key", "ctrl+v"); time.sleep(0.3); self.x("key", "Return"); time.sleep(wait)
 
     def heard_requests(self): return [json.loads(l) for l in self.notes.read_text().splitlines()] if self.notes.exists() else []
-    def brains(self): return subprocess.run(["pgrep", "-f", str(self.notes)], capture_output=True, text=True).stdout.split()
+    def brains(self, every=False): return subprocess.run(["pgrep", "-f", str(self.notes) + ("" if every else " ")], capture_output=True, text=True).stdout.split()
 
     def run(self):
         au = self.au = self.start()
@@ -119,15 +126,36 @@ class Check(check_aurora.Check):
             def again(): time.sleep(61); self.say("今天好累", 5); self.shot("brain-9-back"); self.expect(self.brains(), "it was not started again")
             self.check("a minute later it is tried again", again)
 
+            def helps():
+                self.app.terminate(); self.app.wait(10); time.sleep(1)
+                gpt = str(self.notes) + ".gpt"
+                (self.setup.parent / "aurora-gpt.json").write_text(json.dumps({"name": "GPT", "program": [sys.executable], "arguments": [str(Path(__file__).resolve()), "--be-brain", gpt], "tools": True, "online": True}))
+                options = next(self.setup.parent.glob("*.settings")); options.write_text(options.read_text().replace("</PROPERTIES>", '<VALUE name="standIn" val="0"/></PROPERTIES>'))
+                for slot in self.home.rglob("recovery.json"): shutil.rmtree(slot.parent)      # no question about unsaved work
+                au2 = self.start(); self.click(800, 440); time.sleep(4)
+                went = lambda: [json.loads(l) for l in Path(gpt).read_text().splitlines()] if Path(gpt).exists() else []
+                self.say("黑洞是怎麼來的", 7); self.shot("brain-11-asked-gpt")
+                self.expect([w["said"] for w in went()] == ["黑洞怎麼形成", "多大的恆星才會"], f"GPT was asked: {went()}")
+                self.expect(all(set(w) == {"token", "helper", "said", "before", "web"} for w in went()), "more than her questions went out")
+                self.expect(self.heard_requests()[-1]["helped"][1]["answer"] == "GPT說：多大的恆星才會", "she was not told")
+                self.say("企鵝會飛嗎", 4); self.shot("brain-12-she-did-not-ask"); self.expect(went()[-1]["said"] == "企鵝會飛嗎", "nobody was asked")
+                self.expect(self.heard_requests()[-1]["history"][-1]["answer"]["reply"] == "大恆星燒完塌下去變的。", "she forgot what she said")
+                n = len(self.heard_requests()); self.say("明天台北天氣怎麼樣", 4); self.shot("brain-12b-weather"); self.expect(went()[-1]["said"] == "明天台北天氣怎麼樣", "nobody was asked about the weather")
+                self.expect(len(self.heard_requests()) == n + 1 and self.heard_requests()[-1].get("helped"), "she guessed the weather first")
+                Path(gpt + ".empty").touch(); self.say("企鵝會飛嗎", 4); self.shot("brain-13-gpt-is-empty")
+                n = len(went()); self.say("我不想活了"); self.expect(len(went()) == n, "a user in distress was passed on")
+                au2.tool("get_project")
+            self.check("what she does not know she asks GPT, back and forth, and only that leaves", helps)
+
             def dies():
                 old = self.brains(); self.say("昏倒", 3); self.shot("brain-10-died"); self.expect(self.app.poll() is None, "AURORA ended too")
-                au.tool("get_project"); self.expect(not set(old) & set(self.brains()), "it did not die")
+                self.expect(not set(old) & set(self.brains()), "it did not die")
             self.check("a brain that dies takes nothing with it", dies)
         finally:
             self.shot("brain-end"); self.app.terminate()
             try: self.app.wait(10)
             except subprocess.TimeoutExpired: self.app.kill(); self.failed.append("AURORA closes")
-            time.sleep(2); self.check("no brain stays behind when AURORA closes", lambda: self.expect(not self.brains(), f"{self.brains()}"))
+            time.sleep(2); self.check("no brain stays behind when AURORA closes", lambda: self.expect(not self.brains(True), f"{self.brains(True)}"))
         print(f"\n{len(self.passed)} ok, {len(self.failed)} failed"); shutil.rmtree(self.home, ignore_errors=True)
         return len(self.failed)
 
