@@ -10,6 +10,7 @@
  #include "HandCamera.h"
 #endif
 
+#include "aurora/notebook/Notebook.h"
 #include "aurora/theory/SongChords.h"
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/PartWork.h"
@@ -103,6 +104,7 @@ public:
     static constexpr int helperMenuId = 0x3200;
     /** View menu: whether "look it up" may go online. */
     static constexpr int webLookupMenuId = 0x3201;
+    static constexpr int notebookMenuId = 0x3210;
     /** View menu: whether Aurora talks with her new brain (BrainTalk.h) or as before. */
     static constexpr int newBrainMenuId = 0x3202;
     /** View menu: whether another AI answers for Aurora until her own brain is ready. */
@@ -546,7 +548,15 @@ private:
     juce::String describeBand() const;
     std::pair<juce::StringArray, juce::StringArray> getAiPlayers() const;
     void updateJam();
+    agent::Json notesFor (const juce::String& request) const;
+    void takeNote (const agent::brain::Reply&);
+    void storeNotes();
+    void showNotebook();
+    void setNotebookOn (bool);
     static std::string keyName (jam::Key);
+    notebook::Notebook notes;   ///< what was looked up and is worth keeping; only on this computer
+    juce::File notebookFile;
+    bool notebookOn = true;
     mutable std::vector<theory::SongChord> projectChords;   ///< as the timeline shows them
     juce::String saidEarly;                        ///< the first sentence of an answer that is still being written
     juce::String whoIsSilent;                      ///< the last line about those who cannot answer

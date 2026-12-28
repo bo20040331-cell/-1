@@ -60,6 +60,8 @@ struct Reply
     std::string text;   ///< for `say`; for a whole plan its one sentence about it
     struct Source { std::string title, url; };
     std::vector<Source> sources;   ///< for `say`: the pages it rests on (http or https only), when it was looked up
+    std::string lookedUp;          ///< the words that were searched for
+    bool isWorthKeeping = false;   ///< it will still be true in some months
     Plan plan;          ///< for `change`
     bool playAfter = false;   ///< for a whole plan: let the user hear it once it is applied
 };
@@ -80,9 +82,10 @@ public:
     std::string request (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const;
 
     /** The same for a brain with tools: also what is written where, the tools, and who
-        the user is talking to (`to`: a planet's name). `web`: it may look things up online. `notes` is get_notes' answer. */
+        the user is talking to (`to`: a planet's name). `web`: it may look things up online.
+        `notebook`: what was looked up before and fits, [{"asked", "text", "date"}]. `notes` is get_notes' answer. */
     std::string request (const std::string& token, const std::string& said, const Json& project, int selectedTrack,
-                         const Json& notes, const Json& tools, const std::string& to, bool web = false) const;
+                         const Json& notes, const Json& tools, const std::string& to, bool web = false, const Json& notebook = Json::array()) const;
 
     /** Reads the answer and remembers it. Whatever the model says, a line that is
         no order (SmallTalk::isNotAnOrder) changes nothing, deleting needs the

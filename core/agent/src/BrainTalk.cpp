@@ -482,7 +482,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
 }
 
 std::string Talk::request (const std::string& token, const std::string& said, const Json& project, int selectedTrack,
-                           const Json& notes, const Json& tools, const std::string& to, bool web) const
+                           const Json& notes, const Json& tools, const std::string& to, bool web, const Json& notebook) const
 {
     auto line = lineFor (token, said, project, selectedTrack);
     for (const char* key : { "midi_clips", "audio_clips", "chords", "playhead_beat", "studio" })
@@ -496,6 +496,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
     line["tools"] = tools;
     line["to"] = to;
     line["web"] = web;
+    if (! notebook.empty()) line["notebook"] = notebook;
     line["early"] = true;   // the first sentence may come before the notes are written
     return oneLine (line);
 }
@@ -575,6 +576,8 @@ Reply Talk::read (const std::string& answerLine, const std::string& said, const 
         // Looked up: what pages say is shown with where it is from, and is never anything but talk.
         Reply r;
         r.text = text (j, "reply");
+        r.lookedUp = text (j, "query");
+        r.isWorthKeeping = ! r.lookedUp.empty() && j.contains ("keep") && j.at ("keep") == true;
         if (j.contains ("sources") && j.at ("sources").is_array())
             for (const auto& s : j.at ("sources"))
                 if (const auto url = text (s, "url"); r.sources.size() < 4 && (url.starts_with ("https://") || url.starts_with ("http://"))

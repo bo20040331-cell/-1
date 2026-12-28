@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/hand/SamplePoses.h"
 #include "AppController.h"
+#include "NotebookView.h"
 #include "MainComponent.h"
 #include "MainWindow.h"
 #include "SmokeTest.h"
@@ -1279,6 +1280,18 @@ private:
                 }
                 check (panel.getLastAnswer().contains ("1925"), "a user in distress is told where to find help");
                 // Looking up: only when asked, and nothing listens at this address (nothing leaves this machine).
+                {
+                    notebook::Notebook book;
+                    for (const char* asked : { "富士山有多高", "Who designed the Bassman", "滷肉飯怎麼做" })
+                        (void) book.add ({ 0, juce::String::fromUTF8 (asked).toStdString(), juce::String::fromUTF8 ("查到的内容，有好几句那么长，看看会不会换行、会不会挤在一起。").toStdString(), "2026-12-28", "GPT", { { "x", "https://www.example.org/a" } } });
+                    NotebookView notes (book, true, { [&book] (int id) { (void) book.remove (id); }, [&book] { book.clear(); }, {} });
+                    notes.setVisible (true);
+                    notes.getList().updateContent();
+                    notes.getClearButton().onClick();
+                    check (book.all().size() == 3, "one press does not empty the notebook");
+                    notes.getClearButton().onClick();
+                    check (book.all().empty() && ! notes.getClearButton().isVisible(), "the second one does");
+                }
                 controller->webLookupSite = "http://127.0.0.1:9";
                 check (controller->previewAiRequest (juce::String::fromUTF8 ("月亮有多远？")).wasOk() && ! panel.isThinking() && panel.suggestsLookup(),
                        "an unknown question offers to look it up and waits");
