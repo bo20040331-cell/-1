@@ -22,6 +22,7 @@
 #include "aurora/body/BodyServer.h"
 #include "BandCaller.h"
 #include "BrainCaller.h"
+#include "VoiceChat.h"
 
 #include "aurora/engine/EditSession.h"
 #include "aurora/project/Autosave.h"
@@ -103,6 +104,8 @@ public:
     static constexpr int webLookupMenuId = 0x3201;
     /** View menu: whether Aurora talks with her new brain (BrainTalk.h) or as before. */
     static constexpr int newBrainMenuId = 0x3202;
+    /** View menu: whether another AI answers for Aurora until her own brain is ready. */
+    static constexpr int standInMenuId = 0x3203;
 
     /** autosave may be nullptr (autosave off, e.g. a second AURORA window). */
     AppController (project::ProjectDocument&, engine::EditSession&, MainComponent&, project::Autosave* autosave,
@@ -297,6 +300,17 @@ public:
         when the conversation opens. Switched off, all is as it was without it. */
     void enableBrain (const juce::File& setupFile);
     void setNewBrain (bool on);
+    /** Another brain program that answers instead (aurora-gpt.json), for as long as the
+        user wants. The two never see each other's conversations. */
+    void enableStandIn (const juce::File& setupFile);
+    void setStandIn (bool on);
+    bool isStandingIn() const noexcept         { return standInOn && standIn.isThere(); }
+    /** Talking instead of typing (VoiceChat). */
+    void enableVoice (const juce::File& setupFile);
+    VoiceChat& getVoiceChat() noexcept         { return voiceChat; }
+    /** Opens the conversation with one planet; an empty id is Aurora. Each planet has a conversation of its own. */
+    void talkTo (const juce::String& planetId, bool byVoice);
+    const juce::String& getTalkingTo() const noexcept { return talkingTo; }
     bool isNewBrainOn() const noexcept          { return newBrainOn; }
     /** What the brain answered to `request`: talk, a preview, or one of a few buttons. */
     core::Result hearBrain (const std::string& answerLine, const juce::String& request);
@@ -504,8 +518,22 @@ private:
     std::unique_ptr<agent::McpSocketServer> mcpSocket;   // after mcpServer: destroyed first
     void refreshAssistant();
     void askLocalModel (const juce::String& request);
-    BrainCaller brain;
-    agent::brain::Talk brainTalk;
+    BrainCaller brain, standIn { "GPT", "aurora-gpt.json" };
+    BrainCaller& answering() noexcept             { return isStandingIn() ? standIn : brain; }
+    std::map<juce::String, agent::brain::Talk> talks;   ///< by planet
+    juce::String talkingTo;                       ///< a planet's id; empty: Aurora
+    agent::brain::Talk& brainTalk()               { return talks[talkingTo]; }
+    juce::String getTalkingName() const;
+    void showWhoAnswers();
+    bool standInOn = true;
+    voice::SampleRing voiceOut;
+    VoiceChat voiceChat { voiceOut };
+    bool answerIsOpen = false;                    ///< the last words or press have not been answered on the screen yet
+    bool standInAnswered = false;                 ///< not one of AURORA's own written lines: the conversation says so
+    juce::String aloud;                           ///< what to read, where it is not what the screen says
+    void passOnAnswer();                          ///< once it is there: into the studio's conversation, and aloud
+    bool playAfterApply = false;                  ///< the brain wants the user to hear the change
+    double playFromBeat = 0.0;
     bool newBrainOn = true;
     bool brainIsWaking = false;
     juce::uint32 brainFailedMs = 0;   ///< 0: it did not; else it is left alone for a while

@@ -21,13 +21,15 @@ namespace aurora::desktop
 class BrainCaller final : private juce::Timer
 {
 public:
-    BrainCaller() = default;
+    /** @param what how messages call it, @param settingsFile its setup's name */
+    explicit BrainCaller (const char* what = "新大脑", const char* settingsFile = "aurora-brain.json") : name (juce::String::fromUTF8 (what)), fileName (settingsFile) {}
 
-    /** <user app data>/AURORA/aurora-brain.json, else the one in "Aurora新大腦"
+    /** <user app data>/AURORA/<settingsFile>, else the one in "Aurora新大腦"
         next to the program's folder. */
-    static juce::File findSetup();
+    juce::File findSetup() const;
     core::Result load (const juce::File& setupFile);
     bool isThere() const noexcept      { return ! setup.programs.empty(); }
+    const agent::brain::Setup& getSetup() const noexcept { return setup; }
 
     bool isAwake() const;
     /** Starts it unless it is awake or waking. */
@@ -43,8 +45,9 @@ public:
 private:
     void timerCallback() override;
     void finish (const agent::brain::Hello&);
-    void fail (const char* why);
+    void fail (const char* why);   ///< after the name
 
+    juce::String name, fileName;
     juce::File folder, helloFile;
     agent::brain::Setup setup;
     agent::brain::Hello hello;

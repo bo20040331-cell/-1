@@ -55,6 +55,10 @@ public:
     void setPresence (AuroraPresence);
 
     std::function<void()> onClose, onCamera;
+    /** A planet was clicked: talk to it. Empty: Aurora, the big one. */
+    std::function<void (const juce::String& id)> onPlanet;
+    /** The planet the user is talking to gets a ring, and glows while it speaks. */
+    void setTalkingTo (const juce::String& id, bool talking, bool speaks = false);
     /** The user says something to everybody; returns whether it was said. */
     std::function<bool (const juce::String&)> onSay;
 
@@ -112,6 +116,10 @@ private:
     bool reducedMotion = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation, sayBox;
+    /** The id of the small planet at a place; empty: none. */
+    juce::String planetAt (juce::Point<float>) const;
+    juce::String pressed, talkingTo;                    ///< ids; talkingTo is "aurora" for the big planet
+    bool talkSpeaks = false;
     juce::String speaking;                              ///< the planet (AI key) that has just said something
     double speakingUntil = 0.0;
     Light light { *this };

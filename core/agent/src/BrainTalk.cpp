@@ -217,6 +217,12 @@ void finishRulePlan (Plan& plan, const std::string& said, const Json& project)
         plan.steps = addTrackSteps (name, project);
 }
 
+bool isPlain (const Plan& plan)
+{
+    static constexpr std::array plain { "set_tempo", "set_master_volume", "set_track_volume", "set_track_pan", "set_track_mute", "set_track_solo", "set_time_signature" };
+    return plan.steps.size() == 1 && std::any_of (plain.begin(), plain.end(), [&plan] (const char* t) { return plan.steps.front().tool == t; });
+}
+
 bool mayAnswer (TalkKind kind)
 {
     return kind == TalkKind::greeting || kind == TalkKind::thanks || kind == TalkKind::goodbye || kind == TalkKind::sad;

@@ -117,6 +117,10 @@ private:
     say by how much; this turns it into the level the tool takes. */
 void finishRulePlan (Plan&, const std::string& said, const Json& project);
 
+/** One step that a short line says completely (a tempo, a level, mute): the rules may
+    do it at once even while a brain that plans is there. */
+bool isPlain (const Plan&);
+
 /** Everyday talk the brain may answer itself. Not: a user in distress (that goes to
     no model), and who Aurora is and what she can do (only written lines are true there). */
 bool mayAnswer (TalkKind);
