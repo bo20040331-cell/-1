@@ -77,6 +77,9 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     };
     bandButton.setTooltip (zh ("照规则跟着你弹的伴奏，不是 AI"));
     bandButton.onClick = [this] { showBandMenu(); };
+    guestButton.setTooltip (zh ("请接上的 AI 乐手（像史丹佛）来跟你即兴。再按一次请他们离开"));
+    guestButton.setColour (juce::TextButton::buttonOnColourId, theme::accent);
+    guestButton.onClick = [this] { inviteGuest (! instrument.getGuest().isInvited()); };
     cameraButton.onClick = [this] { if (onCamera) onCamera(); };
     midiButton.setTooltip (zh ("把伴奏弹的音送到别的乐器，例如 iPad 上的 GarageBand"));
     midiButton.onClick = [this] { showMidiMenu(); };
@@ -93,7 +96,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     keepButton.onClick = [this] { keepJustPlayed(); };
     keepButton.setWantsKeyboardFocus (true);
     addChildComponent (keepButton);
-    for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &cameraButton, &closeButton })
+    for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &guestButton, &cameraButton, &closeButton })
     {
         b->setWantsKeyboardFocus (true);
         addAndMakeVisible (b);
@@ -132,6 +135,9 @@ LightView::~LightView()
 
 void LightView::showSettings()
 {
+    const bool invited = instrument.getGuest().isInvited();
+    guestButton.setButtonText (zh (invited ? "AI 乐手：来了" : "请 AI 乐手来"));
+    guestButton.setToggleState (invited, juce::dontSendNotification);
     keyButton.setButtonText (keyName (instrument.getKey()));
     voiceButton.setButtonText (zh (voiceNames[(int) instrument.getVoice()]));
     if (midiOutput != nullptr)
@@ -158,7 +164,8 @@ void LightView::toggleRecording()
         return;
     }
     tape.start (instrument.getClock());
-    caption.setText (zh ("在录了。弹完再按一次，你和每个乐手会各放一轨到 Arrange。"), juce::dontSendNotification);
+    caption.setText (zh (planets.empty() || instrument.getGuest().isInvited() ? "在录了。弹完再按一次，你和每个乐手会各放一轨到 Arrange。"
+                                                                              : "在录了。AI 乐手还没来，只有伴奏；要他们一起弹，按「请 AI 乐手来」。"), juce::dontSendNotification);
     showRecording();
 }
 
@@ -244,9 +251,6 @@ void LightView::showBandMenu()
     for (const auto& [manner, name] : { std::pair { jam::Manner::mixed, "自由变化" }, { jam::Manner::together, "一起合奏" }, { jam::Manner::turns, "一问一答" } })
         menu.addItem (zh (name), true, instrument.getManner() == manner, [this, m = manner] { instrument.setManner (m); });
     menu.addSeparator();
-    const bool invited = instrument.getGuest().isInvited();
-    menu.addItem (zh ("请接上的 AI 乐手来即兴"), true, invited, [this, invited] { inviteGuest (! invited); });
-    menu.addSeparator();
     for (size_t i = 0; i < jam::numPlayers; ++i)
         menu.addItem (zh (playerNames[i]), true, instrument.getPlayer ((jam::Player) i), [this, i]
         {
@@ -260,7 +264,8 @@ void LightView::inviteGuest (bool come)
     instrument.getGuest().setInvited (come);
     if (come && ! instrument.getShown().playing)
         instrument.startBand();   // the clock both sides count by
-    caption.setText (zh (come ? "AI 乐手听得到你弹的音了，想好就接你的话。只出声音，不会写进专案。" : "AI 乐手听不到你弹的了。"), juce::dontSendNotification);
+    caption.setText (zh (come ? "AI 乐手听得到你弹的音了，想好就接你的话。第一次要等他准备好。录音时他自己有一轨。" : "AI 乐手离开了，听不到你弹的了。"), juce::dontSendNotification);
+    showSettings();
 }
 
 void LightView::settingsChanged() { showSettings(); }
@@ -288,6 +293,16 @@ void LightView::setAgents (const std::vector<AgentInfo>& agents)
     }
     placePlanets();
     light.toFront (false);
+}
+
+void LightView::setAnswering (bool isThinking, bool online)
+{
+    const auto words = zh (isThinking ? (online ? "Aurora 在想……（GPT 代答，文字会送到网上）" : "Aurora 在想……")
+                                      : (online ? "跟大家说……（GPT 代答，文字会送到网上）" : "跟大家说……"));
+    if (sayBox.getTextToShowWhenEmpty() == words)
+        return;
+    sayBox.setTextToShowWhenEmpty (words, isThinking ? theme::text : theme::dimText);
+    sayBox.repaint();
 }
 
 void LightView::addMessage (const juce::String& from, const juce::String& text, bool byUser)
@@ -619,7 +634,7 @@ void LightView::resized()
         return;
     auto row = getLocalBounds().removeFromTop (60).reduced (16, 10);
     // Everything has its place down to the smallest window; there it only gets narrower.
-    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1090.0f);
+    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1240.0f);
     const auto place = [&row, fit] (juce::Component& c, int width, int gapAfter)
     {
         c.setBounds (row.removeFromRight (juce::roundToInt ((float) width * fit)));
@@ -628,6 +643,7 @@ void LightView::resized()
     place (closeButton, 84, 16);
     place (cameraButton, 150, 8);
     place (bandButton, 100, 8);
+    place (guestButton, 140, 8);
     if (midiButton.isVisible())
         place (midiButton, 150, 16);
     place (voiceButton, 84, 8);

@@ -7,6 +7,8 @@
 #include "aurora/project/ProjectFile.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "StudioInstrument.h"
+
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <algorithm>
@@ -34,6 +36,13 @@ const char* instrumentPresetName (InstrumentPreset preset) noexcept
         case InstrumentPreset::lead:          return "Lead";
         case InstrumentPreset::pluck:         return "Pluck";
         case InstrumentPreset::drumKit:       return "Drum Kit";
+        case InstrumentPreset::studioDrums: return "Studio Drums";
+        case InstrumentPreset::studioBass: return "Studio Bass";
+        case InstrumentPreset::studioPiano: return "Studio Piano";
+        case InstrumentPreset::studioStrings: return "Studio Strings";
+        case InstrumentPreset::studioVoice: return "Studio Voice";
+        case InstrumentPreset::studioViolin: return "Studio Violin";
+        case InstrumentPreset::studioLowVoice: return "Studio Low Voice";
     }
     return "Piano";
 }
@@ -49,8 +58,20 @@ std::string_view instrumentPresetId (InstrumentPreset preset) noexcept
         case InstrumentPreset::lead:          return "lead";
         case InstrumentPreset::pluck:         return "pluck";
         case InstrumentPreset::drumKit:       return "drum_kit";
+        case InstrumentPreset::studioDrums: return "studio_drums";
+        case InstrumentPreset::studioBass: return "studio_bass";
+        case InstrumentPreset::studioPiano: return "studio_piano";
+        case InstrumentPreset::studioStrings: return "studio_strings";
+        case InstrumentPreset::studioVoice: return "studio_voice";
+        case InstrumentPreset::studioViolin: return "studio_violin";
+        case InstrumentPreset::studioLowVoice: return "studio_low_voice";
     }
     return {};
+}
+
+bool isDrums (InstrumentPreset preset) noexcept
+{
+    return preset == InstrumentPreset::drumKit || preset == InstrumentPreset::studioDrums;
 }
 
 std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view name)
@@ -61,10 +82,9 @@ std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view name)
         return static_cast<char> (c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
     });
 
-    for (const auto preset : { InstrumentPreset::piano, InstrumentPreset::electricPiano, InstrumentPreset::bass,
-                               InstrumentPreset::pad, InstrumentPreset::lead, InstrumentPreset::pluck,
-                               InstrumentPreset::drumKit })
+    for (int i = 0; i < numInstrumentPresets; ++i)
     {
+        const auto preset = static_cast<InstrumentPreset> (i);
         if (lowered == instrumentPresetId (preset))
             return preset;
         auto displayName = std::string (instrumentPresetName (preset));
@@ -941,7 +961,8 @@ namespace
 
     std::string instrumentNameForTrack (const te::AudioTrack& track)
     {
-        if (! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty())
+        if (! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
+            || ! track.pluginList.getPluginsOfType<StudioInstrument>().isEmpty())
         {
             const auto id = track.state.getProperty (instrumentPresetProperty, "piano").toString().toStdString();
             return instrumentPresetName (parseInstrumentPreset (id).value_or (InstrumentPreset::piano));
@@ -960,7 +981,8 @@ std::vector<AudioTrackInfo> EditSession::getAudioTracks() const
         auto* vol = t->getVolumePlugin();
         auto* dest = t->getOutput().getDestinationTrack();
         const bool instrument = ! t->pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
-                             || ! t->pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty();
+                             || ! t->pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty()
+                             || ! t->pluginList.getPluginsOfType<StudioInstrument>().isEmpty();
         result.push_back ({ t->itemID.getRawID(), t->getName().toStdString(), t->isMuted (false), t->isSolo (false),
                             (bool) t->state.getProperty (recordArmedProperty, false),
                             instrument,
@@ -1220,14 +1242,16 @@ namespace
     bool hasSynth (const te::AudioTrack& track)
     {
         return ! track.pluginList.getPluginsOfType<te::FourOscPlugin>().isEmpty()
-            || ! track.pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty();
+            || ! track.pluginList.getPluginsOfType<te::SamplerPlugin>().isEmpty()
+            || ! track.pluginList.getPluginsOfType<StudioInstrument>().isEmpty();
     }
 
     te::Plugin* findInstrumentPlugin (te::AudioTrack& track)
     {
         for (auto* plugin : track.pluginList)
             if (dynamic_cast<te::FourOscPlugin*> (plugin) != nullptr
-                || dynamic_cast<te::SamplerPlugin*> (plugin) != nullptr)
+                || dynamic_cast<te::SamplerPlugin*> (plugin) != nullptr
+                || dynamic_cast<StudioInstrument*> (plugin) != nullptr)
                 return plugin;
         return nullptr;
     }
@@ -1311,7 +1335,14 @@ namespace
                 oscillatorTunes = { 0.0f, 19.0f, 0.0f, 0.0f };
                 useReverb = true;
                 break;
-            case InstrumentPreset::drumKit:       return;
+            case InstrumentPreset::drumKit:
+            case InstrumentPreset::studioDrums:
+            case InstrumentPreset::studioBass:
+            case InstrumentPreset::studioPiano:
+            case InstrumentPreset::studioStrings:
+            case InstrumentPreset::studioVoice:
+            case InstrumentPreset::studioViolin:
+            case InstrumentPreset::studioLowVoice:       return;
         }
 
         for (int i = 0; i < synth.oscParams.size(); ++i)
@@ -1675,6 +1706,17 @@ Result EditSession::setInstrumentPreset (TrackId id, InstrumentPreset preset)
                 return Result::fail ("Could not add the built-in Drum Kit sampler");
             current->deleteFromParent();
         }
+    }
+    else if (preset >= InstrumentPreset::studioDrums)
+    {
+        const auto part = static_cast<jam::StudioPart> (static_cast<int> (preset) - static_cast<int> (InstrumentPreset::studioDrums));
+        auto studio = edit.getPluginCache().createNewPlugin (StudioInstrument::createState (part));
+        if (dynamic_cast<StudioInstrument*> (studio.get()) == nullptr)
+            return Result::fail ("Could not create the studio instrument");
+        track->pluginList.insertPlugin (studio, 0, nullptr);
+        if (track->pluginList.indexOf (studio.get()) < 0)
+            return Result::fail ("Could not add the studio instrument");
+        current->deleteFromParent();
     }
     else if (auto* fourOsc = dynamic_cast<te::FourOscPlugin*> (current))
     {

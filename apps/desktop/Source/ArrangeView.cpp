@@ -2,6 +2,7 @@
 #include "ArrangeView.h"
 
 #include "Theme.h"
+#include "aurora/engine/EditSession.h"
 
 #include <algorithm>
 #include <cmath>
@@ -150,13 +151,8 @@ public:
         muteButton.onClick = [this] { if (owner.onSetMute) owner.onSetMute (track.trackId, ! track.muted); };
         soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (track.trackId, ! track.solo); };
 
-        instrumentBox.addItem ("Piano", 1);
-        instrumentBox.addItem ("Electric Piano", 2);
-        instrumentBox.addItem ("Bass", 3);
-        instrumentBox.addItem ("Pad", 4);
-        instrumentBox.addItem ("Lead", 5);
-        instrumentBox.addItem ("Pluck", 6);
-        instrumentBox.addItem ("Drum Kit", 7);
+        for (int i = 0; i < engine::numInstrumentPresets; ++i)
+            instrumentBox.addItem (engine::instrumentPresetName ((engine::InstrumentPreset) i), i + 1);
         instrumentBox.setWantsKeyboardFocus (false);
         instrumentBox.setTooltip ("Choose this MIDI track's built-in instrument");
         instrumentBox.onChange = [this]
@@ -191,15 +187,8 @@ public:
         armButton.setColour (juce::TextButton::textColourOnId, theme::record);
         armButton.setColour (juce::TextButton::textColourOffId, theme::dimText);
         instrumentBox.setVisible (t.instrument);
-        int presetId = 1;
-        const auto preset = t.instrumentPreset.toLowerCase();
-        if (preset == "electric piano") presetId = 2;
-        else if (preset == "bass") presetId = 3;
-        else if (preset == "pad") presetId = 4;
-        else if (preset == "lead") presetId = 5;
-        else if (preset == "pluck") presetId = 6;
-        else if (preset == "drum kit") presetId = 7;
-        instrumentBox.setSelectedId (presetId, juce::dontSendNotification);
+        const auto preset = engine::parseInstrumentPreset (t.instrumentPreset.toStdString()).value_or (engine::InstrumentPreset::piano);
+        instrumentBox.setSelectedId ((int) preset + 1, juce::dontSendNotification);
         resized();
         repaint();
     }
@@ -883,7 +872,7 @@ private:
 
         const auto alpha = silent ? 0.4f : 1.0f;
 
-        const bool drums = clip.midi && track.instrumentPreset.equalsIgnoreCase ("Drum Kit");
+        const bool drums = clip.midi && engine::isDrums (engine::parseInstrumentPreset (track.instrumentPreset.toStdString()).value_or (engine::InstrumentPreset::piano));
         const auto clipColour = theme::clipFill (track.trackId, clip.midi);
         g.setColour (clipColour.withMultipliedAlpha (alpha));
         g.fillRoundedRectangle (box, 4.0f);

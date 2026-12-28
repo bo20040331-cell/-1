@@ -20,6 +20,7 @@
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/AutomationCommands.h"
 #include "aurora/engine/EffectCommands.h"
+#include "aurora/jam/StudioSound.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/MixerCommands.h"
@@ -414,6 +415,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
             (void) mcpServer->getRoom().sayAsAi ("Aurora", agent::SmallTalk::answer (agent::TalkKind::distress));
         if (band != nullptr)
             band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
+        answerTheRoom (text);
         return true;
     };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
@@ -1878,15 +1880,57 @@ void AppController::talkTo (const juce::String& planetId, bool byVoice)
         view.getAssistantPopup().onMicrophone();
 }
 
+/** Said to everybody: Aurora always answers. Other AIs that listen answer by themselves;
+    who cannot is said once, so that nobody waits for him. */
+void AppController::answerTheRoom (const juce::String& text)
+{
+    juce::StringArray players, deaf;
+    for (const auto& [client, activity] : mcpServer->getActivities())
+        if (const auto name = juce::String::fromUTF8 (agent::McpServer::displayName (client).c_str()); band != nullptr && band->isPlayer (client))
+            players.addIfNotAlreadyThere (name);
+        else if (! activity.listening)
+            deaf.addIfNotAlreadyThere (name);
+    const auto comma = juce::String::fromUTF8 ("、");
+    juce::StringArray lines;
+    if (! players.isEmpty())
+        lines.add (players.joinIntoString (comma) + juce::String::fromUTF8 (" 只会弹，不会聊天"));
+    if (! deaf.isEmpty())
+        lines.add (deaf.joinIntoString (comma) + juce::String::fromUTF8 (" 连着，但现在没在听"));
+    if (const auto who = lines.joinIntoString (juce::String::fromUTF8 ("；")); who != std::exchange (whoIsSilent, who) && who.isNotEmpty())
+        view.getLightView().addMessage ("AURORA", who, false);
+
+    if (agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
+        return;   // answered already, by AURORA itself
+    if (mcpAnswer)   // another AI's proposal waits for a press: talking must not throw it away
+        return view.getLightView().addMessage ("Aurora", juce::String::fromUTF8 ("先决定画面上那个改动要不要，我再回你。"), false);
+    if (talkingTo.isNotEmpty())
+    {
+        cancelAiChange();
+        talkingTo = {};
+        view.getAssistantPopup().startOver();
+        showWhoAnswers();
+    }
+    aloud = {};
+    standInAnswered = false;
+    answerIsOpen = true;
+    view.getAssistantPopup().setAsked (text);
+    (void) previewAiRequest (text);
+}
+
 void AppController::passOnAnswer()
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
+    view.getLightView().setAnswering (answerIsOpen && panel.isThinking(), isStandingIn() && answering().getSetup().online);
     if (! answerIsOpen || panel.isThinking())
         return;
     answerIsOpen = false;
-    const auto text = view.getAssistantPopup().getReplyText();
+    auto text = view.getAssistantPopup().getReplyText();
+    if (const auto early = std::exchange (saidEarly, {}); early.isNotEmpty() && text.startsWith (early) && text.length() > early.length())
+        text = text.substring (early.length()).trimStart();   // that sentence is in the conversation already
     view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (standInAnswered ? "（GPT 代答）" : ""), text, false);
     voiceChat.answer (aloud.isNotEmpty() ? std::exchange (aloud, {}) : text);
+    if (panel.hasPreview() && ! view.getAssistantPopup().isVisible())
+        view.showAssistantPopup (true);   // asked in the studio: the button to say yes is there
 }
 
 void AppController::wakeBrain()
@@ -1934,6 +1978,7 @@ void AppController::askBrain (const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
     const auto serial = ++aiRequestSerial;
+    saidEarly = {};
     auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
     aiThinkingCancel = cancelFlag;
     panel.showMessage (juce::String::fromUTF8 (answering().isAwake() ? "让我想一下……" : isStandingIn() ? "正在叫 GPT 过来……" : "我正在醒来，大概要几十秒，醒了就回你……"), false);
@@ -1967,7 +2012,17 @@ void AppController::askBrain (const juce::String& request)
         aiWorker.addJob ([this, alive, serial, cancelFlag, request, line, port = hello.port]
         {
             std::string answer;
-            const auto result = agent::brain::ask (port, line, 60000, cancelFlag.get(), answer);
+            const auto result = agent::brain::ask (port, line, 60000, cancelFlag.get(), answer, 256 * 1024, [this, alive, serial] (const std::string& words)
+            {
+                juce::MessageManager::callAsync ([this, alive, serial, words = juce::String::fromUTF8 (words.c_str()).trim()]
+                {
+                    if (alive.expired() || serial != aiRequestSerial || words.isEmpty())
+                        return;
+                    saidEarly = words;
+                    view.getWorkspaces().getAssistantPanel().showMessage (words + juce::String::fromUTF8 ("\n正在写，写好会先给你看……"), false);
+                    view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (isStandingIn() ? "（GPT 代答）" : ""), words, false);
+                });
+            });
             juce::MessageManager::callAsync ([this, alive, serial, request, result, answer]
             {
                 if (alive.expired() || serial != aiRequestSerial)
@@ -3469,28 +3524,28 @@ core::Result AppController::keepTake (const jam::Take& take)
     for (const auto& part : take.parts)
     {
         juce::String name;
-        auto preset = engine::InstrumentPreset::lead;
-        float volume = -9.0f;
+        // The studio's own sounds, as loud as they were there.
+        auto preset = engine::InstrumentPreset::studioStrings;
         switch (part.who)
         {
             case jam::TakePart::Who::yourHand:
             {
-                constexpr std::array<const char*, jam::numVoiceKinds> voices { "人声", "小提琴", "贝斯" };
-                name = zh ("你 · ") + zh (voices[(size_t) juce::jlimit (0, jam::numVoiceKinds - 1, part.index)]);
-                if (part.index == (int) jam::VoiceKind::bass)
-                    preset = engine::InstrumentPreset::bass;
+                struct Voice { const char* name; engine::InstrumentPreset preset; };
+                constexpr std::array<Voice, jam::numVoiceKinds> voices { { { "人声", engine::InstrumentPreset::studioVoice },
+                    { "小提琴", engine::InstrumentPreset::studioViolin }, { "贝斯", engine::InstrumentPreset::studioLowVoice } } };
+                const auto& v = voices[(size_t) juce::jlimit (0, jam::numVoiceKinds - 1, part.index)];
+                name = zh ("你 · ") + zh (v.name);
+                preset = v.preset;
                 break;
             }
             case jam::TakePart::Who::player:
             {
-                struct Track { const char* name; engine::InstrumentPreset preset; float volume; };
-                constexpr std::array<Track, jam::numPlayers> players { {
-                    { "鼓", engine::InstrumentPreset::drumKit, -12.0f }, { "贝斯", engine::InstrumentPreset::bass, -14.0f },
-                    { "钢琴", engine::InstrumentPreset::piano, -16.0f }, { "弦乐", engine::InstrumentPreset::pad, -20.0f } } };
+                struct Track { const char* name; engine::InstrumentPreset preset; };
+                constexpr std::array<Track, jam::numPlayers> players { { { "鼓", engine::InstrumentPreset::studioDrums }, { "贝斯", engine::InstrumentPreset::studioBass },
+                    { "钢琴", engine::InstrumentPreset::studioPiano }, { "弦乐", engine::InstrumentPreset::studioStrings } } };
                 const auto& p = players[(size_t) juce::jlimit (0, (int) jam::numPlayers - 1, part.index)];
                 name = zh (p.name);
                 preset = p.preset;
-                volume = p.volume;
                 break;
             }
             case jam::TakePart::Who::guest:
@@ -3517,12 +3572,20 @@ core::Result AppController::keepTake (const jam::Take& take)
         if (result.failed())
             break;
         const auto track = added->getTrackId();
-        if (preset != engine::InstrumentPreset::piano)
-            result = document.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset));
+        result = document.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset));
         if (result.wasOk())
             result = document.execute (std::make_unique<engine::RenameTrackCommand> (session, track, name.toStdString()));
-        if (result.wasOk())
-            result = document.execute (std::make_unique<engine::SetTrackVolumeCommand> (session, track, volume));
+        if (result.wasOk() && part.who == jam::TakePart::Who::yourHand)
+        {
+            // The echo of the studio, as an effect of the track: the user can take it off.
+            auto addEcho = std::make_unique<engine::AddEffectCommand> (session, track, engine::EffectKind::delay);
+            auto* echo = addEcho.get();
+            result = document.execute (std::move (addEcho));
+            const auto wanted = jam::studioEcho();
+            for (const auto& [id, value] : { std::pair { "length", wanted.milliseconds }, { "feedback", wanted.feedbackDb }, { "mix proportion", wanted.mix } })
+                if (result.wasOk())
+                    result = document.execute (std::make_unique<engine::SetEffectParameterCommand> (session, track, echo->getEffectId(), id, value));
+        }
         if (result.failed())
             break;
 

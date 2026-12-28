@@ -51,6 +51,8 @@ public:
     void addMessage (const juce::String& from, const juce::String& text, bool byUser);
     juce::String getConversation() const        { return conversation.getText(); }
     juce::TextEditor& getSayBox() noexcept      { return sayBox; }
+    /** Shown in the empty line: an answer is on its way, and whether words leave this computer. */
+    void setAnswering (bool isThinking, bool online);
     /** How much of Aurora is here: its planet is bright or dim. */
     void setPresence (AuroraPresence);
 
@@ -67,6 +69,7 @@ public:
     ParticleOrb& getOrb() noexcept              { return orb; }
     juce::Button& getCloseButton() noexcept     { return closeButton; }
     juce::Button& getBandButton() noexcept      { return bandButton; }
+    juce::Button& getGuestButton() noexcept     { return guestButton; }
     juce::Button& getRecordButton() noexcept    { return recordButton; }
     juce::Button& getKeepButton() noexcept      { return keepButton; }
 
@@ -129,7 +132,7 @@ private:
     AuroraPresence presence = AuroraPresence::away;
     bool reducedMotion = false;
     juce::TextButton recordButton, keepButton;
-    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
+    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, guestButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation, sayBox;
     /** The id of the small planet at a place; empty: none. */
     juce::String planetAt (juce::Point<float>) const;

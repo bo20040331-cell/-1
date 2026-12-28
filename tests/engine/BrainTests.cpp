@@ -63,6 +63,25 @@ TEST_CASE ("Brain: one line there, one line back", "[engine][brain]")
     CHECK (answer == "{\"a\":1}");
 }
 
+TEST_CASE ("Brain: the first sentence may come before the answer", "[engine][brain]")
+{
+    std::string answer;
+    std::vector<std::string> early;
+    {
+        OneCall call ([] (juce::StreamingSocket& s)
+        {
+            readLine (s);
+            const std::string lines = "{\"saying\": \"\xe5\xa5\xbd\"}\n{\"saying\": 3}\n{\"saying\": \nbroken\n";
+            s.write (lines.data(), (int) lines.size() - 7);
+            juce::Thread::sleep (50);
+            s.write ("{\"action\":\"plan\"}\n", 18);
+        });
+        CHECK (agent::brain::ask (call.listener.getBoundPort(), "x", 5000, nullptr, answer, 1000, [&] (const std::string& w) { early.push_back (w); }).wasOk());
+    }
+    CHECK (early == std::vector<std::string> { "\xe5\xa5\xbd" });
+    CHECK (answer == "{\"action\":\"plan\"}");
+}
+
 TEST_CASE ("Brain: silence, a lost connection and Cancel end the wait", "[engine][brain]")
 {
     std::string answer;

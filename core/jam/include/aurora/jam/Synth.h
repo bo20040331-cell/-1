@@ -51,7 +51,9 @@ private:
 class PlayerSounds
 {
 public:
-    void play (const Sound&, float sampleRate) noexcept;
+    /** @param held how long it lasts is only known at release(); Sound::seconds is a guess, for its shape */
+    void play (const Sound&, float sampleRate, bool held = false) noexcept;
+    void release (int pitch) noexcept;  ///< ends the held notes of this pitch
     void render (float* mono, std::size_t count, float sampleRate) noexcept;   ///< adds
     void silence() noexcept;            ///< lets everything fade in a few milliseconds
     std::size_t countSounding() const noexcept;
@@ -59,7 +61,9 @@ public:
 private:
     struct Note
     {
-        bool active = false;
+        bool active = false, held = false;
+        int pitch = 0;
+        float shape = 0.0f;             ///< seconds: what its envelope is made for; `length` is when it ends
         Sound::Kind kind = Sound::Kind::kick;
         float hz = 0.0f, level = 0.0f, length = 0.0f, age = 0.0f, fade = 1.0f, fadeStep = 0.0f, lastNoise = 0.0f;
         std::array<float, 2> phases {};
@@ -71,11 +75,13 @@ private:
     std::uint32_t seed = 77;
 };
 
-/** A soft echo behind your voice. prepare() allocates; nothing else does. */
+/** A soft echo behind your voice. prepare() allocates; nothing else does.
+    On a track it is the ordinary delay effect with the same values, so that it can be seen and taken off. */
 class Echo
 {
 public:
     void prepare (double sampleRate);
+    static constexpr float seconds = 0.31f, feedback = 0.34f, level = 0.24f;
     void render (const float* in, float* out, std::size_t count) noexcept;     ///< adds the echoes to out
 private:
     std::vector<float> line;

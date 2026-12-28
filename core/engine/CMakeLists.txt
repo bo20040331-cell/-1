@@ -22,6 +22,8 @@ add_library(aurora_engine STATIC
     include/aurora/engine/TrackCommands.h
     include/aurora/engine/testing/HostedAudio.h
     src/EngineHostImpl.h
+    src/StudioInstrument.h
+    src/StudioInstrument.cpp
     src/SafeFileReplace.h
     src/EngineHost.cpp
     src/EditSession.cpp
@@ -61,6 +63,7 @@ target_link_libraries(aurora_engine
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
     PRIVATE
+        aurora::jam                     # the improvisation studio's sounds, for tracks recorded there
         tracktion::tracktion_core
         tracktion::tracktion_graph
         tracktion::tracktion_engine

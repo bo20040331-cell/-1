@@ -37,6 +37,7 @@ def be_codex(mode):
         say({"id": 900, "method": "item/commandExecution/requestApproval", "params": {}})
         answer = "不是 JSON" if said == "乱讲" else json.dumps(ANSWERS.get(said, {"action": "chat", "say": p["input"][0]["text"], "steps": [], "play": False}))
         failed = {"status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}} if said == "没额度" else {"status": "completed"}
+        for i in range(0, len(answer), 7): say({"method": "item/agentMessage/delta", "params": {"threadId": p["threadId"], "delta": answer[i:i + 7]}})
         say({"method": "item/completed", "params": {"threadId": p["threadId"], "item": {"type": "agentMessage", "text": answer}}})
         say({"method": "turn/completed", "params": {"threadId": p["threadId"], "turn": failed}})
 
@@ -64,10 +65,17 @@ def main():
         def ask(said, token=h["token"], **more):
             with socket.create_connection(("127.0.0.1", h["port"]), 10) as s:
                 s.sendall(json.dumps({"token": token, "said": said, "history": [], "project": {}, "tools": [], **more}, ensure_ascii=False).encode() + b"\n")
-                line = s.makefile().readline()
+                f = s.makefile(); line = f.readline()
+                if more.get("early"): return [json.loads(line)] + [json.loads(x) for x in f]
             return json.loads(line) if line else None
         expect(ask("弹一段") == {"action": "plan", "reply": "好。", "steps": [{"tool": "add_track", "arguments": {"kind": "instrument"}}], "play": True}, "a plan arrives whole")
         expect(ask("坏步骤")["action"] == "chat", "half a plan is no plan")
+        said = ask("弹一段", early=True)
+        expect(len(said) == 2 and said[0] == {"saying": "好。"} and said[1]["action"] == "plan", "the sentence comes before the notes")
+        expect(len(ask("你好", early=True)) == 1, "talk comes in one piece")
+        many = {"notes": {"tracks": [{"track": i, "notes": [[60, b, 1, 90] for b in range(400)]} for i in range(16)]}}
+        sent = ask("你好", project=many)["reply"]
+        expect("the first" in sent and len(sent) < 10000, "a long project is sent shorter, every track of it")
         expect(ask("停") == {"action": "stop", "params": {}}, "a button")
         expect(ask("乱讲")["action"] == "chat", "an unreadable answer changes nothing")
         expect("额度" in ask("没额度")["reason"], "the limit is told in plain words")

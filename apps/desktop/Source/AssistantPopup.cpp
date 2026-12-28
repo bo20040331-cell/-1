@@ -101,6 +101,13 @@ void AssistantPopup::startOver()
     refresh();
 }
 
+void AssistantPopup::setAsked (const juce::String& words)
+{
+    asked.setText (words, juce::dontSendNotification);
+    fresh = false;
+    refresh();
+}
+
 void AssistantPopup::setVoice (bool possible, bool on, float level, const juce::String& doing)
 {
     const bool moved = voiceOn != on || voiceLine.isEmpty() != doing.isEmpty();

@@ -36,7 +36,11 @@ def serve(kind, hello, folder):
                     data = w.readframes(w.getnframes()); n = len(data) // 2
                     request["wav"] = {"rate": w.getframerate(), "seconds": n / w.getframerate(), "peak": max(map(abs, struct.unpack(f"<{n}h", data))) / 32768}
             with open(folder / f"{kind}.jsonl", "a") as f: f.write(json.dumps(request, ensure_ascii=False) + "\n")
-            if kind == "gpt": answer = ANSWERS.get(request["said"], {"action": "chat", "reply": "嗯，" + request["said"]})
+            if kind == "gpt" and request["said"] == "慢慢写":      # the sentence first, the notes later
+                assert request["early"] is True
+                self.wfile.write(json.dumps({"saying": "好，我来写一段。"}, ensure_ascii=False).encode() + b"\n"); time.sleep(4)
+                answer = {"action": "plan", "reply": "好，我来写一段。", "steps": PART, "play": False}
+            elif kind == "gpt": answer = ANSWERS.get(request["said"], {"action": "chat", "reply": "嗯，" + request["said"]})
             elif request["op"] == "speak": answer = {"wav": base64.b64encode(tone(0.8, 500)).decode()}
             else:
                 said = (folder / "say.txt").read_text()
@@ -137,6 +141,20 @@ class Check(check_aurora.Check):
                 self.click(1382, 104); time.sleep(1); self.shot("voice-12-after-studio"); self.click(800, 440); time.sleep(1)
                 self.click(*self.mic); time.sleep(4)
             self.check("a click on a planet in the studio starts talking", studio)
+
+            def everybody():
+                self.click(*self.close); self.click(855, 805); time.sleep(1)
+                def tell(words, wait):
+                    clip = subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], stdin=subprocess.PIPE, env=self.env)
+                    clip.stdin.write(words.encode()); clip.stdin.close(); time.sleep(0.3)
+                    self.click(800, 818); self.x("key", "ctrl+v"); time.sleep(0.3); self.x("key", "Return"); time.sleep(wait)
+                tell("大家好吗，今天弹蓝调", 2); self.shot("voice-14-everybody")
+                self.expect(self.heard("gpt")[-1]["said"] == "大家好吗，今天弹蓝调" and self.heard("gpt")[-1]["to"] == "Aurora", "nobody answers in the studio")
+                tell("慢慢写", 2); self.shot("voice-15-first-sentence"); time.sleep(4); self.shot("voice-16-proposal")
+                self.expect(not notes(), "it changed something before 'yes'")
+                n = len(self.heard("gpt")); tell("我不想活了", 2); self.shot("voice-17-distress-there"); self.expect(len(self.heard("gpt")) == n, "it went to GPT")
+                self.click(1382, 104); time.sleep(1); self.click(800, 440); time.sleep(1); self.click(*self.mic); time.sleep(4)
+            self.check("what is said to everybody in the studio is answered, the first sentence at once", everybody)
 
             def close():
                 self.click(*self.close); time.sleep(0.5); self.shot("voice-13-closed")

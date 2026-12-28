@@ -31,6 +31,8 @@ public:
     /** <user app data>/AURORA/band.json, else 樂手名單.json next to the program's folder. */
     static juce::File findList();
     bool isEmpty() const noexcept    { return members.empty(); }
+    /** @param client its name when it is connected. True: it plays and does not talk. */
+    bool isPlayer (const std::string& client) const;
 
     /** The user said something: starts whoever is called and not here. */
     void userSaid (const std::string& words);

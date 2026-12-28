@@ -40,6 +40,11 @@ core::Result BandCaller::load (const juce::File& list)
     return r;
 }
 
+bool BandCaller::isPlayer (const std::string& client) const
+{
+    return std::any_of (members.begin(), members.end(), [&] (const agent::BandMember& m) { return m.stays && ! m.brain && m.client == client; });
+}
+
 bool BandCaller::isRunning (std::size_t member) const
 {
     return std::any_of (running.begin(), running.end(), [member] (const Running& r) { return r.member == member && r.program->isRunning(); });
