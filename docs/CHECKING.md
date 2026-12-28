@@ -47,6 +47,7 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 即興工作室的大星球點了沒反應（它自己收走點擊），而檢查還是過，因為比的是上一句一樣的話 | `scripts/check_voice.py`：每一步說不同的話，再看圖 |
 | 錄下的即興沒對齊小節：交易裡先改了速度，換算拍子卻還用舊的速度 | 自我檢查放一段 90 拍的，第二小節要剛好在第 4 拍；`scripts/check_jam.py` 看和弦有沒有落在小節上 |
 | 錄下的即興換了音色，又乾：軌道用的是別的樂器，也沒有回音 | `StudioSoundTests.cpp` 把同一段在工作室和軌道上的聲音比；自我檢查看手那一軌有回音 |
+| 自我檢查在有聲音的電腦上才失敗（「大家停」之後太早看） | 自我檢查等樂手真的停下，最多 1 秒；有聲音裝置的環境也跑 `--smoke-test` |
 | 跟大星球說話沒有人回 | `scripts/check_voice.py`：在工作室打字，一定要有回答；第一句要在寫完音符之前出現 |
 | 測試只在 Windows 失敗：大括號裡只有一個 JSON，MSVC 當成複製，GCC 當成清單 | 清單一律寫 `Json::array` |
 | 送給 GPT 的東西夾帶了電腦裡的說明檔和資料夾名稱 | 用假的網路端把整份請求印出來看；`aurora_gpt.py` 的 `QUIET` 和 `isolatedDynamicTools` |
