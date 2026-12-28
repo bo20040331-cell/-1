@@ -13,11 +13,12 @@ import check_voice
 
 
 class Check(check_voice.Check):
-    jam, record, keep, band, close = (257, 146), (537, 103), (409, 103), (1116, 103), (1382, 103)
+    jam, record, keep, band, close, fx = (257, 146), (537, 103), (409, 103), (1116, 103), (1382, 103), (188, 676)
 
     def play(self): self.click(*self.band); self.click(1111, 137)      # the menu's first line: begin, or stop
 
     def run(self):
+        if self.a.plugin: shutil.copytree(self.a.plugin, self.home / ".vst3" / self.a.plugin.name)
         au = self.au = self.start()
         project = lambda: au.tool("get_project")
         try:
@@ -57,6 +58,14 @@ class Check(check_voice.Check):
                 self.click(*self.record); time.sleep(2); self.click(*self.record); time.sleep(1); self.shot("jam-8-nothing")
                 self.expect(len(project()["midi_clips"]) == n, "an empty take came in"); self.click(*self.close)
             self.check("a recording of nothing changes nothing", nothing)
+
+            def plugins():
+                self.click(1334, 101); time.sleep(8); self.shot("jam-9-mixer")   # nobody asks it to look
+                known = "".join(f.read_text(errors="ignore") for f in (self.home / ".config").rglob("*.xml"))
+                self.expect("AURORA Test Gain" in known, "the plug-in was not found by itself")
+                self.click(*self.fx); self.shot("jam-10-fx-menu"); self.x("key", "Escape")
+            if self.a.plugin: self.check("the mixer finds the user's plug-ins by itself", plugins)
+            else: self.skip("plug-ins", "no --plugin given")
         finally:
             self.app.terminate()
             try: self.app.wait(10)
@@ -70,6 +79,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--app", required=True, type=lambda s: Path(s).resolve()); p.add_argument("--bridge", required=True, type=lambda s: Path(s).resolve())
     p.add_argument("--display", default=":79"); p.add_argument("--pictures")
+    p.add_argument("--plugin", type=lambda s: Path(s).resolve(), help="the tests' AURORA Test Gain.vst3")
     a = p.parse_args()
     missing = [t for t in ("Xvfb", "xdotool", "pulseaudio", "pactl", "parec") if not shutil.which(t)]
     if missing: sys.exit("needs " + ", ".join(missing))
