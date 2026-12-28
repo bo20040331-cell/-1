@@ -570,7 +570,8 @@ private:
     juce::uint32 brainFailedMs = 0;   ///< 0: it did not; else it is left alone for a while
     void wakeBrain();   ///< starts it if it sleeps, and says so in the conversation
     bool canBrainTalk() const;
-    void askBrain (const juce::String& request);
+    /** @param lookItUp GPT is asked before Aurora says anything herself */
+    void askBrain (const juce::String& request, bool lookItUp = false);
     /** One question of the user on its way through Aurora's own brain, and what GPT told her about it. */
     struct Errand
     {

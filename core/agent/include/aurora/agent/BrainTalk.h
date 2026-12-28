@@ -89,6 +89,10 @@ struct Helped
 std::optional<std::string> wantsHelp (const std::string& answerLine, const std::string& said, const std::vector<Helped>& soFar);
 inline constexpr std::size_t mostHelp = 3;
 
+/** A question whose answer changes from day to day (weather, news, prices): no model on this
+    computer can know it, and it may not notice, so somebody who is online is asked at once. */
+bool needsToday (const std::string& said);
+
 /** The line to the helper: this question and the ones before it about the same thing.
     Nothing about the project, the conversation or the user goes along. */
 std::string helperRequest (const std::string& token, const std::string& question, const std::vector<Helped>& soFar, bool web);

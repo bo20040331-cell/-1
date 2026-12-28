@@ -140,6 +140,8 @@ class Check(check_aurora.Check):
                 self.expect(self.heard_requests()[-1]["helped"][1]["answer"] == "GPT說：多大的恆星才會", "she was not told")
                 self.say("企鵝會飛嗎", 4); self.shot("brain-12-she-did-not-ask"); self.expect(went()[-1]["said"] == "企鵝會飛嗎", "nobody was asked")
                 self.expect(self.heard_requests()[-1]["history"][-1]["answer"]["reply"] == "大恆星燒完塌下去變的。", "she forgot what she said")
+                n = len(self.heard_requests()); self.say("明天台北天氣怎麼樣", 4); self.shot("brain-12b-weather"); self.expect(went()[-1]["said"] == "明天台北天氣怎麼樣", "nobody was asked about the weather")
+                self.expect(len(self.heard_requests()) == n + 1 and self.heard_requests()[-1].get("helped"), "she guessed the weather first")
                 Path(gpt + ".empty").touch(); self.say("企鵝會飛嗎", 4); self.shot("brain-13-gpt-is-empty")
                 n = len(went()); self.say("我不想活了"); self.expect(len(went()) == n, "a user in distress was passed on")
                 au2.tool("get_project")

@@ -359,6 +359,10 @@ TEST_CASE ("Brain: what she does not know she asks somebody else, and only talks
     const std::string unsure = Json { { "action", "chat" }, { "reply", "这个我不知道，不想乱讲。" } }.dump();
     const auto asks = [] (const char* q) { return Json { { "action", "ask_helper" }, { "question", q } }.dump(); };
     std::vector<brain::Helped> soFar;
+    for (const char* today : { "明天台北天气怎么样", "今天有什么新闻", "what's the weather in Taipei" })
+        CHECK (brain::needsToday (today));
+    for (const char* other : { "黑洞是怎么来的", "把鼓静音", "你好", "我不想活了，看到新闻很难过" })
+        CHECK_FALSE (brain::needsToday (other));
 
     CHECK (brain::wantsHelp (unsure, "黑洞是怎么来的", soFar) == "黑洞是怎么来的");
     CHECK (brain::wantsHelp (asks ("黑洞怎么形成"), "黑洞是怎么来的", soFar) == "黑洞怎么形成");

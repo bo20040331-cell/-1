@@ -809,7 +809,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     // Looking something up goes online only when the user asks for it.
     // A stand-in that is online anyway can look up everything, not only the encyclopedia.
     if (const bool gptLooksUp = standsIn && webLookupAllowed && answering().getSetup().online && answering().getSetup().tools;
-        ! gptLooksUp && agent::WebLookup::isAskedFor (request.toStdString()))
+        ! standsIn && brainTalks && webLookupAllowed && mayAskHelper()
+        && (agent::WebLookup::isAskedFor (request.toStdString()) || agent::brain::needsToday (request.toStdString())))
+    {
+        askBrain (request, true);
+        return core::Result::ok();
+    }
+    else if (! gptLooksUp && agent::WebLookup::isAskedFor (request.toStdString()))
     {
         lookUp (request);
         return core::Result::ok();
@@ -2140,7 +2146,7 @@ void AppController::setNewBrain (bool on)
     view.showStatusMessage (juce::String::fromUTF8 (on ? "Aurora 换上新大脑了" : "Aurora 换回之前的大脑了"));
 }
 
-void AppController::askBrain (const juce::String& request)
+void AppController::askBrain (const juce::String& request, bool lookItUp)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
     const auto serial = ++aiRequestSerial;
@@ -2182,7 +2188,10 @@ void AppController::askBrain (const juce::String& request)
         }
         else
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
-        sendToBrain ({ request, line, {}, hello.port, serial, {}, cancelFlag });
+        Errand errand { request, line, {}, hello.port, serial, {}, cancelFlag };
+        if (lookItUp)
+            return askHelper (std::move (errand), request.substring (0, 200).toStdString());
+        sendToBrain (std::move (errand));
     });
 }
 
@@ -2245,10 +2254,10 @@ void AppController::sendToBrain (Errand errand)
 
 void AppController::askHelper (Errand errand, const std::string& question)
 {
-    view.getWorkspaces().getAssistantPanel().showMessage (juce::String::fromUTF8 (errand.helped.empty() ? "这个我不确定，我去问 GPT……\n送到网上的只有这一句：" : "还差一点，我再问 GPT……\n送到网上的只有这一句：")
+    view.getWorkspaces().getAssistantPanel().showMessage (juce::String::fromUTF8 (errand.helped.empty() ? "我去问一下 GPT……\n送到网上的只有这一句：" : "还差一点，我再问 GPT……\n送到网上的只有这一句：")
                                                           + juce::String::fromUTF8 (question.c_str()), false);
     if (errand.helped.empty())
-        view.getLightView().addMessage (getTalkingName(), juce::String::fromUTF8 ("这个我不确定，我去问 GPT。"), false);
+        view.getLightView().addMessage (getTalkingName(), juce::String::fromUTF8 ("我去问一下 GPT。"), false);
     standIn.whenAwake ([this, alive = std::weak_ptr<bool> (aliveToken), errand, question] (const agent::brain::Hello& hello)
     {
         if (alive.expired() || errand.serial != aiRequestSerial)

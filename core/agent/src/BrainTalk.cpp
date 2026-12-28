@@ -560,6 +560,13 @@ std::optional<std::string> wantsHelp (const std::string& answerLine, const std::
     return {};
 }
 
+bool needsToday (const std::string& said)
+{
+    return ! SmallTalk::isAboutWork (said) && SmallTalk::classify (said) == TalkKind::none
+        && hasAny (said, std::array { "天气", "天氣", "气温", "氣溫", "气象", "氣象", "下雨吗", "下雨嗎", "会下雨", "會下雨", "台风", "颱風", "新闻", "新聞", "股价", "股價", "股票", "汇率", "匯率",
+                                      "多少钱", "多少錢", "比分", "weather", "Weather", "news", "News", "stock price", "exchange rate" });
+}
+
 std::string helperRequest (const std::string& token, const std::string& question, const std::vector<Helped>& soFar, bool web)
 {
     Json before = Json::array();
