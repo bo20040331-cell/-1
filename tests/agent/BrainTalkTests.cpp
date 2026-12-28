@@ -282,16 +282,17 @@ TEST_CASE ("Brain: a plan cannot do what was not asked for or not offered", "[ag
 {
     Chat c;
     c.t = fullTools();
+    // One step in braces: MSVC copies the step, GCC makes a list of one. So the lists are written out.
     const auto kind = [&c] (const char* said, Json steps) { return c.said (said, plan (std::move (steps))).kind; };
-    CHECK (kind ("加鼓", { step ("delete_track", { { "track", 1 } }) }) == Kind::say);
-    CHECK (kind ("换一段旋律", { step ("delete_track", { { "track", 1 } }) }) == Kind::say);
-    CHECK (kind ("换一段旋律", { step ("delete_clip", { { "clip_id", 1 } }) }) == Kind::change);
-    CHECK (kind ("删掉第一轨", { step ("delete_track", { { "track", 1 } }) }) == Kind::change);
-    CHECK (kind ("加鼓", { step ("import_audio", { { "path", "/etc/passwd" } }) }) == Kind::say);
-    CHECK (kind ("加鼓", { step ("run_program", {}) }) == Kind::say);
-    CHECK (kind ("开始即兴", { step ("light_instrument", { { "open", true } }) }) == Kind::change);
-    CHECK (kind ("开始即兴", { step ("light_instrument", { { "open", true } }), step ("add_track", Json::object()) }) == Kind::say);
-    CHECK (kind ("我昨天删掉了钢琴", { step ("delete_track", { { "track", 1 } }) }) == Kind::say);
+    CHECK (kind ("加鼓", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
+    CHECK (kind ("换一段旋律", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
+    CHECK (kind ("换一段旋律", Json::array ({ step ("delete_clip", { { "clip_id", 1 } }) })) == Kind::change);
+    CHECK (kind ("删掉第一轨", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::change);
+    CHECK (kind ("加鼓", Json::array ({ step ("import_audio", { { "path", "/etc/passwd" } }) })) == Kind::say);
+    CHECK (kind ("加鼓", Json::array ({ step ("run_program", {}) })) == Kind::say);
+    CHECK (kind ("开始即兴", Json::array ({ step ("light_instrument", { { "open", true } }) })) == Kind::change);
+    CHECK (kind ("开始即兴", Json::array ({ step ("light_instrument", { { "open", true } }), step ("add_track", Json::object()) })) == Kind::say);
+    CHECK (kind ("我昨天删掉了钢琴", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
     CHECK (kind ("加鼓", Json::array()) == Kind::say);
     CHECK (kind ("加鼓", { "text", 3, Json() }) == Kind::say);
 }
