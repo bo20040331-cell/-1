@@ -63,6 +63,16 @@ public:
     ParticleOrb& getOrb() noexcept              { return orb; }
     juce::Button& getCloseButton() noexcept     { return closeButton; }
     juce::Button& getBandButton() noexcept      { return bandButton; }
+    juce::Button& getRecordButton() noexcept    { return recordButton; }
+    juce::Button& getKeepButton() noexcept      { return keepButton; }
+
+    /** What was played should go into tracks. Returns whether it did; if not it is still here. */
+    std::function<bool (const jam::Take&)> onTake;
+    bool isRecording() const noexcept           { return tape.isRecording(); }
+    /** The red button: begins a recording, or ends it and sends it to the tracks. */
+    void toggleRecording();
+    /** Sends what was just played to the tracks, although nobody pressed record. */
+    void keepJustPlayed();
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -93,6 +103,9 @@ private:
 
     void timerCallback() override;
     void showSettings();
+    void showRecording();
+    void send (const jam::Take&);
+    void close();
     void showMidiMenu();
     void showBandMenu();
     void placePlanets();
@@ -104,12 +117,14 @@ private:
     static constexpr double ribbonSeconds = 2.6, threadSeconds = 1.1;
 
     jam::LightInstrument& instrument;
+    jam::JamTape tape;
     ParticleOrb orb { true };
     std::vector<std::unique_ptr<PlanetButton>> planets;
     std::array<juce::Colour, jam::numPlayers> colours;
     juce::Label caption, tempo, brainLine, youLine;
     AuroraPresence presence = AuroraPresence::away;
     bool reducedMotion = false;
+    juce::TextButton recordButton, keepButton;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation, sayBox;
     juce::String speaking;                              ///< the planet (AI key) that has just said something

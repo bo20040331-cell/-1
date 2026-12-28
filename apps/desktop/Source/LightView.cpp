@@ -82,8 +82,18 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     midiButton.onClick = [this] { showMidiMenu(); };
     closeButton.setButtonText (zh ("收起"));
     closeButton.setColour (juce::TextButton::buttonColourId, theme::wine);
-    closeButton.onClick = [this] { if (onClose) onClose(); };
-    for (auto* b : { &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &cameraButton, &closeButton })
+    closeButton.onClick = [this] { close(); };
+    recordButton.setTooltip (zh ("录下即兴：你和每个乐手各一轨。再按一次就放进 Arrange，可以编辑"));
+    recordButton.setColour (juce::TextButton::buttonOnColourId, theme::recordActive);
+    recordButton.setColour (juce::TextButton::textColourOffId, theme::recordingText);
+    recordButton.setColour (juce::TextButton::textColourOnId, theme::text);
+    recordButton.onClick = [this] { toggleRecording(); };
+    keepButton.setButtonText (zh ("留下刚刚弹的"));
+    keepButton.setTooltip (zh ("刚才没按录音也没关系：把刚刚弹的放进 Arrange，最多五分钟"));
+    keepButton.onClick = [this] { keepJustPlayed(); };
+    keepButton.setWantsKeyboardFocus (true);
+    addChildComponent (keepButton);
+    for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &cameraButton, &closeButton })
     {
         b->setWantsKeyboardFocus (true);
         addAndMakeVisible (b);
@@ -112,6 +122,7 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     addAndMakeVisible (light);
     setCameraOn (false);
     showSettings();
+    showRecording();
 }
 
 LightView::~LightView()
@@ -125,6 +136,54 @@ void LightView::showSettings()
     voiceButton.setButtonText (zh (voiceNames[(int) instrument.getVoice()]));
     if (midiOutput != nullptr)
         midiButton.setButtonText (midiOutput->isOpen() ? "MIDI: " + midiOutput->getName() : zh ("MIDI 输出"));
+}
+
+//==============================================================================
+void LightView::showRecording()
+{
+    const auto on = tape.isRecording();
+    const auto seconds = (int) tape.getRecordedSeconds (instrument.getClock());
+    recordButton.setToggleState (on, juce::dontSendNotification);
+    recordButton.setButtonText (on ? zh ("■ 停止 ") + juce::String (seconds / 60) + ":" + juce::String (seconds % 60).paddedLeft ('0', 2)
+                                   : zh ("● 录音"));
+    keepButton.setVisible (tape.hasJustPlayed());
+}
+
+void LightView::toggleRecording()
+{
+    tape.collect (instrument.getTapeFeed());
+    if (tape.isRecording())
+    {
+        send (tape.stop (instrument.getClock()));
+        return;
+    }
+    tape.start (instrument.getClock());
+    caption.setText (zh ("在录了。弹完再按一次，你和每个乐手会各放一轨到 Arrange。"), juce::dontSendNotification);
+    showRecording();
+}
+
+void LightView::keepJustPlayed()
+{
+    tape.collect (instrument.getTapeFeed());
+    send (tape.getJustPlayed (instrument.getClock()));
+}
+
+void LightView::send (const jam::Take& take)
+{
+    if (take.empty())
+        caption.setText (zh ("没有弹到音，所以没有放进 Arrange。"), juce::dontSendNotification);
+    else if (onTake && onTake (take))
+        tape.taken();
+    showRecording();
+}
+
+/** Closing while it records keeps what was recorded: nobody should lose it for that. */
+void LightView::close()
+{
+    if (tape.isRecording())
+        toggleRecording();
+    if (isOpen() && onClose)
+        onClose();
 }
 
 void LightView::setMidiOutput (MidiBandOutput* out, jam::MidiTap* tap)
@@ -308,6 +367,10 @@ void LightView::open (bool shouldBeOpen)
     threads.clear();
     lastSpeaker = jam::nobody;
     exchanges = instrument.getShown().exchange.count;
+    tape.collect (instrument.getTapeFeed());
+    tape.leave();          // closed by something else than the user: it can still be kept
+    tape.beginNewStretch();
+    showRecording();
     instrument.setOpen (shouldBeOpen);
     instrument.stopBand();   // the accompaniment only comes when asked
     setVisible (shouldBeOpen);
@@ -362,7 +425,7 @@ bool LightView::keyPressed (const juce::KeyPress& key)
 {
     if (key != juce::KeyPress::escapeKey || ! onClose)
         return false;
-    onClose();
+    close();
     return true;
 }
 
@@ -390,6 +453,8 @@ void LightView::refresh()
     const auto dt = (float) juce::jlimit (0.0, 0.1, lastRefresh > 0.0 ? time - lastRefresh : 0.0);
     lastRefresh = time;
     const auto shown = instrument.getShown();
+    tape.collect (instrument.getTapeFeed());
+    showRecording();
 
     const bool hadLight = ! ribbon.empty() || ! threads.empty();
     while (! ribbon.empty() && time - ribbon.front().time > ribbonSeconds)
@@ -521,25 +586,24 @@ void LightView::resized()
     if (w <= 0 || h <= 0)
         return;
     auto row = getLocalBounds().removeFromTop (60).reduced (16, 10);
-    closeButton.setBounds (row.removeFromRight (84));
-    row.removeFromRight (16);
-    cameraButton.setBounds (row.removeFromRight (150));
-    row.removeFromRight (8);
-    bandButton.setBounds (row.removeFromRight (100));
-    row.removeFromRight (8);
-    if (midiButton.isVisible())
+    // Everything has its place down to the smallest window; there it only gets narrower.
+    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1090.0f);
+    const auto place = [&row, fit] (juce::Component& c, int width, int gapAfter)
     {
-        midiButton.setBounds (row.removeFromRight (150));
-        row.removeFromRight (8);
-    }
-    row.removeFromRight (8);
-    voiceButton.setBounds (row.removeFromRight (84));
-    row.removeFromRight (8);
-    higherButton.setBounds (row.removeFromRight (44));
-    row.removeFromRight (4);
-    keyButton.setBounds (row.removeFromRight (96));
-    row.removeFromRight (4);
-    lowerButton.setBounds (row.removeFromRight (44));
+        c.setBounds (row.removeFromRight (juce::roundToInt ((float) width * fit)));
+        row.removeFromRight (juce::roundToInt ((float) gapAfter * fit));
+    };
+    place (closeButton, 84, 16);
+    place (cameraButton, 150, 8);
+    place (bandButton, 100, 8);
+    if (midiButton.isVisible())
+        place (midiButton, 150, 16);
+    place (voiceButton, 84, 8);
+    place (higherButton, 44, 4);
+    place (keyButton, 96, 4);
+    place (lowerButton, 44, 16);
+    place (recordButton, 110, 8);
+    place (keepButton, 130, 0);
 
     caption.setBounds (20, h - 82, w - 40, 26);
     const auto sayWidth = juce::jmin (560, w - 40);

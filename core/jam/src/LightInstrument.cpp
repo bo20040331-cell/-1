@@ -99,6 +99,37 @@ void LightInstrument::render (float* mono, std::size_t count) noexcept
     }
 }
 
+/** A hand's note begins, ends or becomes another one. */
+void LightInstrument::tellTape (std::size_t hand, float loud, int note, VoiceKind kind) noexcept
+{
+    auto& h = held[hand];
+    const auto now = loud > 0.05f ? note : -1;
+    if (h.note >= 0)
+        h.loudest = std::max (h.loudest, loud);
+    if (now == h.note && (now < 0 || kind == h.voice))
+        return;
+    TapeEvent e;
+    e.hand = (int) hand;
+    e.time = seconds;
+    if (h.note >= 0)
+    {
+        e.kind = TapeEvent::Kind::handOff;
+        e.sound.pitch = h.note;
+        e.sound.level = h.loudest;
+        e.voice = h.voice;
+        tapeFeed.push (e);
+    }
+    h = { now, kind, std::max (0.0f, loud) };
+    if (now >= 0)
+    {
+        e.kind = TapeEvent::Kind::handOn;
+        e.sound.pitch = now;
+        e.sound.level = loud;
+        e.voice = kind;
+        tapeFeed.push (e);
+    }
+}
+
 void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
 {
     const auto rate = (float) sampleRate;
@@ -123,6 +154,13 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     else if (wish < 0)
     {
         waitForStart = true;
+        if (band.isRunning())
+        {
+            TapeEvent e;
+            e.kind = TapeEvent::Kind::silence;
+            e.time = seconds;
+            tapeFeed.push (e);
+        }
         band.stop();
         sounds.silence();
     }
@@ -134,6 +172,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     for (std::size_t i = 0; i < numHands; ++i)
     {
         const auto loud = wanted ? hands[i].loud.load (std::memory_order_relaxed) : 0.0f;
+        tellTape (i, loud, hands[i].note.load (std::memory_order_relaxed), kind);
         voices[i].setKind (kind);
         voices[i].sing (hands[i].pitch.load (std::memory_order_relaxed), hands[i].bright.load (std::memory_order_relaxed), loud);
         voices[i].render (mine.data(), count, rate);
@@ -163,6 +202,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
             if (untilStep < 1.0)
             {
                 const auto now = seconds + (double) done / sampleRate;
+                const auto at = band.getStep();
                 const auto list = band.step (now);
                 if (const auto& yours = band.getYours(); yours.count != yoursTold)
                 {
@@ -172,6 +212,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
                 auto* const out = tap.load (std::memory_order_acquire);
                 for (const auto& s : list.view())
                 {
+                    tapeFeed.push ({ TapeEvent::Kind::sound, s, 0, VoiceKind::human, now, at, band.getBpm() });
                     const bool sent = out != nullptr && out->sends (playerOf (s.kind));
                     if (sent)
                         out->push (s, now);
@@ -187,6 +228,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         done += until;
     }
     seconds += (double) count / sampleRate;
+    shownClock.store (seconds, std::memory_order_release);
 
     echo.render (mine.data(), theirs.data(), count);
     const auto step = 1.0f / (0.03f * rate);

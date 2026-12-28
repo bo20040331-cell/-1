@@ -47,6 +47,9 @@ public:
     void setRememberedPanelHeight (int h) noexcept { savedHeight = juce::jlimit (120, 900, h); }
     void setPanelHeight (int);
     std::function<void (Workspace)> onWorkspaceChanged;
+    /** The Jam tab was clicked. The studio covers everything, so it is not a page here. */
+    std::function<void()> onJam;
+    juce::Button& getJamTab() noexcept { return jamTab; }
     ArrangeView& getArrangeView() noexcept { return *arrangeView; }
     PianoRollView& getPianoRoll() noexcept { return *pianoRoll; }
     MixView& getMixView() noexcept { return *mixView; }
@@ -65,6 +68,7 @@ private:
     MixView* mixView = nullptr;
     AIStudioView* aiStudio = nullptr;
     AssistantPanel* assistantPanel = nullptr;
+    juce::TextButton jamTab { "Jam" };
     juce::TextButton mixerTab { juce::String::fromUTF8 ("混音器") };
     juce::TextButton pianoTab { juce::String::fromUTF8 ("钢琴卷帘") };
     std::unique_ptr<PanelResizeHandle> resizeHandle;

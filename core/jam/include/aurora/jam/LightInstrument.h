@@ -2,6 +2,7 @@
 #pragma once
 
 #include "aurora/jam/GuestLink.h"
+#include "aurora/jam/JamTape.h"
 #include "aurora/jam/MidiTap.h"
 #include "aurora/jam/Players.h"
 #include "aurora/jam/Synth.h"
@@ -76,6 +77,11 @@ public:
     /** The player from outside AURORA, once the user invites one. */
     GuestLink& getGuest() noexcept                      { return guest; }
 
+    /** Everything that is played, note by note, for a JamTape. */
+    TapeFeed& getTapeFeed() noexcept                    { return tapeFeed; }
+    /** The clock of the tape's events, in seconds. It stands still while the instrument is closed. */
+    double getClock() const noexcept                    { return shownClock.load (std::memory_order_acquire); }
+
     /** Sends the players' sounds out as MIDI too (see MidiTap). Set before the
         audio starts or while it runs; nullptr stops it. The tap must outlive its use. */
     void setMidiTap (MidiTap* t) noexcept               { tap.store (t, std::memory_order_release); }
@@ -89,6 +95,7 @@ public:
 private:
     static constexpr std::size_t blockSize = 128;
     void renderBlock (float*, std::size_t) noexcept;
+    void tellTape (std::size_t hand, float loud, int note, VoiceKind) noexcept;
 
     struct Hand { std::atomic<float> pitch { 60.0f }, bright { 0.5f }, loud { 0.0f }; std::atomic<int> note { 60 }; };
     std::array<Hand, numHands> hands;
@@ -100,6 +107,8 @@ private:
     std::atomic<std::uint32_t> chords { 0 };
     std::atomic<float> mood { 0.5f };
     GuestLink guest;
+    TapeFeed tapeFeed;
+    std::atomic<double> shownClock { 0.0 };
     std::atomic<MidiTap*> tap { nullptr };
 
     std::atomic<bool> shownPlaying { false }, shownGuest { false };
@@ -112,6 +121,8 @@ private:
     float gate = 0.0f, loudness = 0.0f;
     bool waitForStart = false;
     std::uint32_t yoursTold = 0;
+    struct Held { int note = -1; VoiceKind voice = VoiceKind::human; float loudest = 0.0f; };
+    std::array<Held, numHands> held;                    ///< the notes the tape was told of
     Players band;
     PlayerSounds sounds;
     std::array<SingingVoice, numHands> voices;

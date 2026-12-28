@@ -211,6 +211,8 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onConnect = [this] { connectBand(); };
     home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
+    view.getWorkspaces().onJam = [this] { commandManager.invokeDirectly (lightInstrument, true); };
+    view.getLightView().onTake = [this] (const jam::Take& take) { return keepTake (take).wasOk(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
     home.onAgent = [this] (const juce::String& id)
     {
@@ -1647,9 +1649,13 @@ void AppController::registerBodyTools()
         if (! instrument.isOpen() || ! instrument.getShown().playing)
             return core::Result::fail ("Nobody is improvising at the moment");
         std::string error;
-        const auto phrase = jam::phraseFromText (args.at ("notes").get<std::string>(), error);
+        auto phrase = jam::phraseFromText (args.at ("notes").get<std::string>(), error);
         if (phrase.empty())
             return core::Result::fail (error);
+        // On a recording everybody gets a track of his own.
+        const auto name = juce::String::fromUTF8 (agent::McpServer::displayName (mcpServer->getCaller()).c_str());
+        guestNames.addIfNotAlreadyThere (name);
+        phrase.guest = guestNames.indexOf (name) + 1;
         if (! instrument.getGuest().answer (phrase))
             return core::Result::fail ("Too many phrases are waiting");
         answer = { { "ok", true }, { "notes", phrase.count } };
@@ -3232,6 +3238,118 @@ core::Result AppController::importMidiFile (const juce::File& file, double start
     refreshViews();
     reportResult (result, "Imported " + file.getFileName() + " (" + juce::String ((int) tracks.size())
                               + (tracks.size() == 1 ? " track)" : " tracks)"));
+    return result;
+}
+
+core::Result AppController::keepTake (const jam::Take& take)
+{
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    if (session.isRecording())
+        return executeTrackCommand ({}, {});   // reports "stop recording first"
+    if (take.empty())
+        return core::Result::fail ("Nothing was played");
+
+    capturePluginWindowEdits();
+    endMasterVolumeDrag();
+    const auto& settings = document.getSettings();
+    const auto barBeats = settings.timeSignature.numerator * 4.0 / std::max (1, settings.timeSignature.denominator);
+    const bool emptyProject = session.getAudioClips().empty() && session.getMidiClips().empty();
+
+    auto& bus = document.getCommandBus();
+    auto result = bus.beginTransaction ("Keep Improvisation");
+    const bool opened = result.wasOk();
+    if (result.wasOk() && emptyProject && take.bpm > 0.0 && ! juce::exactlyEqual (take.bpm, settings.tempoBpm))
+        result = document.execute (std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(), take.bpm));
+
+    const auto startBeat = emptyProject ? 0.0 : std::ceil (session.secondsToBeats (session.getContentEndSeconds()) / barBeats - 1.0e-6) * barBeats;
+    engine::ClipId firstClip = 0;
+    for (const auto& part : take.parts)
+    {
+        juce::String name;
+        auto preset = engine::InstrumentPreset::lead;
+        float volume = -9.0f;
+        switch (part.who)
+        {
+            case jam::TakePart::Who::yourHand:
+            {
+                constexpr std::array<const char*, jam::numVoiceKinds> voices { "人声", "小提琴", "贝斯" };
+                name = zh ("你 · ") + zh (voices[(size_t) juce::jlimit (0, jam::numVoiceKinds - 1, part.index)]);
+                if (part.index == (int) jam::VoiceKind::bass)
+                    preset = engine::InstrumentPreset::bass;
+                break;
+            }
+            case jam::TakePart::Who::player:
+            {
+                struct Track { const char* name; engine::InstrumentPreset preset; float volume; };
+                constexpr std::array<Track, jam::numPlayers> players { {
+                    { "鼓", engine::InstrumentPreset::drumKit, -12.0f }, { "贝斯", engine::InstrumentPreset::bass, -14.0f },
+                    { "钢琴", engine::InstrumentPreset::piano, -16.0f }, { "弦乐", engine::InstrumentPreset::pad, -20.0f } } };
+                const auto& p = players[(size_t) juce::jlimit (0, (int) jam::numPlayers - 1, part.index)];
+                name = zh (p.name);
+                preset = p.preset;
+                volume = p.volume;
+                break;
+            }
+            case jam::TakePart::Who::guest:
+                name = guestNames[part.index - 1];
+                if (name.isEmpty())
+                    name = zh ("AI 乐手");
+                break;
+        }
+
+        std::vector<engine::MidiNoteInfo> notes;
+        double end = 0.0;
+        for (const auto& n : part.notes)
+        {
+            const auto start = session.secondsToBeats (n.start);
+            const auto length = std::max (engine::EditSession::minNoteBeats, session.secondsToBeats (n.length));
+            notes.push_back ({ n.pitch, start, length, n.velocity });
+            end = std::max (end, start + length);
+        }
+
+        auto add = std::make_unique<engine::AddTrackCommand> (session, -1, engine::TrackKind::instrument);
+        auto* added = add.get();
+        if (result.wasOk())
+            result = document.execute (std::move (add));
+        if (result.failed())
+            break;
+        const auto track = added->getTrackId();
+        if (preset != engine::InstrumentPreset::piano)
+            result = document.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<engine::RenameTrackCommand> (session, track, name.toStdString()));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<engine::SetTrackVolumeCommand> (session, track, volume));
+        if (result.failed())
+            break;
+
+        auto create = std::make_unique<engine::CreateMidiClipCommand> (session, track, startBeat,
+                                                                      std::max (1.0, std::ceil (end / barBeats - 1.0e-6)) * barBeats, zh ("即兴").toStdString());
+        auto* created = create.get();
+        result = document.execute (std::move (create));
+        if (result.wasOk())
+            result = document.execute (std::make_unique<engine::AddNotesCommand> (session, created->getClipId(), std::move (notes)));
+        if (result.failed())
+            break;
+        if (firstClip == 0)
+            firstClip = created->getClipId();
+    }
+
+    if (result.wasOk())
+        result = bus.commitTransaction();
+    else if (opened && bus.isInTransaction())
+        bus.rollbackTransaction();
+
+    if (result.wasOk())
+    {
+        openMidiClipId = firstClip;
+        view.showLightView (false);
+        view.showHomeScreen (false);
+        view.getWorkspaces().showWorkspace (Workspace::arrange);
+        session.setPositionSeconds (session.beatsToSeconds (startBeat));   // Space plays it
+    }
+    refreshViews();
+    reportResult (result, zh ("即兴放进来了，") + juce::String ((int) take.parts.size()) + zh (" 轨。按空白键听，Ctrl+Z 拿掉"));
     return result;
 }
 

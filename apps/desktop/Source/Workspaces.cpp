@@ -44,9 +44,12 @@ WorkspaceTabs::WorkspaceTabs()
     mixView->setVisible (false);
     pianoRoll->setVisible (false);
     addAndMakeVisible (tabs);
+    addAndMakeVisible (jamTab);
+    jamTab.setTooltip (juce::String::fromUTF8 ("即兴工作室"));
+    jamTab.onClick = [this] { if (onJam) onJam(); };
     addAndMakeVisible (mixerTab);
     addAndMakeVisible (pianoTab);
-    for (auto* button : { &mixerTab, &pianoTab })
+    for (auto* button : { &jamTab, &mixerTab, &pianoTab })
     {
         button->setClickingTogglesState (false);
         button->setColour (juce::TextButton::buttonColourId, theme::button);
@@ -114,6 +117,10 @@ void WorkspaceTabs::resized()
     auto bounds = getLocalBounds();
     const int shown = getShownPanelHeight();
     tabs.setBounds (bounds.withBottom (bounds.getBottom() - shown));
+    // Right after the last tab.
+    auto& bar = tabs.getTabbedButtonBar();
+    const auto* last = bar.getTabButton (bar.getNumTabs() - 1);
+    jamTab.setBounds (last != nullptr ? last->getRight() + 2 : 0, 2, 64, bar.getHeight() - 4);
     if (shown > 0)
     {
         auto dock = bounds.removeFromBottom (shown);

@@ -31,6 +31,7 @@ struct Phrase
 
     std::array<Note, capacity> notes {};
     std::size_t count = 0;
+    int guest = 0;                          ///< who outside AURORA said it, 1, 2, ...; 0: nobody
 
     void add (Note n) noexcept              { if (count < capacity) notes[count++] = n; }
     std::span<const Note> view() const noexcept { return { notes.data(), count }; }
@@ -44,6 +45,7 @@ struct Sound
     Kind kind = Kind::kick;
     int pitch = 0;
     float seconds = 0.1f, level = 0.0f;
+    int guest = 0;                          ///< Phrase::guest, when he plays it
 };
 
 /** Collects the sounds of one step. */

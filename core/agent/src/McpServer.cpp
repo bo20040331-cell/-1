@@ -410,7 +410,10 @@ void McpServer::callTool (const Json& id, const Json& params, const Reply& reply
     if (! tool->spec.modifiesProject)
     {
         Json answer;
-        if (auto r = agent.read (name, arguments, answer); r.failed())
+        caller = getClientName (session);
+        const auto r = agent.read (name, arguments, answer);
+        caller.clear();
+        if (r.failed())
             reply (resultReply (id, toolResult (r.getError(), true)));
         else
             reply (resultReply (id, toolResult (answer.dump (2), false)));
