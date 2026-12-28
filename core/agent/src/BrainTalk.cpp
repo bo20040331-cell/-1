@@ -482,7 +482,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
 }
 
 std::string Talk::request (const std::string& token, const std::string& said, const Json& project, int selectedTrack,
-                           const Json& notes, const Json& tools, const std::string& to) const
+                           const Json& notes, const Json& tools, const std::string& to, bool web) const
 {
     auto line = lineFor (token, said, project, selectedTrack);
     for (const char* key : { "midi_clips", "audio_clips", "chords", "playhead_beat", "studio" })
@@ -495,6 +495,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
             answer.erase ("steps");
     line["tools"] = tools;
     line["to"] = to;
+    line["web"] = web;
     line["early"] = true;   // the first sentence may come before the notes are written
     return oneLine (line);
 }
@@ -569,6 +570,19 @@ Reply Talk::read (const std::string& answerLine, const std::string& said, const 
 
     if (action.empty())
         return ask ("这句我没听懂，换个说法试试？");
+    if (action == "chat" && j.contains ("from_web") && j.at ("from_web") == true && ! text (j, "reply").empty())
+    {
+        // Looked up: what pages say is shown with where it is from, and is never anything but talk.
+        Reply r;
+        r.text = text (j, "reply");
+        if (j.contains ("sources") && j.at ("sources").is_array())
+            for (const auto& s : j.at ("sources"))
+                if (const auto url = text (s, "url"); r.sources.size() < 4 && (url.starts_with ("https://") || url.starts_with ("http://"))
+                                                      && url.find_first_of (" \t\r\n\"") == std::string::npos)
+                    r.sources.push_back ({ text (s, "title"), url });
+        add (said, { { "action", "chat" }, { "reply", r.text }, { "from_web", true } });
+        return r;
+    }
     if (action == "chat")
         return answerWith (text (j, "reply").empty() ? "嗯，我在听。" : text (j, "reply"));
     if (action == "ask")
