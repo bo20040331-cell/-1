@@ -501,6 +501,117 @@ std::string Talk::request (const std::string& token, const std::string& said, co
     return oneLine (line);
 }
 
+//==============================================================================
+namespace
+{
+    std::vector<Reply::Source> sourcesIn (const Json& answer)
+    {
+        std::vector<Reply::Source> all;
+        if (answer.is_object() && answer.contains ("sources") && answer.at ("sources").is_array())
+            for (const auto& s : answer.at ("sources"))
+                if (const auto url = text (s, "url"); all.size() < 4 && (url.starts_with ("https://") || url.starts_with ("http://"))
+                                                      && url.find_first_of (" \t\r\n\"") == std::string::npos)
+                    all.push_back ({ text (s, "title"), url });
+        return all;
+    }
+
+    std::string wordsOf (const Json& answer)
+    {
+        for (const char* key : { "reply", "question", "reason" })
+            if (auto words = text (answer, key); ! words.empty())
+                return words;
+        return {};
+    }
+
+    bool soundsUnsure (const std::string& words)
+    {
+        return hasAny (words, std::array { "不知道", "不确定", "不確定", "不太清楚", "不清楚", "没听过", "沒聽過", "don't know", "not sure" });
+    }
+
+    /** At most so many bytes, never half a character. */
+    std::string cut (std::string words, std::size_t most)
+    {
+        if (words.size() > most)
+        {
+            while (most > 0 && (static_cast<unsigned char> (words[most]) & 0xc0) == 0x80) --most;
+            words.resize (most);
+        }
+        return words;
+    }
+}
+
+std::optional<std::string> wantsHelp (const std::string& answerLine, const std::string& said, const std::vector<Helped>& soFar)
+{
+    if (soFar.size() >= mostHelp || SmallTalk::classify (said) != TalkKind::none)
+        return {};
+    const auto j = Json::parse (answerLine, nullptr, false);
+    const auto action = text (j, "action");
+    if (action == "ask_helper")
+    {
+        const auto question = cut (text (j, "question"), 600);
+        if (question.empty() || SmallTalk::classify (question) == TalkKind::distress
+            || std::any_of (soFar.begin(), soFar.end(), [&question] (const auto& h) { return h.question == question; }))   // going round in circles
+            return {};
+        return question;
+    }
+    // She did not ask by herself: only for a plain question, not for something to be done here.
+    if (soFar.empty() && (action == "chat" || action == "refuse") && ! SmallTalk::isAboutWork (said) && soundsUnsure (wordsOf (j)))
+        return cut (said, 600);
+    return {};
+}
+
+std::string helperRequest (const std::string& token, const std::string& question, const std::vector<Helped>& soFar, bool web)
+{
+    Json before = Json::array();
+    for (const auto& h : soFar)
+        before.push_back ({ { "question", h.question }, { "answer", h.answer } });
+    return oneLine ({ { "token", token }, { "helper", true }, { "said", question }, { "before", before }, { "web", web } });
+}
+
+Result readHelper (const std::string& answerLine, const std::string& question, Helped& out)
+{
+    const auto j = Json::parse (answerLine, nullptr, false);
+    const auto words = text (j, "reply");
+    if (text (j, "action") != "chat" || words.empty())
+        return Result::fail (text (j, "reason").empty() ? "没有回答" : text (j, "reason"));
+    out = { question, cut (words, 4000), sourcesIn (j), false };
+    out.isWorthKeeping = ! out.sources.empty() && j.contains ("keep") && j.at ("keep") == true;
+    return Result::ok();
+}
+
+std::string withHelp (const std::string& requestLine, const std::vector<Helped>& helped, bool mayAsk, const Json& notebook)
+{
+    auto line = Json::parse (requestLine, nullptr, false);
+    if (! line.is_object())
+        return requestLine;
+    line["helper"] = mayAsk && helped.size() < mostHelp;
+    if (! notebook.empty()) line["notebook"] = notebook;
+    if (! helped.empty()) line["helped"] = Json::array();
+    for (const auto& h : helped)
+        line["helped"].push_back ({ { "question", h.question }, { "answer", h.answer } });
+    return oneLine (line);
+}
+
+Reply Talk::readHelped (const std::string& answerLine, const std::string& said, const std::vector<Helped>& helped)
+{
+    if (helped.empty())
+        return say ("这个我不知道。");
+    const auto j = Json::parse (answerLine, nullptr, false);
+    const auto action = text (j, "action");
+    auto words = action == "chat" ? wordsOf (j) : std::string();
+    if (words.empty() || soundsUnsure (words))
+        words = "这个我自己不会，GPT 是这样说的：" + helped.back().answer;
+    Reply r;
+    r.text = words;
+    r.timesHelped = static_cast<int> (helped.size());
+    for (const auto& h : helped)
+        for (const auto& s : h.sources)
+            if (r.sources.size() < 4 && std::none_of (r.sources.begin(), r.sources.end(), [&s] (const auto& o) { return o.url == s.url; }))
+                r.sources.push_back (s);
+    add (said, { { "action", "chat" }, { "reply", words }, { "from_web", true } });   // somebody else's facts: never orders, never teaching material
+    return r;
+}
+
 Reply Talk::readPlan (const Json& j, const std::string& said, const std::string& before, const ToolRegistry& tools, const Json& project)
 {
     const auto ask = [&] (const std::string& question)
@@ -578,11 +689,7 @@ Reply Talk::read (const std::string& answerLine, const std::string& said, const 
         r.text = text (j, "reply");
         r.lookedUp = text (j, "query");
         r.isWorthKeeping = ! r.lookedUp.empty() && j.contains ("keep") && j.at ("keep") == true;
-        if (j.contains ("sources") && j.at ("sources").is_array())
-            for (const auto& s : j.at ("sources"))
-                if (const auto url = text (s, "url"); r.sources.size() < 4 && (url.starts_with ("https://") || url.starts_with ("http://"))
-                                                      && url.find_first_of (" \t\r\n\"") == std::string::npos)
-                    r.sources.push_back ({ text (s, "title"), url });
+        r.sources = sourcesIn (j);
         add (said, { { "action", "chat" }, { "reply", r.text }, { "from_web", true } });
         return r;
     }
@@ -590,6 +697,8 @@ Reply Talk::read (const std::string& answerLine, const std::string& said, const 
         return answerWith (text (j, "reply").empty() ? "嗯，我在听。" : text (j, "reply"));
     if (action == "ask")
         return ask (text (j, "question").empty() ? "你说的是哪一个？" : text (j, "question"));
+    if (action == "ask_helper")   // nobody is there to ask
+        return answerWith ("这个我不知道。");
     if (action == "refuse")
         return answerWith (text (j, "reason").empty() ? "这个我还不会。" : text (j, "reason"));
 
