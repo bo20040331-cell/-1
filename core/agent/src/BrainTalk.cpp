@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <sstream>
 
 namespace aurora::agent::brain
@@ -265,6 +266,22 @@ namespace
 
     /** Beat 0 of the project is what people call the first beat. */
     std::string fromBeat (double beat) { return "第 " + written (beat + 1.0) + " 拍"; }
+
+    /** "（第 5–8 小节）" when the stretch is whole bars, else nothing. */
+    std::string inBars (double beat, double length, double beatsPerBar)
+    {
+        const auto first = beat / beatsPerBar, bars = length / beatsPerBar;
+        const auto whole = [] (double v) { return std::abs (v - std::round (v)) < 1.0e-6; };
+        if (! (whole (first) && whole (bars)) || bars < 0.5) return {};
+        return "（第 " + written (std::round (first) + 1.0) + (bars < 1.5 ? "" : "–" + written (std::round (first + bars))) + " 小节）";
+    }
+
+    double beatsPerBarOf (const Json& project)
+    {
+        double top = 4.0, bottom = 4.0;
+        if (std::sscanf (text (project, "time_signature").c_str(), "%lf/%lf", &top, &bottom) != 2 || top < 1.0 || bottom < 1.0) return 4.0;
+        return top * 4.0 / bottom;
+    }
 }
 
 Json toolsFor (const ToolRegistry& registry)
@@ -276,7 +293,7 @@ Json toolsFor (const ToolRegistry& registry)
     return all;
 }
 
-std::string inWords (const PlanStep& step, std::vector<std::string>& names)
+std::string inWords (const PlanStep& step, std::vector<std::string>& names, double beatsPerBar)
 {
     const auto& a = step.arguments;
     const auto& tool = step.tool;
@@ -321,8 +338,9 @@ std::string inWords (const PlanStep& step, std::vector<std::string>& names)
         while (in >> one)
             if (++count <= 4) first += (first.empty() ? "" : " ") + noteName (std::atoi (one.c_str()));
         const bool drums = known && (names[place - 1].find ("鼓") != std::string::npos || names[place - 1].find ("rum") != std::string::npos);
-        return track + "，从" + fromBeat (number (a, "start_beat").value_or (0.0)) + "开始写 " + written (number (a, "length_beats").value_or (0.0)) + " 拍，"
-             + std::to_string (count) + " 个音" + (drums || first.empty() ? "" : "（" + first + (count > 4 ? "……" : "") + "）");
+        const auto start = number (a, "start_beat").value_or (0.0), length = number (a, "length_beats").value_or (0.0), pattern = number (a, "repeat_beats").value_or (0.0);
+        return track + "，从" + fromBeat (start) + "开始写 " + written (length) + " 拍" + inBars (start, length, beatsPerBar) + "，"
+             + (pattern > 0.0 && pattern < length ? "每 " + written (pattern) + " 拍重复，一次 " : "") + std::to_string (count) + " 个音" + (drums || first.empty() ? "" : "（" + first + (count > 4 ? "……" : "") + "）");
     }
     if (tool == "set_track_volume") return track + "音量" + by ("db", "change_db", " dB");
     if (tool == "set_track_pan")    return track + "左右位置 " + written (number (a, "pan").value_or (0.0));
@@ -333,6 +351,12 @@ std::string inWords (const PlanStep& step, std::vector<std::string>& names)
     if (tool == "set_time_signature") return "拍号改成 " + written (number (a, "numerator").value_or (4)) + "/" + written (number (a, "denominator").value_or (4));
     if (tool == "rename_project")   return "歌名改成「" + text (a, "name") + "」";
     if (tool == "delete_clip")      return "删掉一个片段";
+    if (tool == "silence_range")
+    {
+        const auto from = number (a, "from_beat").value_or (0.0), to = number (a, "to_beat").value_or (0.0);
+        return (a.contains ("track") || a.contains ("track_name") ? track : std::string ("所有音轨")) + "，从" + fromBeat (from) + "起停 " + written (to - from) + " 拍"
+             + inBars (from, to - from, beatsPerBar) + "，那里的音会拿掉";
+    }
     if (tool == "split_clip")       return "在" + fromBeat (number (a, "beat").value_or (0.0)) + "把片段切开";
     if (tool == "move_clip")        return "搬动一个片段" + (number (a, "start_beat") ? "到" + fromBeat (*number (a, "start_beat")) : std::string());
     if (tool == "duplicate_clip")   return "复制一个片段";
@@ -495,6 +519,8 @@ Reply Talk::readPlan (const Json& j, const std::string& said, const std::string&
 
     const bool mayDelete = adapter::saysDelete (said) || adapter::saysDelete (before);
     const bool mayReplace = mayDelete || hasAny (said, std::array { "换", "換", "改", "重", "replace", "rewrite", "change", "again" });
+    const bool maySilence = mayReplace || hasAny (said, std::array { "停", "空", "留白", "休息", "安静", "安靜", "静音", "靜音", "断", "斷", "不要", "拿掉",
+                                                                     "stop", "break", "silen", "rest", "gap", "drop", "quiet", "pause", "out" });
     std::vector<PlanStep> steps;
     for (const auto& one : given)
     {
@@ -508,7 +534,9 @@ Reply Talk::readPlan (const Json& j, const std::string& said, const std::string&
         }
         if ((step.tool == "delete_track" && ! mayDelete) || ((step.tool == "delete_clip" || step.tool == "remove_notes") && ! mayReplace))
             return ask ("你是要删掉东西吗？要的话，请说「删掉」和要删哪一个。");
-        step.explanation = inWords (step, names);
+        if (step.tool == "silence_range" && ! maySilence)
+            return ask ("你是要让那一段停下来吗？要的话，请说「停」和从第几小节到第几小节。");
+        step.explanation = inWords (step, names, beatsPerBarOf (project));
         steps.push_back (std::move (step));
     }
 
