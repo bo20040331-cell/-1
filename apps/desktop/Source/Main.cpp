@@ -1620,6 +1620,38 @@ private:
                         shown = { 0.5f, 0.5f };
                         clickOn (view.getLocalPoint (&page, page.getCloseButton().getBounds().toFloat().getCentre()));
                         check (! page.isOpen() && ! view.getLightInstrument().isOpen() && view.isHomeScreenVisible(), "the hand closes it again");
+
+                        // What was played goes into tracks; one undo takes all of it away again.
+                        view.showHomeScreen (false);
+                        auto& tabs = view.getWorkspaces();
+                        check (tabs.getTabNames() == juce::StringArray { "Arrange", "Jam", "AI Studio" }, "Jam is before AI Studio");
+                        for (const auto from : { Workspace::aiStudio, Workspace::arrange })
+                        {
+                            tabs.showWorkspace (from);
+                            tabs.pressJamTab();
+                            check (page.isOpen() && tabs.getCurrentWorkspace() == from, "the Jam tab opens the studio");
+                            page.getCloseButton().onClick();
+                            check (! page.isOpen() && ! view.isHomeScreenVisible() && tabs.getCurrentWorkspace() == from, "closing it goes back to where one was");
+                        }
+                        tabs.pressJamTab();
+                        const auto tracksBefore = editSession->getNumAudioTracks();
+                        const auto stepsBefore = document->getCommandBus().getNumUndoSteps();
+                        jam::Take take;
+                        take.seconds = 4.0;
+                        take.bpm = 90.0;
+                        take.parts = { { jam::TakePart::Who::yourHand, (int) jam::VoiceKind::violin, { { 76, 0.5, 1.0, 100 } } },
+                                       { jam::TakePart::Who::player, (int) jam::Player::drums, { { 36, 0.0, 0.1, 110 }, { 38, 4.0 / 1.5, 0.1, 90 } } } };
+                        check (! page.onTake ({}), "an empty take changes nothing");
+                        check (page.onTake (take) && ! page.isOpen() && tabs.getCurrentWorkspace() == Workspace::arrange, "a take opens Arrange");
+                        check (editSession->getNumAudioTracks() == tracksBefore + 2 && document->getCommandBus().getNumUndoSteps() == stepsBefore + 1,
+                               "every player has a track; one undo step");
+                        // Found 2026-12-28: the notes were placed by the old tempo, so nothing sat on the bars.
+                        const auto kept = editSession->getMidiClips();
+                        const auto drums = kept.empty() ? std::vector<engine::MidiNoteInfo>() : kept.back().notes;
+                        check (drums.size() == 2 && std::abs (drums[1].startBeat - 4.0) < 1.0e-6, "a second bar begins on the second bar");
+                        saveShot ("-take");
+                        check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == tracksBefore, "undo the take");
+                        view.showHomeScreen (true);
                     }
                     control.setEnabled (false);
                     check (! control.getBubble().isVisible(), "hand control off: no hand");

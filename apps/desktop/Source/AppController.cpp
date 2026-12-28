@@ -214,7 +214,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     home.onConnect = [this] { connectBand(); };
     home.onLight = [this] { view.showLightView (true); commandManager.commandStatusChanged(); };
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
-    view.getWorkspaces().onJam = [this] { commandManager.invokeDirectly (lightInstrument, true); };
+    view.getWorkspaces().onJam = [this] { commandManager.invokeDirectly (lightInstrument, false); };
     view.getLightView().onTake = [this] (const jam::Take& take) { return keepTake (take).wasOk(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
     home.onAgent = [this] (const juce::String& id) { talkTo (id, false); };   // its settings are in AI Studio
@@ -471,6 +471,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     {
         view.getTransportBar().setMixerOpen (w == Workspace::mix);
         view.showStatusMessage (getWorkspaceName (w) + " workspace");
+        // The effects the user installed are to be in "+ FX" without having to look for them.
+        if (w == Workspace::mix && homeSettingsPersist && ! pluginsLookedFor)
+            startPluginScan (true);
     };
 
     // Tempo and time signature live in ProjectSettings; keep the Edit in step
@@ -681,6 +684,7 @@ MixContent AppController::makeMixContent() const
         if (! p.isInstrument)
             content.plugins.push_back ({ juce::String::fromUTF8 (p.id.c_str()), juce::String::fromUTF8 (p.name.c_str()),
                                          juce::String::fromUTF8 (p.manufacturer.c_str()) });
+    content.scanning = isScanningPlugins();
     return content;
 }
 
@@ -3136,15 +3140,19 @@ void AppController::capturePluginWindowEdits()
     pluginWindowCheckPosition = bus.getHistoryPosition();
 }
 
-void AppController::startPluginScan()
+void AppController::startPluginScan (bool unasked)
 {
     if (pluginScan != nullptr)
     {
-        view.showStatusMessage ("Already scanning for plug-ins...");
+        if (! unasked)
+            view.showStatusMessage (juce::String::fromUTF8 ("正在找外挂……"));
         return;
     }
 
-    view.showStatusMessage ("Scanning for VST3 plug-ins... (you can keep working)");
+    pluginsLookedFor = true;
+    pluginScanUnasked = unasked;
+    if (! unasked)
+        view.showStatusMessage (juce::String::fromUTF8 ("正在找你装的外挂，可以继续做别的"));
     pluginScan = std::make_unique<PluginScanThread> (session.getEngineHost(), [this, token = alive] (engine::PluginScanResult r)
     {
         juce::MessageManager::callAsync ([this, token, r]
@@ -3156,6 +3164,7 @@ void AppController::startPluginScan()
         });
     });
     pluginScan->startThread();
+    refreshViews();
 }
 
 engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::File>& folders)
@@ -3167,17 +3176,20 @@ engine::PluginScanResult AppController::scanPluginsNow (const std::vector<juce::
 
 void AppController::finishPluginScan (const engine::PluginScanResult& r)
 {
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    const bool unasked = std::exchange (pluginScanUnasked, false);
     refreshViews();
     if (! r.error.empty())
     {
-        view.showStatusMessage ("Plug-in scan stopped: " + juce::String::fromUTF8 (r.error.c_str()), true);
+        view.showStatusMessage (zh ("找外挂的程序开不起来，可能被防毒软件挡住了"), true);
         return;
     }
-    auto message = "Plug-in scan finished: " + juce::String (r.numPlugins) + " VST3 plug-in(s) known, "
-                 + juce::String (r.numNew) + " new";
+    if (unasked && r.numNew == 0)
+        return;
+    auto message = zh ("找到 ") + juce::String (r.numPlugins) + zh (" 个外挂，新的 ") + juce::String (r.numNew) + zh (" 个。在混音器按「+ FX」就能用");
     if (! r.failedFiles.empty())
-        message << ", " << (int) r.failedFiles.size() << " could not be loaded";
-    view.showStatusMessage (message, ! r.failedFiles.empty());
+        message << zh ("；有 ") << (int) r.failedFiles.size() << zh (" 个打不开");
+    view.showStatusMessage (message, ! unasked && ! r.failedFiles.empty());
 }
 
 core::Result AppController::removeEffect (engine::TrackId track, engine::EffectId effect)
@@ -3449,6 +3461,10 @@ core::Result AppController::keepTake (const jam::Take& take)
         result = document.execute (std::make_unique<project::SetTempoCommand> (document.getSettingsForCommands(), take.bpm));
 
     const auto startBeat = emptyProject ? 0.0 : std::ceil (session.secondsToBeats (session.getContentEndSeconds()) / barBeats - 1.0e-6) * barBeats;
+    // With players there is a beat: it goes on the project's beats and bars, also when
+    // the project is faster or slower. (The new tempo reaches the session only with the
+    // commit, so the session must not be asked here.)
+    const auto toBeats = [&] (double seconds) { return take.bpm > 0.0 ? seconds * take.bpm / 60.0 : session.secondsToBeats (seconds); };
     engine::ClipId firstClip = 0;
     for (const auto& part : take.parts)
     {
@@ -3488,8 +3504,8 @@ core::Result AppController::keepTake (const jam::Take& take)
         double end = 0.0;
         for (const auto& n : part.notes)
         {
-            const auto start = session.secondsToBeats (n.start);
-            const auto length = std::max (engine::EditSession::minNoteBeats, session.secondsToBeats (n.length));
+            const auto start = toBeats (n.start);
+            const auto length = std::max (engine::EditSession::minNoteBeats, toBeats (n.length));
             notes.push_back ({ n.pitch, start, length, n.velocity });
             end = std::max (end, start + length);
         }
@@ -3536,7 +3552,8 @@ core::Result AppController::keepTake (const jam::Take& take)
         session.setPositionSeconds (session.beatsToSeconds (startBeat));   // Space plays it
     }
     refreshViews();
-    reportResult (result, zh ("即兴放进来了，") + juce::String ((int) take.parts.size()) + zh (" 轨。按空白键听，Ctrl+Z 拿掉"));
+    reportResult (result, zh ("即兴放进来了，") + juce::String ((int) take.parts.size()) + zh (" 轨") + (take.bpm > 0.0 && std::abs (take.bpm - document.getSettings().tempoBpm) > 0.05
+                                   ? zh ("，跟着这首歌的速度") : juce::String()) + zh ("。按空白键听，Ctrl+Z 拿掉"));
     return result;
 }
 

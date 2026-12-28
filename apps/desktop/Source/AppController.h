@@ -173,7 +173,8 @@ public:
     /** M4d: looks for VST3 plug-ins in the standard folders on a background
         thread (in a separate process, so a crashing plug-in cannot take AURORA
         down); the result appears in the status bar and the "+ FX" menu. */
-    void startPluginScan();
+    /** Looks for the computer's VST3 plug-ins in the background. unasked: it only speaks up when it found something new. */
+    void startPluginScan (bool unasked = false);
     bool isScanningPlugins() const noexcept   { return pluginScan != nullptr; }
     /** The same, blocking, in the given folders (smoke test). */
     engine::PluginScanResult scanPluginsNow (const std::vector<juce::File>& folders);
@@ -500,6 +501,7 @@ private:
 
     class PluginScanThread;
     std::unique_ptr<PluginScanThread> pluginScan;
+    bool pluginScanUnasked = false, pluginsLookedFor = false;
     juce::StringArray guestNames;                     ///< AI players that answered in the studio; Phrase::guest counts them from 1
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);   ///< for callbacks from the scan thread
     void finishPluginScan (const engine::PluginScanResult&);

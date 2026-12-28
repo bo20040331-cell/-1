@@ -55,6 +55,7 @@ struct MixContent
     std::vector<Strip> strips;
     float masterDb = 0.0f;
     std::vector<Plugin> plugins;
+    bool scanning = false;      ///< the computer's plug-ins are being looked for
 
     bool operator== (const MixContent&) const;
 };

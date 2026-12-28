@@ -44,7 +44,7 @@ bool MixContent::operator== (const MixContent& o) const
             && a.muted == b.muted && a.solo == b.solo && a.effects == b.effects && a.bus == b.bus && a.output == b.output;
     };
     return juce::approximatelyEqual (masterDb, o.masterDb)
-        && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same) && plugins == o.plugins;
+        && std::equal (strips.begin(), strips.end(), o.strips.begin(), o.strips.end(), same) && plugins == o.plugins && scanning == o.scanning;
 }
 
 //==============================================================================
@@ -101,29 +101,34 @@ public:
             soloButton.onClick = [this] { if (owner.onSetSolo) owner.onSetSolo (strip.trackId, ! strip.solo); };
 
             addFxButton.setWantsKeyboardFocus (false);
-            addFxButton.setTooltip ("Add an effect to this track");
+            addFxButton.setTooltip (juce::String::fromUTF8 ("给这一轨加效果器，也可以用你装的外挂"));
             addFxButton.onClick = [this]
             {
                 juce::PopupMenu menu;
-                menu.addItem (1, "EQ");
-                menu.addItem (2, "Compressor");
-                menu.addItem (3, "Reverb");
-                menu.addItem (4, "Delay");
-                menu.addSeparator();
+                const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+                menu.addSectionHeader (zh ("内建"));
+                menu.addItem (1, zh ("EQ 均衡"));
+                menu.addItem (2, zh ("Compressor 压缩"));
+                menu.addItem (3, zh ("Reverb 混响"));
+                menu.addItem (4, zh ("Delay 延迟"));
+                menu.addSectionHeader (zh ("你装的外挂"));
 
                 // M4d: VST3 effect plug-ins, by manufacturer.
                 const auto plugins = owner.content.plugins;
-                juce::PopupMenu pluginMenu;
                 std::map<juce::String, juce::PopupMenu> byMaker;
                 for (size_t i = 0; i < plugins.size(); ++i)
-                    byMaker[plugins[i].manufacturer.isEmpty() ? juce::String ("Other") : plugins[i].manufacturer]
+                    byMaker[plugins[i].manufacturer.isEmpty() ? zh ("其他") : plugins[i].manufacturer]
                         .addItem (pluginItemBase + (int) i, plugins[i].name);
                 for (auto& [maker, sub] : byMaker)
-                    pluginMenu.addSubMenu (maker, sub);
-                if (plugins.empty())
-                    pluginMenu.addItem (-1, "(none found: scan first)", false);
-                menu.addSubMenu ("Plug-ins", pluginMenu);
-                menu.addItem (scanItem, "Scan for Plug-ins...");
+                    menu.addSubMenu (maker, sub);
+                if (owner.content.scanning)
+                    menu.addItem (-1, zh ("正在找……"), false);
+                else
+                {
+                    if (plugins.empty())
+                        menu.addItem (-1, zh ("还没找到 VST3 效果器"), false);
+                    menu.addItem (scanItem, zh ("再找一次"));
+                }
 
                 const auto track = strip.trackId;
                 juce::Component::SafePointer<MixView> view (&owner);
