@@ -223,7 +223,9 @@ TEST_CASE ("Jam: together, everything stays in the key and nobody plays who rest
 TEST_CASE ("Jam: they play the chords they are given, round and round", "[jam]")
 {
     Players band;
-    band.setChords (0x4152);                      // 2 5 1 4, the first bar lowest
+    Song song;
+    REQUIRE (readChords ("2 5 1 4", {}, song).empty());
+    band.setSong (song);
     band.start();
     std::vector<int> bars;
     for (int step = 0; step < 16 * 6; ++step)
@@ -234,10 +236,6 @@ TEST_CASE ("Jam: they play the chords they are given, round and round", "[jam]")
             bars.push_back (band.getDegree());
     }
     CHECK (bars == std::vector<int> { 2, 5, 1, 4, 2, 5 });
-    band.setChords (0x000f);                      // not a degree: kept in range
-    for (int step = 0; step < 32; ++step)
-        (void) band.step (20.0 + step * 0.16);
-    CHECK (band.getDegree() == 7);
 }
 
 TEST_CASE ("Jam: the mood sets how hard they play", "[jam]")

@@ -323,3 +323,10 @@ TEST_CASE ("Brain: yes and no by voice", "[agent][brain]")
     for (const char* yes : { "好", "好啊。", "套用", "可以", "OK", "就这样吧" }) CHECK (brain::saysDoIt (yes));
     for (const char* other : { "不好", "好像太快了", "可以再慢一点", "不要", "" }) CHECK_FALSE (brain::saysDoIt (other));
 }
+
+TEST_CASE ("Brain: only the planet that leads is offered the players", "[agent][brain]")
+{
+    const auto offers = [] (bool leads) { return brain::toolsFor (fullTools(), leads).dump().find ("light_instrument") != std::string::npos; };
+    CHECK (offers (true));
+    CHECK_FALSE (offers (false));
+}

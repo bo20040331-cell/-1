@@ -13,7 +13,7 @@ import check_voice
 
 
 class Check(check_voice.Check):
-    jam, record, keep, band, close, fx = (257, 146), (389, 103), (261, 103), (1116, 103), (1382, 103), (188, 676)
+    jam, record, keep, band, close, fx = (257, 146), (537, 103), (409, 103), (1116, 103), (1382, 103), (188, 676)
 
     def play(self): self.click(*self.band); self.click(1111, 137)      # the menu's first line: begin, or stop
 
@@ -47,6 +47,15 @@ class Check(check_voice.Check):
                 new = project()["midi_clips"][self.first:]
                 self.expect(len(new) >= 3 and all(c["start_beat"] >= end for c in new), f"{new}")
             self.check("what nobody recorded can still be kept, after what is there", keep)
+
+            def follow():
+                here = lambda: au.tool("hear_light_instrument")
+                self.click(*self.jam); time.sleep(1); self.play(); time.sleep(2); self.expect(not here()["follows_project"], "it follows a project that does not play")
+                self.x("key", "Home"); self.click(*self.band); self.click(1111, 162); time.sleep(4); self.shot("jam-6b-follows")   # the menu's second line: the project too
+                self.expect(here()["follows_project"], "the players do not follow the project")
+                self.click(*self.band); self.shot("jam-6c-menu"); self.click(1111, 162); time.sleep(1); self.expect(not here()["follows_project"], "it still follows")
+                self.play(); self.click(*self.close); time.sleep(1)
+            self.check("while the project plays, the players keep its bars and chords", follow)
 
             def leave():
                 n = len(project()["midi_clips"]); self.click(*self.jam); time.sleep(1); self.click(*self.record); self.play(); time.sleep(5); self.click(*self.close); time.sleep(1.5)

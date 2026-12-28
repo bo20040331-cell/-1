@@ -68,7 +68,7 @@ void Players::nextSection() noexcept
 void Players::setBpm (double b) noexcept
 {
     if (std::isfinite (b))
-        bpm = std::clamp (b, 48.0, 176.0);
+        bpm = std::clamp (b, 40.0, 240.0);
 }
 
 void Players::start() noexcept
@@ -78,6 +78,21 @@ void Players::start() noexcept
     speaking = seconding = guestWaiting = false;
     answers = room = 0;
     sectionEnd = 0;
+}
+
+double Players::startOf (int step) const noexcept
+{
+    static constexpr std::array<double, 4> long_ { 0.0, 4.0 / 3.0, 8.0 / 3.0, 10.0 / 3.0 };
+    return swings (song.style) ? (double) (step - step % 4) + long_[(std::size_t) (step % 4)] : (double) step;
+}
+
+void Players::goTo (int step) noexcept
+{
+    position = std::max (0, step);
+    speaking = seconding = guestWaiting = false;
+    sectionEnd = guestSince = position;
+    if (position % stepsPerBar != 0)
+        chooseChord (position / stepsPerBar);
 }
 
 void Players::stop() noexcept
@@ -129,14 +144,9 @@ int Players::chooseChord (int bar) noexcept
         total += w;
     const auto expected = key.loopDegree (bar);
     auto best = expected;
-    if (chords != 0)
-    {
-        int count = 0;
-        while (count < 8 && ((chords >> (4 * count)) & 0xfu) != 0)
-            ++count;
-        if (count > 0)
-            best = std::clamp ((int) ((chords >> (4 * (bar % count))) & 0xfu), 1, 7);
-    }
+    chordNow = song.at (bar);
+    if (chordNow)
+        best = key.stepOf (chordNow->root + 12) % 7 + 1;   // the nearest of the key, for those who count in degrees
     else if (total > 0.3f)
     {
         auto top = -1.0f;
@@ -157,6 +167,32 @@ int Players::chooseChord (int bar) noexcept
     for (auto& w : weights)
         w *= 0.25f;   // what you play now counts more than what you played
     return degree = best;
+}
+
+ChordOf::Notes Players::chordNotes() const noexcept
+{
+    if (chordNow)
+        return chordNow->notes();
+    const auto c = key.chord (degree);
+    return { { c[0], c[1], c[2], 0 }, 3 };
+}
+
+bool Players::isInChord (int note) const noexcept
+{
+    const auto c = chordNotes();
+    return std::any_of (c.pitch.begin(), c.pitch.begin() + (std::ptrdiff_t) c.count, [note] (int n) { return (note - n) % 12 == 0; });
+}
+
+/** Under a chord with notes from outside the key, the key's own note beside one of
+    them would rub: B over C7. Whoever speaks, also a guest, then takes the chord's. */
+int Players::fitted (int note) const noexcept
+{
+    if (! chordNow || isInChord (note))
+        return note;
+    for (const auto n : { note - 1, note + 1 })
+        if (isInChord (n) && ! key.contains (n))
+            return n;
+    return note;
 }
 
 //==============================================================================
@@ -236,10 +272,7 @@ Phrase Players::reply (const Phrase& phrase, Player who) noexcept
     }
 
     auto& last = out.notes[out.count - 1];
-    const auto isHome = [chord = key.chord (degree)] (int n)
-    {
-        return std::any_of (chord.begin(), chord.end(), [n] (int c) { return (n - c) % 12 == 0; });
-    };
+    const auto isHome = [this] (int n) { return isInChord (n); };
     for (int k = 0; k < 6; ++k)
     {
         if (isHome (last.pitch + k)) { last.pitch += k; break; }
@@ -306,14 +339,12 @@ void Players::joinIn() noexcept
         return;
     const auto who = can[(std::size_t) turn % count];
     secondLine = reply (said, who);
-    const auto chord = key.chord (degree);
     for (std::size_t i = 0; i < secondLine.count; ++i)
         for (int k = 0; k < 6; ++k)
         {
             auto& p = secondLine.notes[i].pitch;
-            const auto fits = [&chord] (int n) { return std::any_of (chord.begin(), chord.end(), [n] (int c) { return (n - c) % 12 == 0; }); };
-            if (fits (p + k)) { p += k; break; }
-            if (fits (p - k)) { p -= k; break; }
+            if (isInChord (p + k)) { p += k; break; }
+            if (isInChord (p - k)) { p -= k; break; }
         }
     const auto& last = secondLine.notes[secondLine.count - 1];
     second = (int) who;
@@ -414,6 +445,127 @@ void Players::converse (double now) noexcept
 }
 
 //==============================================================================
+/** The accompaniment of a named style: one bar of drums, bass and chords, a
+    little busier when you are. */
+void Players::playStyle (SoundList& out, int s, int bar, int lead, float behind) noexcept
+{
+    using K = Sound::Kind;
+    const auto six = (float) sixteenth();
+    const bool lively = energy > 0.42f;
+    const auto hit = [&] (K kind, float level, bool shortOne = false)
+    {
+        out.add ({ kind, 0, kind == K::kick ? 0.28f : kind == K::hat || shortOne ? 0.05f : 0.16f, level * behind });
+    };
+    const auto notes = chordNotes();
+    const auto root = chordNow ? chordNow->bass() : key.root (degree);
+    const auto third = isInChord (root + 3) ? 3 : 4, fifth = isInChord (root + 6) && ! isInChord (root + 7) ? 6 : 7;
+
+    if (isPresent (Player::drums))
+    {
+        switch (song.style)
+        {
+            case Style::blues:
+                if (among (s, 0, 8) || (lively && s == 10))  hit (K::kick, 0.8f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.45f);
+                if (s % 2 == 0)                              hit (K::hat, s % 4 == 0 ? 0.26f : 0.18f);
+                break;
+            case Style::jazz:
+                if (s == 0)                                  hit (K::kick, 0.35f);
+                if (among (s, 0, 4, 6, 8, 12, 14))           hit (K::hat, among (s, 4, 12) ? 0.28f : 0.18f);
+                if (lively && bar % 2 == 1 && s == 10)       hit (K::snare, 0.16f, true);
+                break;
+            case Style::rock:
+                if (among (s, 0, 8, 10))                     hit (K::kick, 0.95f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.6f);
+                if (s % 2 == 0)                              hit (K::hat, s % 4 == 0 ? 0.28f : 0.2f);
+                break;
+            case Style::funk:
+                if (among (s, 0, 3, 10))                     hit (K::kick, 0.9f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.55f);
+                else if (lively && among (s, 7, 9))          hit (K::snare, 0.1f, true);
+                hit (K::hat, s % 4 == 0 ? 0.24f : s % 2 == 0 ? 0.18f : 0.1f);
+                break;
+            case Style::bossa:
+                if (among (s, 0, 6, 8, 14))                  hit (K::kick, s % 8 == 0 ? 0.6f : 0.4f);
+                if (bar % 2 == 0 ? among (s, 0, 6, 12) : among (s, 4, 10)) hit (K::snare, 0.2f, true);
+                if (s % 2 == 0)                              hit (K::hat, 0.15f);
+                break;
+            case Style::lofi:
+                if (among (s, 0, 7, 10))                     hit (K::kick, 0.8f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.35f);
+                if (s % 2 == 0)                              hit (K::hat, 0.14f);
+                break;
+            case Style::house:
+                if (s % 4 == 0)                              hit (K::kick, 1.0f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.4f);
+                if (s % 4 == 2)                              hit (K::hat, 0.3f);
+                else if (lively && s % 2 == 1)               hit (K::hat, 0.09f);
+                break;
+            case Style::ballad:
+                if (among (s, 0, 10))                        hit (K::kick, 0.6f);
+                if (among (s, 4, 12))                        hit (K::snare, 0.28f);
+                if (s % 2 == 0)                              hit (K::hat, 0.12f);
+                break;
+            case Style::own: break;
+        }
+        if (bar % 4 == 3 && s > 11 && ! singing && song.style != Style::bossa && song.style != Style::house)
+            hit (K::snare, 0.18f + 0.07f * (float) (s - 12));     // leads over
+    }
+
+    if (isPresent (Player::bass) && lead != (int) Player::bass)
+    {
+        const auto play = [&] (int pitch, float steps) { out.add ({ K::bass, pitch, six * steps, 0.42f * behind }); };
+        const auto next = song.at (bar + 1);
+        switch (song.style)
+        {
+            case Style::blues:
+                if (s % 4 == 0) play (root + std::array { 0, third, fifth, 9 }[(std::size_t) (s / 4)], 3.4f);
+                break;
+            case Style::jazz:   // walks, and comes to the next root from a step beside it
+                if (s % 4 == 0) play (s == 12 ? (next ? next->bass() : root) + (bar % 2 == 0 ? -1 : 1) : root + std::array { 0, third, fifth }[(std::size_t) (s / 4)], 3.4f);
+                break;
+            case Style::rock:   if (lively ? s % 2 == 0 : s % 4 == 0) play (root, 1.8f); break;
+            case Style::funk:   if (among (s, 0, 3, 6, 10, 14)) play (root + (s == 6 || s == 14 ? 12 : 0), 1.2f); break;
+            case Style::bossa:  if (among (s, 0, 6, 8, 14)) play (root + (among (s, 6, 8) ? fifth : 0), s % 8 == 0 ? 5.0f : 2.0f); break;
+            case Style::lofi:   if (among (s, 0, 10)) play (root + (s == 10 ? fifth : 0), 5.0f); break;
+            case Style::house:  if (s % 4 == 2) play (root, 1.6f); break;
+            case Style::ballad: if (among (s, 0, 8)) play (root + (s == 8 ? fifth : 0), 7.0f); break;
+            case Style::own:    break;
+        }
+    }
+
+    if (isPresent (Player::piano) && lead != (int) Player::piano)
+    {
+        const auto chordFor = [&] (float steps, float level)
+        {
+            for (std::size_t i = 0; i < notes.count; ++i)
+                out.add ({ K::piano, notes.pitch[i] + 12, six * steps, level * behind });
+        };
+        switch (song.style)
+        {
+            case Style::blues:  if (lively ? among (s, 0, 6, 12) : among (s, 0, 6)) chordFor (s == 0 ? 4.0f : 2.0f, 0.14f); break;
+            case Style::jazz:   if (bar % 2 == 0 ? among (s, 0, 6) : among (s, 6, 14)) chordFor (s == 0 ? 3.0f : 1.6f, 0.13f); break;
+            case Style::rock:   if (among (s, 0, 8) || (lively && s == 14)) chordFor (s == 14 ? 1.6f : 6.0f, 0.15f); break;
+            case Style::funk:   if (among (s, 3, 6, 11) || (lively && s == 14)) chordFor (0.9f, 0.15f); break;
+            case Style::bossa:  if (bar % 2 == 0 ? among (s, 0, 6, 12) : among (s, 4, 10)) chordFor (2.6f, 0.13f); break;
+            case Style::lofi:   if (among (s, 0, 7)) chordFor (s == 0 ? 6.0f : 8.0f, 0.13f); break;
+            case Style::house:  if (among (s, 0, 3, 6, 10, 13)) chordFor (1.4f, 0.14f); break;
+            case Style::ballad:
+                if (s == 0) chordFor (8.0f, 0.12f);
+                else if (s % 4 == 0 || (lively && s % 2 == 0))
+                    out.add ({ K::piano, notes.pitch[(std::size_t) (s / 2) % notes.count] + 24, six * 3.0f, 0.12f * behind });
+                break;
+            case Style::own:    break;
+        }
+    }
+
+    // Held chords only where they belong.
+    const bool holds = song.style == Style::ballad || song.style == Style::rock || song.style == Style::lofi || song.style == Style::house;
+    if (isPresent (Player::strings) && lead != (int) Player::strings && s == 0)
+        for (std::size_t i = 0; i < notes.count; ++i)
+            out.add ({ K::pad, notes.pitch[i] + 12, six * (float) stepsPerBar, (holds ? 0.09f : 0.05f) * behind });
+}
+
 SoundList Players::step (double now) noexcept
 {
     SoundList out;
@@ -443,35 +595,41 @@ SoundList Players::step (double now) noexcept
     const auto six = (float) sixteenth(), e = energy;
     const auto behind = (singing ? 0.34f : 0.44f) + 0.4f * e;   // quieter while you play
     const auto lead = speaking ? speaker : nobody;
-    const auto chord = key.chord (degree);
+    const auto notes = chordNotes();
+    const std::span<const int> chord (notes.pitch.data(), notes.count);
     using K = Sound::Kind;
 
-    if (isPresent (Player::drums))
+    if (song.style != Style::own)
+        playStyle (out, s, bar, lead, behind);
+    else
     {
-        if (e > 0.42f)
+        if (isPresent (Player::drums))
         {
-            if (among (s, 0, 8, 10))  out.add ({ K::kick, 0, 0.28f, 0.9f * behind });
-            if (among (s, 4, 12))     out.add ({ K::snare, 0, 0.16f, 0.5f * behind });
-            if (s % 2 == 0)           out.add ({ K::hat, 0, 0.05f, (s % 4 != 0 ? 0.16f : 0.26f) * behind });
+            if (e > 0.42f)
+            {
+                if (among (s, 0, 8, 10))  out.add ({ K::kick, 0, 0.28f, 0.9f * behind });
+                if (among (s, 4, 12))     out.add ({ K::snare, 0, 0.16f, 0.5f * behind });
+                if (s % 2 == 0)           out.add ({ K::hat, 0, 0.05f, (s % 4 != 0 ? 0.16f : 0.26f) * behind });
+            }
+            else
+            {
+                if (among (s, 0, 8))      out.add ({ K::kick, 0, 0.28f, 0.8f * behind });
+                if (s % 4 == 2)           out.add ({ K::hat, 0, 0.05f, 0.18f * behind });
+                if (s == 12)              out.add ({ K::snare, 0, 0.05f, 0.2f * behind });
+            }
+            if (bar % 4 == 3 && s > 11 && ! singing)   // leads over into the next four bars
+                out.add ({ K::snare, 0, 0.10f, (0.2f + 0.08f * (float) (s - 12)) * behind });
         }
-        else
-        {
-            if (among (s, 0, 8))      out.add ({ K::kick, 0, 0.28f, 0.8f * behind });
-            if (s % 4 == 2)           out.add ({ K::hat, 0, 0.05f, 0.18f * behind });
-            if (s == 12)              out.add ({ K::snare, 0, 0.05f, 0.2f * behind });
-        }
-        if (bar % 4 == 3 && s > 11 && ! singing)   // leads over into the next four bars
-            out.add ({ K::snare, 0, 0.10f, (0.2f + 0.08f * (float) (s - 12)) * behind });
+        if (isPresent (Player::bass) && lead != (int) Player::bass && (e > 0.4f ? among (s, 0, 6, 8, 14) : among (s, 0, 8)))
+            out.add ({ K::bass, (chordNow ? chordNow->bass() : key.root (degree)) + (s == 14 ? 7 : 0), six * (s % 8 != 0 ? 2.0f : 5.0f), 0.42f * behind });
+        if (isPresent (Player::piano) && lead != (int) Player::piano
+            && (e > 0.62f ? among (s, 0, 3, 6, 10, 12) : e > 0.34f ? among (s, 0, 6, 12) : s == 0))
+            for (const auto n : chord)
+                out.add ({ K::piano, n + 12, six * (s != 0 ? 4.0f : 8.0f), 0.15f * behind });
+        if (isPresent (Player::strings) && lead != (int) Player::strings && s == 0)
+            for (const auto n : chord)
+                out.add ({ K::pad, n + 12, six * (float) stepsPerBar, 0.09f * behind });
     }
-    if (isPresent (Player::bass) && lead != (int) Player::bass && (e > 0.4f ? among (s, 0, 6, 8, 14) : among (s, 0, 8)))
-        out.add ({ K::bass, key.root (degree) + (s == 14 ? 7 : 0), six * (s % 8 != 0 ? 2.0f : 5.0f), 0.42f * behind });
-    if (isPresent (Player::piano) && lead != (int) Player::piano
-        && (e > 0.62f ? among (s, 0, 3, 6, 10, 12) : e > 0.34f ? among (s, 0, 6, 12) : s == 0))
-        for (const auto n : chord)
-            out.add ({ K::piano, n + 12, six * (s != 0 ? 4.0f : 8.0f), 0.15f * behind });
-    if (isPresent (Player::strings) && lead != (int) Player::strings && s == 0)
-        for (const auto n : chord)
-            out.add ({ K::pad, n + 12, six * (float) stepsPerBar, 0.09f * behind });
 
     if (speaking)
     {
@@ -479,9 +637,9 @@ SoundList Players::step (double now) noexcept
         for (const auto& n : line.view())
             if (n.at == at)
             {
-                spokenNote = n.pitch;
+                spokenNote = fitted (n.pitch);
                 out.add ({ speaker == (int) Player::bass ? K::soloBass : speaker == (int) Player::piano ? K::soloPiano : K::soloStrings,
-                           n.pitch, six * (float) n.length, singing ? 0.2f : 0.44f, guestSpeaking ? line.guest : 0 });
+                           spokenNote, six * (float) n.length, singing ? 0.2f : 0.44f, guestSpeaking ? line.guest : 0 });
             }
         if (at >= spokenEnd)
             speaking = false;
@@ -492,7 +650,7 @@ SoundList Players::step (double now) noexcept
         for (const auto& n : secondLine.view())
             if (n.at == at)
                 out.add ({ second == (int) Player::bass ? K::soloBass : second == (int) Player::piano ? K::soloPiano : K::soloStrings,
-                           n.pitch, six * (float) n.length, singing ? 0.12f : 0.26f });
+                           fitted (n.pitch), six * (float) n.length, singing ? 0.12f : 0.26f });
         if (at >= secondEnd)
             seconding = false;
     }

@@ -22,6 +22,8 @@ struct YourPhrase
     double bpm = 92.0;
     Key key;
     int degree = 1;              ///< the chord underneath
+    std::optional<ChordOf> chord {};   ///< by name, when it is known
+    Style style = Style::own;
 };
 
 /** Lets one player outside AURORA (a program with a model) into the

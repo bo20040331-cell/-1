@@ -31,6 +31,7 @@ struct TapeEvent
     double time = 0.0;                      ///< seconds on the instrument's own clock
     int step = -1;                          ///< sixteenth notes since the players began; -1: no beat
     double bpm = 0.0;
+    double intoBar = 0.0;                   ///< seconds since the bar began
 };
 
 /** From the audio thread to the tape. One writer, one reader; fixed size, no

@@ -143,11 +143,11 @@ class Check(check_aurora.Check):
             self.check("a click on a planet in the studio starts talking", studio)
 
             def everybody():
-                self.click(*self.close); self.click(855, 805); time.sleep(1)
+                self.click(*self.close); self.click(855, 805); time.sleep(1); self.click(800, 420); time.sleep(4)
                 def tell(words, wait):
                     clip = subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], stdin=subprocess.PIPE, env=self.env)
                     clip.stdin.write(words.encode()); clip.stdin.close(); time.sleep(0.3)
-                    self.click(800, 818); self.x("key", "ctrl+v"); time.sleep(0.3); self.x("key", "Return"); time.sleep(wait)
+                    self.click(*self.field); self.x("key", "ctrl+v"); time.sleep(0.3); self.x("key", "Return"); time.sleep(wait)
                 tell("大家好吗，今天弹蓝调", 2); self.shot("voice-14-everybody")
                 self.expect(self.heard("gpt")[-1]["said"] == "大家好吗，今天弹蓝调" and self.heard("gpt")[-1]["to"] == "Aurora", "nobody answers in the studio")
                 tell("慢慢写", 2); self.shot("voice-15-first-sentence"); time.sleep(4); self.shot("voice-16-proposal")
@@ -174,6 +174,7 @@ class Check(check_aurora.Check):
         return len(self.failed)
 
     mic, close = (1314, 716), (1398, 430)   # on the start screen
+    field = (1180, 762)                      # in the improvisation studio
 
 
 def main():

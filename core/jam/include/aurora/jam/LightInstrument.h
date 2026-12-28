@@ -52,9 +52,24 @@ public:
     void sing (std::size_t hand, PitchGuide::Result, float bright, float loud) noexcept;
     void setPlayer (Player p, bool plays) noexcept      { players[(std::size_t) p].store (plays, std::memory_order_relaxed); }
     bool getPlayer (Player p) const noexcept            { return players[(std::size_t) p].load (std::memory_order_relaxed); }
-    /** See Players::setChords and Players::setMood. */
-    void setChords (std::uint32_t packed) noexcept      { chords.store (packed, std::memory_order_relaxed); }
-    std::uint32_t getChords() const noexcept            { return chords.load (std::memory_order_relaxed); }
+    /** The accompaniment's style. Without chords of the user's it brings its own. */
+    void setStyle (Style);
+    Style getStyle() const noexcept                     { return song.style; }
+    /** One chord a bar, by name or degree; empty: the style's own, or by what you play.
+        @return why not, or empty */
+    std::string setChords (const std::string& text);
+    /** The chords that are asked for; not those of a project that plays along. */
+    const Song& getSong() const noexcept                { return song; }
+    void setBpm (double b) noexcept                     { bpm.store (b, std::memory_order_relaxed); }
+    double getBpm() const noexcept                      { return bpm.load (std::memory_order_relaxed); }
+
+    /** A project that plays along: the players keep to its bars, and to its chords where it has some.
+        @param beat where it is now; @param chords of its bars, counted from its beginning */
+    void follow (double beat, const Song& chords);
+    void stopFollowing();
+    bool isFollowing() const noexcept                   { return following; }
+
+    /** How hard they play while you leave it to them, 0..1. 0.5 is their own way. */
     void setMood (float m) noexcept                     { mood.store (m, std::memory_order_relaxed); }
     void setManner (Manner m) noexcept                  { manner.store ((int) m, std::memory_order_relaxed); }
     Manner getManner() const noexcept                   { return (Manner) manner.load (std::memory_order_relaxed); }
@@ -68,6 +83,7 @@ public:
         bool playing = false;
         int step = 0;                                   ///< sixteenth notes since they began
         int speaker = nobody, spokenNote = 0;
+        std::optional<ChordOf> chord;                   ///< under this bar, when it is known
         bool guest = false;                             ///< the speaker is the player from outside
         Players::Exchange exchange;
         float loudness = 0.0f;                          ///< of what is heard, 0..1
@@ -76,6 +92,7 @@ public:
 
     /** The player from outside AURORA, once the user invites one. */
     GuestLink& getGuest() noexcept                      { return guest; }
+    const GuestLink& getGuest() const noexcept         { return guest; }
 
     /** Everything that is played, note by note, for a JamTape. */
     TapeFeed& getTapeFeed() noexcept                    { return tapeFeed; }
@@ -95,6 +112,8 @@ public:
 private:
     static constexpr std::size_t blockSize = 128;
     void renderBlock (float*, std::size_t) noexcept;
+    void keepTime() noexcept;
+    void sendSong();
     void tellTape (std::size_t hand, float loud, int note, VoiceKind) noexcept;
 
     struct Hand { std::atomic<float> pitch { 60.0f }, bright { 0.5f }, loud { 0.0f }; std::atomic<int> note { 60 }; };
@@ -104,7 +123,15 @@ private:
     std::atomic<int> manner { (int) Manner::mixed };
     std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
     std::atomic<bool> minor { false };
-    std::atomic<std::uint32_t> chords { 0 };
+    std::atomic<double> bpm { 92.0 };
+    // The message thread's copy, and the way to the audio thread.
+    Song song, projectSong;
+    std::string chordText;
+    bool following = false;
+    Latest<Song> songFeed;
+    struct Clock { bool runs = false; double beat = 0.0, at = 0.0; };
+    Latest<Clock> clockFeed;
+    std::atomic<int> shownChord { -1 };
     std::atomic<float> mood { 0.5f };
     GuestLink guest;
     TapeFeed tapeFeed;
@@ -117,6 +144,8 @@ private:
     std::atomic<float> shownLoudness { 0.0f };
 
     // Audio thread.
+    Clock projectClock;
+    Song newSong;
     double sampleRate = 48000.0, seconds = 0.0, untilStep = 0.0;
     float gate = 0.0f, loudness = 0.0f;
     bool waitForStart = false;

@@ -284,11 +284,11 @@ namespace
     }
 }
 
-Json toolsFor (const ToolRegistry& registry)
+Json toolsFor (const ToolRegistry& registry, bool leadsThePlayers)
 {
     Json all = Json::array();
     for (const auto* s : registry.list())
-        if (isOffered (*s))
+        if (isOffered (*s) && (leadsThePlayers || s->name != studioTool.front()))
             all.push_back ({ { "name", s->name }, { "description", s->description }, { "arguments", s->inputSchema() } });
     return all;
 }
@@ -485,7 +485,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
                            const Json& notes, const Json& tools, const std::string& to) const
 {
     auto line = lineFor (token, said, project, selectedTrack);
-    for (const char* key : { "midi_clips", "audio_clips", "chords", "playhead_beat" })
+    for (const char* key : { "midi_clips", "audio_clips", "chords", "playhead_beat", "studio" })
         if (project.is_object() && project.contains (key)) line["project"][key] = project.at (key);
     if (! notes.is_null()) line["project"]["notes"] = notes;
     // What was written two answers ago is in the project now; only the last one is needed note by note.

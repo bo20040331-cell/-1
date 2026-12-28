@@ -50,26 +50,26 @@ public:
     /** Something was said in the room (agent::StudioRoom). */
     void addMessage (const juce::String& from, const juce::String& text, bool byUser);
     juce::String getConversation() const        { return conversation.getText(); }
-    juce::TextEditor& getSayBox() noexcept      { return sayBox; }
-    /** Shown in the empty line: an answer is on its way, and whether words leave this computer. */
-    void setAnswering (bool isThinking, bool online);
+    /** The AI players that listen now, for the line that says who plays what. */
+    void setListening (const juce::String& names) { listening = names; }
+    juce::String getBandLine() const            { return tempo.getText(); }
     /** How much of Aurora is here: its planet is bright or dim. */
     void setPresence (AuroraPresence);
 
     std::function<void()> onClose, onCamera;
+    /** Plays the project, or stops it, while the studio is open. */
+    std::function<void()> onPlayProject;
+    void setProjectPlays (bool plays) noexcept  { projectPlays = plays; }
     /** A planet was clicked: talk to it. Empty: Aurora, the big one. */
     std::function<void (const juce::String& id)> onPlanet;
     /** The planet the user is talking to gets a ring, and glows while it speaks. */
     void setTalkingTo (const juce::String& id, bool talking, bool speaks = false);
-    /** The user says something to everybody; returns whether it was said. */
-    std::function<bool (const juce::String&)> onSay;
 
     juce::String getCaption() const             { return caption.getText(); }
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
     ParticleOrb& getOrb() noexcept              { return orb; }
     juce::Button& getCloseButton() noexcept     { return closeButton; }
     juce::Button& getBandButton() noexcept      { return bandButton; }
-    juce::Button& getGuestButton() noexcept     { return guestButton; }
     juce::Button& getRecordButton() noexcept    { return recordButton; }
     juce::Button& getKeepButton() noexcept      { return keepButton; }
 
@@ -132,8 +132,10 @@ private:
     AuroraPresence presence = AuroraPresence::away;
     bool reducedMotion = false;
     juce::TextButton recordButton, keepButton;
-    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, guestButton, cameraButton, midiButton, closeButton;
-    juce::TextEditor conversation, sayBox;
+    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
+    juce::TextEditor conversation;
+    juce::String listening;
+    bool projectPlays = false;
     /** The id of the small planet at a place; empty: none. */
     juce::String planetAt (juce::Point<float>) const;
     juce::String pressed, talkingTo;                    ///< ids; talkingTo is "aurora" for the big planet

@@ -10,6 +10,7 @@
  #include "HandCamera.h"
 #endif
 
+#include "aurora/theory/SongChords.h"
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/PartWork.h"
 #include "aurora/agent/CloudModel.h"
@@ -540,7 +541,13 @@ private:
     bool answerIsOpen = false;                    ///< the last words or press have not been answered on the screen yet
     bool standInAnswered = false;                 ///< not one of AURORA's own written lines: the conversation says so
     juce::String aloud;                           ///< what to read, where it is not what the screen says
-    void answerTheRoom (const juce::String& text);   ///< said to everybody in the studio: Aurora always answers
+    bool tellTheRoom (const juce::String& text);
+    bool conduct (const juce::String& text);
+    juce::String describeBand() const;
+    std::pair<juce::StringArray, juce::StringArray> getAiPlayers() const;
+    void updateJam();
+    static std::string keyName (jam::Key);
+    mutable std::vector<theory::SongChord> projectChords;   ///< as the timeline shows them
     juce::String saidEarly;                        ///< the first sentence of an answer that is still being written
     juce::String whoIsSilent;                      ///< the last line about those who cannot answer
     void passOnAnswer();                          ///< once it is there: into the studio's conversation, and aloud

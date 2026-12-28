@@ -93,7 +93,7 @@ class Check:
         """Types in the studio, as the user."""
         clip = subprocess.Popen(["xclip", "-selection", "clipboard", "-i"], stdin=subprocess.PIPE, env=self.env)
         clip.stdin.write(words.encode()); clip.stdin.close(); time.sleep(0.4)
-        self.click(780, 812); self.x("key", "ctrl+v"); time.sleep(0.4); self.x("key", "Return"); time.sleep(0.5)
+        self.click(1180, 762); self.x("key", "ctrl+v"); time.sleep(0.4); self.x("key", "Return"); time.sleep(0.5)
 
     def shot(self, name):
         if self.a.pictures:
@@ -195,7 +195,7 @@ class Check:
     def open_studio(self):
         time.sleep(1); self.shot("1-start")
         self.click(236, 136); time.sleep(1.5); self.shot("2-chords")   # "back to the project"
-        self.click(191, 102); time.sleep(1.5); self.click(855, 805); time.sleep(2); self.shot("3-studio")
+        self.click(191, 102); time.sleep(1.5); self.click(855, 805); time.sleep(2); self.click(800, 420); time.sleep(1); self.shot("3-studio")   # the big planet: talk to everybody
 
     def calls(self, words, expected):
         self.say(words)

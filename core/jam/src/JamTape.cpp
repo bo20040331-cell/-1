@@ -97,7 +97,7 @@ Take JamTape::make (double from, double to) const
         if (e.step >= 0 && e.bpm > 0.0 && e.time >= from && take.bpm <= 0.0)
         {
             take.bpm = e.bpm;
-            beatAt = e.time - (e.step % 16) * 15.0 / e.bpm;
+            beatAt = e.time - e.intoBar;
         }
         switch (e.kind)
         {

@@ -20,6 +20,7 @@
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/AutomationCommands.h"
 #include "aurora/engine/EffectCommands.h"
+#include "aurora/jam/Conductor.h"
 #include "aurora/jam/StudioSound.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
@@ -217,6 +218,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     view.getLightView().onClose = [this] { view.showLightView (false); commandManager.commandStatusChanged(); };
     view.getWorkspaces().onJam = [this] { commandManager.invokeDirectly (lightInstrument, false); };
     view.getLightView().onTake = [this] (const jam::Take& take) { return keepTake (take).wasOk(); };
+    view.getLightView().onPlayProject = [this] { togglePlayPause(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
     home.onAgent = [this] (const juce::String& id) { talkTo (id, false); };   // its settings are in AI Studio
     home.getOrb().onClick = [this]
@@ -407,17 +409,6 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         if (! m.byUser && mcpServer->getRoom().getRemaining() == 0)
             view.showStatusMessage (juce::String::fromUTF8 ("AI 们聊很多了，先停一下：你说一句，他们就能继续"));
     };
-    view.getLightView().onSay = [this] (const juce::String& text) 
-    {
-        if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
-            return false;
-        if (agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
-            (void) mcpServer->getRoom().sayAsAi ("Aurora", agent::SmallTalk::answer (agent::TalkKind::distress));
-        if (band != nullptr)
-            band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
-        answerTheRoom (text);
-        return true;
-    };
     mcpSocket = std::make_unique<agent::McpSocketServer> (*mcpServer, [] (std::function<void()> f)
     {
         juce::MessageManager::callAsync (std::move (f));
@@ -445,11 +436,17 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         view.getWorkspaces().getAIStudio().getSky().onCreate = [this] { (void) createPlanet(); };
         panel.onPreview = [this] (const juce::String& text)
         {
-            view.getLightView().addMessage ({}, text, true);
+            // In the studio the big planet leads everybody: they all hear what is said to it.
+            // Except when it is not about music at all: that goes to nobody.
+            const bool toAll = view.getLightView().isOpen() && talkingTo.isEmpty()
+                            && agent::SmallTalk::classify (text.toStdString()) != agent::TalkKind::distress;
+            if (! (toAll && tellTheRoom (text)))
+                view.getLightView().addMessage ({}, text, true);
             aloud = {};
             standInAnswered = false;
             answerIsOpen = true;
-            (void) previewAiRequest (text);
+            if (! conduct (text))
+                (void) previewAiRequest (text);
         };
         panel.onApply = [this] { answerIsOpen = true; (void) applyAiChange(); };
         panel.onCancel = [this] { cancelAiChange(); };
@@ -633,7 +630,8 @@ TimelineContent AppController::makeTimelineContent() const
     }
 
     const auto& s = document.getSettings();
-    for (const auto& c : agent::findProjectChords (session, s).chords)
+    projectChords = agent::findProjectChords (session, s).chords;
+    for (const auto& c : projectChords)
         content.chords.push_back ({ session.beatsToSeconds (c.startBeat), session.beatsToSeconds (c.endBeat), juce::String (c.name) });
     content.tempoBpm = s.tempoBpm;
     content.beatsPerBar = s.timeSignature.numerator;
@@ -1608,8 +1606,8 @@ void AppController::registerBodyTools()
              }
              if (action == "play")
              {
-                 view.showLightView (false);
-                 view.showHomeScreen (false);
+                 if (! view.getLightView().isOpen())   // there the players join in with it
+                     view.showHomeScreen (false);
                  if (! session.isPlaying())
                      togglePlayPause();
              }
@@ -1624,7 +1622,9 @@ void AppController::registerBodyTools()
         { "key", Type::string, "Tonic: C, C#, D, ... B", false, std::nullopt, std::nullopt, { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" } },
         { "minor", Type::boolean, "Minor instead of major", false, std::nullopt, std::nullopt, {} },
         { "energy", Type::integer, "How hard the players play, 0-100; 50 = their own way", false, 0.0, 100.0, {} },
-        { "chords", Type::string, "One degree 1-7 per bar, up to 8, round and round, e.g. \"1 5 6 4\"; \"listen\" = they follow the user", false, std::nullopt, std::nullopt, {} } };
+        { "style", Type::string, "How all of them play. own = freely, by what the user plays; a style brings its own chords (blues: twelve bars of seventh chords) unless you name some", false, std::nullopt, std::nullopt,
+          { "own", "blues", "jazz", "rock", "funk", "bossa", "lofi", "house", "ballad" } },
+        { "chords", Type::string, "One chord per bar, up to 32, round and round: names (\"C7 F7 G7\") or degrees (\"1 5 6 4\"); \"listen\" = the style's own, or they follow the user", false, std::nullopt, std::nullopt, {} } };
     constexpr std::array<const char*, jam::numPlayers> playerNames { "drums", "bass", "piano", "strings" };
     for (const auto* n : playerNames)
         light.push_back ({ n, Type::boolean, "This player plays (true) or rests (false)", false, std::nullopt, std::nullopt, {} });
@@ -1633,28 +1633,17 @@ void AppController::registerBodyTools()
          std::move (light), [this, playerNames] (const agent::Json& args, std::string& result)
          {
              auto& instrument = view.getLightInstrument();
-             std::uint32_t chords = 0;
              if (args.contains ("chords") && args.at ("chords").get<std::string>() != "listen")
              {
-                 int bar = 0;
-                 for (const auto c : args.at ("chords").get<std::string>())
-                 {
-                     if (c == ' ' || c == ',' || c == '-')
-                         continue;
-                     if (c < '1' || c > '7' || bar == 8)
-                         return core::Result::fail ("chords takes one to eight degrees from 1 to 7, or \"listen\"");
-                     chords |= (std::uint32_t) (c - '0') << (4 * bar++);
-                 }
-                 if (bar == 0)
-                     return core::Result::fail ("chords is empty");
+                 auto test = instrument.getSong();   // nothing changes when they cannot be read
+                 if (const auto why = jam::readChords (args.at ("chords").get<std::string>(), instrument.getKey(), test); ! why.empty())
+                     return core::Result::fail (why);
              }
              if (args.contains ("open") || args.contains ("band"))
              {
                  const bool open = args.value ("open", true);
                  if (open && session.isRecording())
                      return core::Result::fail ("Recording: not now");
-                 if (open && session.isPlaying())
-                     togglePlayPause();
                  view.showLightView (open);
              }
              if (args.contains ("key") || args.contains ("minor"))
@@ -1668,8 +1657,11 @@ void AppController::registerBodyTools()
                  key.minor = args.value ("minor", key.minor);
                  instrument.setKey (key);
              }
+             if (args.contains ("style"))
+                 instrument.setStyle (jam::parseStyle (args.at ("style").get<std::string>()).value_or (jam::Style::own));
              if (args.contains ("chords"))
-                 instrument.setChords (chords);
+                 if (const auto text = args.at ("chords").get<std::string>(); true)
+                     (void) instrument.setChords (text == "listen" ? std::string() : text);
              if (args.contains ("manner"))
              {
                  const auto m = args.at ("manner").get<std::string>();
@@ -1684,7 +1676,7 @@ void AppController::registerBodyTools()
                  args.at ("band").get<std::string>() == "start" ? instrument.startBand() : instrument.stopBand();
              view.getLightView().settingsChanged();
              commandManager.commandStatusChanged();
-             result = "The light instrument is " + std::string (instrument.isOpen() ? "open" : "closed");
+             result = "The light instrument is " + std::string (instrument.isOpen() ? "open" : "closed") + ". " + describeBand().toStdString();
              return core::Result::ok();
          });
 
@@ -1699,13 +1691,16 @@ void AppController::registerBodyTools()
     {
         auto& instrument = view.getLightInstrument();
         const auto shown = instrument.getShown();
-        const juce::StringArray names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
-                   { "now_beat", shown.step / 4.0 }, { "phrases", agent::Json::array() } };
+                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() } };
         while (const auto p = instrument.getGuest().takeYours())
+        {
             answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "ended_at_beat", p->endStep / 4.0 },
-                                           { "bpm", p->bpm }, { "key", names[p->key.tonic].toStdString() + (p->key.minor ? " minor" : " major") },
-                                           { "chord_degree", p->degree } });
+                                           { "bpm", p->bpm }, { "key", keyName (p->key) },
+                                           { "chord_degree", p->degree }, { "style", jam::styleId (p->style) } });
+            if (p->chord)
+                answer["phrases"].back()["chord"] = jam::chordName (*p->chord);
+        }
         return core::Result::ok();
     };
     if (aiTools.add (std::move (hear)).failed())
@@ -1880,47 +1875,144 @@ void AppController::talkTo (const juce::String& planetId, bool byVoice)
         view.getAssistantPopup().onMicrophone();
 }
 
-/** Said to everybody: Aurora always answers. Other AIs that listen answer by themselves;
-    who cannot is said once, so that nobody waits for him. */
-void AppController::answerTheRoom (const juce::String& text)
+/** "A minor", as the players and the brains read it. */
+std::string AppController::keyName (jam::Key key)
 {
-    juce::StringArray players, deaf;
-    for (const auto& [client, activity] : mcpServer->getActivities())
-        if (const auto name = juce::String::fromUTF8 (agent::McpServer::displayName (client).c_str()); band != nullptr && band->isPlayer (client))
-            players.addIfNotAlreadyThere (name);
-        else if (! activity.listening)
-            deaf.addIfNotAlreadyThere (name);
-    const auto comma = juce::String::fromUTF8 ("、");
-    juce::StringArray lines;
-    if (! players.isEmpty())
-        lines.add (players.joinIntoString (comma) + juce::String::fromUTF8 (" 只会弹，不会聊天"));
-    if (! deaf.isEmpty())
-        lines.add (deaf.joinIntoString (comma) + juce::String::fromUTF8 (" 连着，但现在没在听"));
-    if (const auto who = lines.joinIntoString (juce::String::fromUTF8 ("；")); who != std::exchange (whoIsSilent, who) && who.isNotEmpty())
-        view.getLightView().addMessage ("AURORA", who, false);
+    constexpr std::array names { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    return std::string (names[(std::size_t) key.tonic]) + (key.minor ? " minor" : " major");
+}
 
-    if (agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
-        return;   // answered already, by AURORA itself
-    if (mcpAnswer)   // another AI's proposal waits for a press: talking must not throw it away
-        return view.getLightView().addMessage ("Aurora", juce::String::fromUTF8 ("先决定画面上那个改动要不要，我再回你。"), false);
-    if (talkingTo.isNotEmpty())
+/** The other AIs hear it too and may answer by themselves; who cannot is said once,
+    so that nobody waits for him. @return whether it is in the conversation now */
+bool AppController::tellTheRoom (const juce::String& text)
+{
+    if (! mcpServer->getRoom().sayAsUser (text.toStdString()))
+        return false;
+    if (band != nullptr)
+        band->userSaid (text.toStdString());   // the user's own words only; AIs cannot call programs
+
+    juce::StringArray deaf;
+    for (const auto& [client, activity] : mcpServer->getActivities())
+        if (! activity.listening && ! (band != nullptr && band->isPlayer (client)))
+            deaf.addIfNotAlreadyThere (juce::String::fromUTF8 (agent::McpServer::displayName (client).c_str()));
+    const auto who = deaf.isEmpty() ? juce::String() : deaf.joinIntoString (juce::String::fromUTF8 ("、")) + juce::String::fromUTF8 (" 连着，但现在没在听");
+    if (who != std::exchange (whoIsSilent, who) && who.isNotEmpty())
+        view.getLightView().addMessage ("AURORA", who, false);
+    return true;
+}
+
+/** The AI players that ask for what is played here, and those that are connected but do not. */
+std::pair<juce::StringArray, juce::StringArray> AppController::getAiPlayers() const
+{
+    std::pair<juce::StringArray, juce::StringArray> all;
+    for (const auto& [client, activity] : mcpServer->getActivities())
+        if (band != nullptr && band->isPlayer (client))
+            (activity.tool.ends_with ("_light_instrument") && activity.secondsAgo < 10.0 ? all.first : all.second)
+                .addIfNotAlreadyThere (juce::String::fromUTF8 (agent::McpServer::displayName (client).c_str()));
+    return all;
+}
+
+/** Who follows, and who does not: from what is so, not from what was asked. */
+juce::String AppController::describeBand() const
+{
+    const auto zh = [] (const char* text) { return juce::String::fromUTF8 (text); };
+    const auto comma = zh ("、");
+    const auto& instrument = view.getLightInstrument();
+    juce::StringArray playing, lines;
+    constexpr std::array<const char*, jam::numPlayers> names { "鼓", "贝斯", "钢琴", "弦乐" };
+    for (std::size_t i = 0; i < jam::numPlayers; ++i)
+        if (instrument.getPlayer ((jam::Player) i))
+            playing.add (zh (names[i]));
+    const auto chords = juce::String (jam::chordsInWords (instrument.getSong()));
+    lines.add (zh ("伴奏（") + playing.joinIntoString (comma) + zh ("）：") + zh (jam::styleName (instrument.getStyle()))
+               + (chords.isEmpty() ? zh ("，和弦跟着你弹的走") : zh ("，和弦 ") + chords) + zh ("，每分钟 ") + juce::String (juce::roundToInt (instrument.getBpm())) + zh (" 拍"));
+    const auto [here, deaf] = getAiPlayers();
+    if (instrument.getGuest().isInvited())
     {
-        cancelAiChange();
-        talkingTo = {};
-        view.getAssistantPopup().startOver();
-        showWhoAnswers();
+        if (! here.isEmpty())
+            lines.add (here.joinIntoString (comma) + zh ("：进来了，调、和弦和速度会跟，曲风他自己不会换"));
+        if (! deaf.isEmpty())
+            lines.add (deaf.joinIntoString (comma) + zh ("：连着，但他的程式还没来听，这次跟不上"));
+        if (here.isEmpty() && deaf.isEmpty())
+            lines.add (zh ("AI 乐手：一个都没连上"));
     }
-    aloud = {};
-    standInAnswered = false;
-    answerIsOpen = true;
-    view.getAssistantPopup().setAsked (text);
-    (void) previewAiRequest (text);
+    else if (! (here.isEmpty() && deaf.isEmpty()))
+        lines.add ((here.isEmpty() ? deaf : here).joinIntoString (comma) + zh ("：没请进来，说「请乐手进来」就会来"));
+    return lines.joinIntoString ("\n");
+}
+
+/** The user's plain orders to the players are done at once, by AURORA itself. It is
+    also the only way to let an AI player in: the user's own words, never an AI's.
+    @return true when that was all; otherwise the brain gets the words too */
+bool AppController::conduct (const juce::String& text)
+{
+    auto& light = view.getLightView();
+    auto& instrument = view.getLightInstrument();
+    const auto order = jam::orderIn (text.toStdString());
+    if (talkingTo.isNotEmpty())
+        return false;   // a small planet is one player: he does not lead the others
+    if (order.empty() || (! light.isOpen() && ! order.guests && ! order.band) || agent::SmallTalk::classify (text.toStdString()) == agent::TalkKind::distress)
+        return false;
+    if (session.isRecording())
+        return false;
+
+    if (! light.isOpen() && (order.guests.value_or (false) || order.band.value_or (false)))
+    {
+        view.showLightView (true);
+        commandManager.commandStatusChanged();
+    }
+    if (order.style)
+        instrument.setStyle (*order.style);
+    if (order.band)
+        *order.band ? instrument.startBand() : instrument.stopBand();
+    else if (order.style && order.isWhole && ! instrument.getShown().playing)
+        instrument.startBand();   // asked for a style: he wants to hear it
+    if (order.guests)
+        light.inviteGuest (*order.guests);
+    light.settingsChanged();
+    if (! order.isWhole)
+        return false;
+    // The band and the players need a moment; the answer says what is really so then.
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    const bool ends = order.band == false || order.guests == false;
+    panel.showAnswer (text, ends && ! order.style ? juce::String::fromUTF8 (order.band == false && order.guests == false ? "好，大家都停了。" : order.band == false ? "好，伴奏停了。" : "好，AI 乐手离开了，听不到你弹的了。")
+                                                  : juce::String::fromUTF8 ("好，大家听好：\n") + describeBand());
+    aloud = juce::String::fromUTF8 (ends ? "好，停了。" : "好，大家一起换了。");
+    return true;
+}
+
+/** The players share the project's tempo, and while it plays also its bars and chords. */
+void AppController::updateJam()
+{
+    auto& light = view.getLightView();
+    auto& instrument = view.getLightInstrument();
+    const auto& s = document.getSettings();
+    instrument.setBpm (s.tempoBpm);
+    if (! light.isOpen())
+        return instrument.stopFollowing();
+    light.setProjectPlays (session.isPlaying());
+    light.setListening (getAiPlayers().first.joinIntoString (juce::String::fromUTF8 ("、")));
+    if (! session.isPlaying() || s.timeSignature.numerator != 4 || s.timeSignature.denominator != 4)
+        return instrument.stopFollowing();
+
+    const auto beat = session.secondsToBeats (session.getPositionSeconds());
+    jam::Song chords;
+    chords.goesRound = false;
+    chords.firstBar = (int) (beat / 4.0) / 32 * 32;   // a window that moves on before it ends
+    for (const auto& c : projectChords)
+        for (int bar = std::max (chords.firstBar, (int) std::floor (c.startBeat / 4.0 + 0.5)); bar * 4.0 + 1.0 < c.endBeat && bar < chords.firstBar + (int) jam::Song::maxBars; ++bar)
+        {
+            auto& place = chords.bars[(std::size_t) (bar - chords.firstBar)];
+            if (! place)
+                place = jam::ChordOf { c.root, (jam::ChordOf::Kind) (int) c.quality };
+            chords.count = std::max (chords.count, (std::size_t) (bar - chords.firstBar) + 1);
+        }
+    instrument.follow (beat, chords);
 }
 
 void AppController::passOnAnswer()
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
-    view.getLightView().setAnswering (answerIsOpen && panel.isThinking(), isStandingIn() && answering().getSetup().online);
     if (! answerIsOpen || panel.isThinking())
         return;
     answerIsOpen = false;
@@ -2005,7 +2097,13 @@ void AppController::askBrain (const juce::String& request)
             agent::Json notes;
             if (aiAgent->read ("get_notes", { { "from_beat", 0.0 }, { "to_beat", 1000000.0 } }, notes).failed())
                 notes = nullptr;
-            line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools), getTalkingName().toStdString());
+            // The big planet leads the players; a small one is one player and cannot.
+            const bool leads = talkingTo.isEmpty();
+            if (project.is_object())
+                project["studio"] = { { "you_lead", leads }, { "open", view.getLightView().isOpen() },
+                                      { "accompaniment_plays", view.getLightInstrument().getShown().playing },
+                                      { "key", keyName (view.getLightInstrument().getKey()) }, { "players", describeBand().toStdString() } };
+            line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools, leads), getTalkingName().toStdString());
         }
         else
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
@@ -2102,6 +2200,17 @@ core::Result AppController::hearBrain (const std::string& answerLine, const juce
     showAiPreview ({}, plain);
     if (sentence.isNotEmpty())
         aloud = sentence + juce::String::fromUTF8 (" 要的话说，好。");
+    // Leading the players changes nothing in the project: no need to ask.
+    if (reply.plan.steps.size() == 1 && reply.plan.steps.front().tool == "light_instrument")
+    {
+        const auto r = applyAiChange();
+        if (r.wasOk())
+        {
+            panel.showAnswer (request, (sentence.isEmpty() ? juce::String::fromUTF8 ("好。") : sentence) + "\n" + describeBand());
+            aloud = sentence;
+        }
+        return r;
+    }
     if (aiActsUnasked && isStandingIn() && agent::mayRunUnasked (aiPending.getPlan(), aiTools))   // the user's switch: the same path as Apply
         return applyAiChange();
     return core::Result::ok();
@@ -3860,6 +3969,7 @@ void AppController::restoreHomeSettings()
 void AppController::timerCallback()
 {
     passOnAnswer();
+    updateJam();
     updateBody();
     updateDrummerStrip();
     updateTransport();
