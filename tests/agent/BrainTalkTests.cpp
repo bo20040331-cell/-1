@@ -227,6 +227,7 @@ namespace
             REQUIRE (r.add (std::move (t)).wasOk());
         };
         add ("write_midi_clip", true, false);
+        add ("silence_range", true, false);
         add ("import_audio", true, false);
         add ("get_notes", false, false);
         add ("save_project", false, true);
@@ -267,7 +268,7 @@ TEST_CASE ("Brain: several steps at once, said in plain words", "[agent][brain]"
     CHECK (r.text == "好，来一段。");
     REQUIRE (r.plan.steps.size() == 3);
     CHECK (r.plan.steps[0].explanation == "加一轨乐器");
-    CHECK (r.plan.steps[2].explanation == "第 5 轨「钢琴」，从第 5 拍开始写 4 拍，3 个音（C4 E4 G4）");
+    CHECK (r.plan.steps[2].explanation == "第 5 轨「钢琴」，从第 5 拍开始写 4 拍（第 2 小节），3 个音（C4 E4 G4）");
 
     // The last answer goes along note by note, older ones only as a sentence.
     const auto sent = [&c] { return Json::parse (c.talk.request ("t", "x", c.p, 0, Json::array(), Json::array(), "Magenta")); };
@@ -295,6 +296,26 @@ TEST_CASE ("Brain: a plan cannot do what was not asked for or not offered", "[ag
     CHECK (kind ("我昨天删掉了钢琴", Json::array ({ step ("delete_track", { { "track", 1 } }) })) == Kind::say);
     CHECK (kind ("加鼓", Json::array()) == Kind::say);
     CHECK (kind ("加鼓", { "text", 3, Json() }) == Kind::say);
+}
+
+TEST_CASE ("Brain: sections, gaps and stops are said in bars", "[agent][brain]")
+{
+    Chat c;
+    c.t = fullTools();
+    const auto drums = [] (int start, int length) { return step ("write_midi_clip", { { "track", 1 }, { "start_beat", start }, { "length_beats", length }, { "repeat_beats", 4 }, { "notes", "36:0:1 38:1:1" } }); };
+    const auto r = c.said ("这边打四小节，停两小节，再打八小节", plan (Json::array ({ drums (0, 16), drums (24, 32) })));
+    REQUIRE (r.plan.steps.size() == 2);
+    CHECK (r.plan.steps[0].explanation.find ("16 拍（第 1–4 小节），每 4 拍重复，一次 2 个音") != std::string::npos);
+    CHECK (r.plan.steps[1].explanation.find ("从第 25 拍开始写 32 拍（第 7–14 小节）") != std::string::npos);
+
+    const auto silence = Json::array ({ step ("silence_range", { { "from_beat", 16 }, { "to_beat", 24 } }) });
+    const auto s = c.said ("第五小节这边停下来，停两小节", plan (silence));
+    REQUIRE (s.kind == Kind::change);
+    CHECK (s.plan.steps[0].explanation == "所有音轨，从第 17 拍起停 8 拍（第 5–6 小节），那里的音会拿掉");
+    CHECK (c.said ("加一段钢琴", plan (silence)).kind == Kind::say);
+
+    c.p["time_signature"] = "3/4";
+    CHECK (c.said ("第三小节停一下", plan (Json::array ({ step ("silence_range", { { "track", 1 }, { "from_beat", 6 }, { "to_beat", 9 } }) }))).plan.steps[0].explanation.find ("停 3 拍（第 3 小节）") != std::string::npos);
 }
 
 TEST_CASE ("Brain: yes and no by voice", "[agent][brain]")

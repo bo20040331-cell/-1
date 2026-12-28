@@ -172,7 +172,7 @@ AI 應用程式 ──stdin/stdout（MCP, JSON-RPC 一行一則）──▶ auro
 - 正在錄音等不能改的時候，直接回錯誤，不會讓 AI 一直等。
 - 對所有連進來的 AI 應用程式都有效，不只 Claude。
 
-這條路多了幾個工具：`write_midi_clip`（一次寫完一段，`notes` 是 `音高:開始:長度[:力度]`，以空格分開）、`split_clip`、`move_clip`、`delete_clip`、`transport`（播放、停止、移動播放線）、`light_instrument`（指揮光琴的四個樂手）、`write_down_feedback` 與 `get_feedback`（使用者對 AURORA 的意見，存在 `<使用者應用程式資料>/AURORA/Feedback.txt`，不上傳）。
+這條路多了幾個工具：`write_midi_clip`（一次寫完一段，`notes` 是 `音高:開始:長度[:力度]`，以空格分開；給 `repeat_beats` 就只寫一次花樣，自動重複到片段滿）、`silence_range`（讓一軌或全部的某一段停下來，前後不動，一次復原）、`split_clip`、`move_clip`、`delete_clip`、`transport`（播放、停止、移動播放線）、`light_instrument`（指揮光琴的四個樂手）、`write_down_feedback` 與 `get_feedback`（使用者對 AURORA 的意見，存在 `<使用者應用程式資料>/AURORA/Feedback.txt`，不上傳）。
 
 還沒有的：效果器、自動化、總線、修剪、量化、開始錄音；AI 也讀不到播放線、選取、音量與實際聲音。
 

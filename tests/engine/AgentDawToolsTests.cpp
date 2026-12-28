@@ -16,6 +16,7 @@
 #include "EngineTestUtils.h"
 
 #include <algorithm>
+#include <set>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -81,7 +82,7 @@ TEST_CASE ("DAW tools: every tool has a spec AI clients can use", "[engine][agen
 {
     Project p;
     const auto specs = p.tools.list();
-    CHECK (specs.size() == 31);
+    CHECK (specs.size() == 32);
 
     for (const auto* spec : specs)
     {
@@ -635,6 +636,75 @@ TEST_CASE ("DAW tools: a whole part is written in one undoable step", "[engine][
     CHECK_FALSE (apply ("delete_clip", { { "clip_id", id } }));
     REQUIRE (bus.undo().wasOk());
     CHECK (p.session.getMidiClips().size() == 2);
+}
+
+TEST_CASE ("DAW tools: patterns repeat, and a stretch can go silent and come back", "[engine][agent]")
+{
+    Project p;
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    REQUIRE (p.run ("add an instrument track").succeeded);
+    const auto apply = [&p] (const std::string& tool, const Json& args)
+    {
+        agent::PendingChange change;
+        const auto prepared = p.agent.prepare (p.plan (tool, args), change);
+        INFO (prepared.getError());
+        return prepared.wasOk() && p.agent.approve (std::move (change)).succeeded;
+    };
+    /** Start beats heard on a track, as the player would count them. */
+    const auto heard = [&p] (int track)
+    {
+        std::vector<double> beats;
+        for (const auto& c : p.session.getMidiClips())
+            for (const auto& n : c.notes)
+                if (c.trackIndex + 1 == track && n.startBeat >= c.contentStartBeat - 1.0e-6 && n.startBeat < c.contentEndBeat - 1.0e-6)
+                    beats.push_back (std::round ((c.startBeat + n.startBeat - c.contentStartBeat) * 1000.0) / 1000.0);
+        std::sort (beats.begin(), beats.end());
+        return beats;
+    };
+
+    // Four notes written once fill ten beats: two and a half times. The long note is cut where the pattern begins again.
+    REQUIRE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 4 }, { "length_beats", 10 }, { "repeat_beats", 4 }, { "notes", "36:0:1 38:1:1 36:2:1 38:3:9" } }));
+    CHECK (heard (1) == std::vector<double> { 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 });
+    for (const auto& n : p.session.getMidiClips()[0].notes) CHECK (n.lengthBeats == Approx (1.0));
+    CHECK_FALSE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 40 }, { "length_beats", 8 }, { "repeat_beats", 4 }, { "notes", "36:4:1" } }));
+    CHECK_FALSE (apply ("write_midi_clip", { { "track", 1 }, { "start_beat", 40 }, { "length_beats", 1000000 }, { "repeat_beats", 1 }, { "notes", "36:0:1" } }));
+    CHECK (p.session.getMidiClips().size() == 1);
+
+    // Only the drums stop for two beats and come back; the other track goes on.
+    REQUIRE (apply ("write_midi_clip", { { "track", 2 }, { "start_beat", 0 }, { "length_beats", 16 }, { "repeat_beats", 4 }, { "notes", "60:0:4" } }));
+    REQUIRE (apply ("silence_range", { { "track", 1 }, { "from_beat", 7 }, { "to_beat", 9 } }));
+    CHECK (heard (1) == std::vector<double> { 4, 5, 6, 9, 10, 11, 12, 13 });
+    CHECK (heard (2) == std::vector<double> { 0, 4, 8, 12 });
+    const auto ids = [&p] { std::set<engine::ClipId> all; for (const auto& c : p.session.getMidiClips()) all.insert (c.clipId); return all; };
+    const auto afterFirst = ids();
+
+    // One undo step, and redo gives the same clips again.
+    auto& bus = p.document.getCommandBus();
+    REQUIRE (bus.undo().wasOk());
+    CHECK (heard (1).size() == 10);
+    CHECK (p.session.getMidiClips().size() == 2);
+    REQUIRE (bus.redo().wasOk());
+    CHECK (heard (1).size() == 8);
+    CHECK (ids() == afterFirst);
+
+    // Everybody stops, also across several clips and clip ends; a clip inside goes away whole.
+    REQUIRE (apply ("silence_range", { { "from_beat", 8 }, { "to_beat", 200 } }));
+    CHECK (heard (1) == std::vector<double> { 4, 5, 6 });
+    CHECK (heard (2) == std::vector<double> { 0, 4 });
+    for (int i = 0; i < 2; ++i)
+    {
+        REQUIRE (bus.undo().wasOk());
+        CHECK (ids() == afterFirst);
+        CHECK (heard (2).size() == 4);
+        REQUIRE (bus.redo().wasOk());
+        CHECK (heard (1).size() == 3);
+    }
+
+    // Nothing there, or the wrong way round: nothing changes.
+    CHECK_FALSE (apply ("silence_range", { { "from_beat", 100 }, { "to_beat", 104 } }));
+    CHECK_FALSE (apply ("silence_range", { { "from_beat", 6 }, { "to_beat", 4 } }));
+    CHECK_FALSE (apply ("silence_range", { { "track", 9 }, { "from_beat", 0 }, { "to_beat", 4 } }));
+    CHECK (heard (1).size() == 3);
 }
 
 TEST_CASE ("DAW tools: only undoable and harmless steps may run unasked", "[engine][agent]")

@@ -68,7 +68,7 @@ Json toolsFor (const ToolRegistry&);
 
 /** What one step does, in the user's language, from the very values that run.
     `trackNames` is brought up to date, so that later steps name the right track. */
-std::string inWords (const PlanStep&, std::vector<std::string>& trackNames);
+std::string inWords (const PlanStep&, std::vector<std::string>& trackNames, double beatsPerBar = 4.0);
 
 /** One conversation: what was said, and what each answer was. */
 class Talk

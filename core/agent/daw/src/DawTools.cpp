@@ -100,6 +100,125 @@ namespace
         return notes.empty() ? Result::fail ("No notes given") : Result::ok();
     }
 
+    /** One pattern, played again and again until the clip is full. Notes that ring past the pattern or the clip are cut there. */
+    Result repeatNotes (std::vector<engine::MidiNoteInfo>& notes, double pattern, double length)
+    {
+        constexpr std::size_t maxNotes = 20000;
+        constexpr double tiny = 1.0e-6;
+        const auto once = std::move (notes);
+        notes.clear();
+        for (const auto& n : once)
+            if (n.startBeat >= pattern - tiny)
+                return Result::fail ("A note starts after the pattern of " + std::to_string (pattern) + " beats (repeat_beats)");
+        if (static_cast<double> (once.size()) * std::ceil (length / pattern) > static_cast<double> (maxNotes))
+            return Result::fail ("At most " + std::to_string (maxNotes) + " notes after repeating");
+        for (int round = 0; round * pattern < length - tiny; ++round)
+            for (auto n : once)
+            {
+                n.lengthBeats = std::min (n.lengthBeats, pattern - n.startBeat);
+                n.startBeat += round * pattern;
+                n.lengthBeats = std::min (n.lengthBeats, length - n.startBeat);
+                if (n.lengthBeats >= 0.001) notes.push_back (n);
+            }
+        return Result::ok();
+    }
+
+    /** Empties a stretch of time on one track or on all of them, as one step. Clips are cut at its edges, so what is outside stays as it was. */
+    class SilenceRangeCommand final : public commands::Command
+    {
+    public:
+        SilenceRangeCommand (engine::EditSession& s, std::optional<engine::TrackId> onlyTrack, double fromSeconds, double toSeconds)
+            : session (s), from (fromSeconds), to (toSeconds)
+        {
+            const auto take = [&] (const auto& clips)
+            {
+                for (const auto& c : clips)
+                    if ((! onlyTrack || c.trackId == *onlyTrack) && c.startSeconds < to - edge && c.startSeconds + c.lengthSeconds > from + edge)
+                        places.push_back ({ c.clipId, c.startSeconds, c.startSeconds + c.lengthSeconds });
+            };
+            take (s.getMidiClips());
+            take (s.getAudioClips());
+        }
+
+        std::string getName() const override         { return "silence_range"; }
+        std::string getDescription() const override  { return "Silence a Range"; }
+        Result validate() const override
+        {
+            if (session.isRecording())  return Result::fail ("Stop recording first");
+            if (places.empty())         return Result::fail ("Nothing plays there, so it is silent already");
+            for (const auto& p : places)
+                if (session.snapshotClip (p.id).isEmpty())
+                    return Result::fail ("The clip no longer exists");
+            return Result::ok();
+        }
+        Result apply() override
+        {
+            const bool again = ! before.empty();
+            if (! again)
+                for (const auto& p : places) before.push_back (session.snapshotClip (p.id));
+
+            const auto r = again ? putBack() : cut();
+            if (r.failed())
+            {
+                revert();
+                if (! again) { before.clear(); kept.clear(); }
+            }
+            return r;
+        }
+        void revert() override
+        {
+            for (const auto& k : kept)      session.removeClip (k.id);
+            for (const auto& b : before)    (void) session.restoreClip (b);
+        }
+
+    private:
+        struct Place { engine::ClipId id = 0; double start = 0.0, end = 0.0; };
+        struct Kept { engine::ClipId id = 0; engine::EditItemSnapshot after; };
+        static constexpr double edge = engine::EditSession::minClipSeconds;
+
+        Result cut()
+        {
+            for (const auto& p : places)
+            {
+                auto middle = p.id;
+                if (p.start < from - edge)
+                {
+                    engine::ClipId right = 0;
+                    if (auto r = session.splitClip (middle, from, right); r.failed()) return r;
+                    kept.push_back ({ middle, session.snapshotClip (middle) });
+                    middle = right;
+                }
+                if (p.end > to + edge)
+                {
+                    engine::ClipId right = 0;
+                    if (auto r = session.splitClip (middle, to, right); r.failed())
+                    {
+                        if (middle != p.id) session.removeClip (middle);
+                        return r;
+                    }
+                    kept.push_back ({ right, session.snapshotClip (right) });
+                }
+                if (! session.removeClip (middle)) return Result::fail ("Could not empty the clip");
+            }
+            return Result::ok();
+        }
+
+        /** Redo: the same clips, with the same IDs, as the first time. */
+        Result putBack()
+        {
+            for (const auto& p : places)    session.removeClip (p.id);
+            for (const auto& k : kept)
+                if (auto r = session.restoreClip (k.after); r.failed()) return r;
+            return Result::ok();
+        }
+
+        engine::EditSession& session;
+        double from, to;
+        std::vector<Place> places;
+        std::vector<engine::EditItemSnapshot> before;
+        std::vector<Kept> kept;
+    };
+
     /** A MIDI clip together with its notes: one step, so a whole part is one tool call. */
     class WriteMidiClipCommand final : public commands::Command
     {
@@ -952,6 +1071,8 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
                               { "length_beats", ParameterType::number, "Clip length in beats", true, 0.0625, 1000000.0, {} },
                               { "notes", ParameterType::string, "Notes separated by spaces, each pitch:start:length or pitch:start:length:velocity; "
                                                                 "start and length in beats from the clip's start, e.g. \"60:0:1 64:1:0.5:90\"", true, std::nullopt, std::nullopt, {} },
+                              { "repeat_beats", ParameterType::number, "Length of the pattern in beats: write the notes of one pattern only and it is repeated "
+                                                                       "until length_beats is full (default: no repeating)", false, 0.25, 1000000.0, {} },
                               { "name", ParameterType::string, "Clip name", false, std::nullopt, std::nullopt, {} } };
         t.spec.oneOf = trackOneOf;
         t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
@@ -960,8 +1081,36 @@ Result registerDawTools (ToolRegistry& registry, engine::EditSession& session, p
             if (auto r = resolveTrack (session, args, track); r.failed()) return r;
             std::vector<engine::MidiNoteInfo> notes;
             if (auto r = parseNotes (args.at ("notes").get<std::string>(), notes); r.failed()) return r;
+            if (args.contains ("repeat_beats") && ! args.at ("repeat_beats").is_null())
+                if (auto r = repeatNotes (notes, args.at ("repeat_beats").get<double>(), args.at ("length_beats").get<double>()); r.failed()) return r;
             command = std::make_unique<WriteMidiClipCommand> (session, track, args.at ("start_beat").get<double>(),
                                                               args.at ("length_beats").get<double>(), args.value ("name", std::string ("MIDI")), std::move (notes));
+            return Result::ok();
+        };
+        tools.push_back (std::move (t));
+    }
+
+    {
+        Tool t;
+        t.spec.name = "silence_range";
+        t.spec.description = "Make a stretch of the song silent: removes what plays between two project beats, on one track or, without a track, on all of them. "
+                             "Everything before and after stays where it is, so a part stops and comes back in.";
+        t.spec.parameters = { { "from_beat", ParameterType::number, "Project beat where the silence starts, 0 = the beginning", true, 0.0, 1000000.0, {} },
+                              { "to_beat", ParameterType::number, "Project beat where it plays again", true, 0.0, 1000000.0, {} },
+                              trackNumberParameter(), trackNameParameter() };
+        t.makeCommand = [&session] (const Json& args, std::unique_ptr<commands::Command>& command)
+        {
+            const auto from = args.at ("from_beat").get<double>(), to = args.at ("to_beat").get<double>();
+            if (! (to > from)) return Result::fail ("to_beat must be after from_beat");
+            const auto given = [&args] (const char* key) { return args.contains (key) && ! args.at (key).is_null(); };
+            std::optional<engine::TrackId> only;
+            if (given ("track") || given ("track_name"))
+            {
+                engine::TrackId track = 0;
+                if (auto r = resolveTrack (session, args, track); r.failed()) return r;
+                only = track;
+            }
+            command = std::make_unique<SilenceRangeCommand> (session, only, session.beatsToSeconds (from), session.beatsToSeconds (to));
             return Result::ok();
         };
         tools.push_back (std::move (t));
