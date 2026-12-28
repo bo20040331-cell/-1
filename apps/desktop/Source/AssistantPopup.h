@@ -33,6 +33,8 @@ public:
     juce::String getWho() const { return who; }
     /** Another conversation: nothing asked yet, nothing answered. */
     void startOver();
+    /** Asked somewhere else (the studio): shown above the answer like what is typed here. */
+    void setAsked (const juce::String& words);
     /** @param level 0..1, how loud the microphone is; `doing`: one line about what it does */
     void setVoice (bool possible, bool on, float level, const juce::String& doing);
     juce::Button& getMicrophoneButton() noexcept { return micButton; }

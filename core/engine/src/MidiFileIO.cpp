@@ -188,7 +188,7 @@ Result writeMidiFile (const EditSession& session, const juce::File& target, doub
             continue;
 
         const auto instrument = parseInstrumentPreset (track.instrumentPreset);
-        const auto channel = instrument == InstrumentPreset::drumKit ? 10 : 1;
+        const auto channel = instrument && isDrums (*instrument) ? 10 : 1;
 
         // At one tick, note-offs before note-ons: a note that ends where the
         // next one of the same pitch starts must not cut the new one.

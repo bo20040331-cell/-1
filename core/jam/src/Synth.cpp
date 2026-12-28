@@ -169,7 +169,7 @@ void SingingVoice::render (float* mono, std::size_t count, float rate) noexcept
 }
 
 //==============================================================================
-void PlayerSounds::play (const Sound& s, float rate) noexcept
+void PlayerSounds::play (const Sound& s, float rate, bool held) noexcept
 {
     if (! (s.level > 0.0f) || ! std::isfinite (s.level) || ! std::isfinite (s.seconds) || rate <= 0.0f)
         return;
@@ -191,7 +191,10 @@ void PlayerSounds::play (const Sound& s, float rate) noexcept
     n.kind = s.kind;
     n.hz = hertz ((float) std::clamp (s.pitch, 0, 127));
     n.level = std::min (s.level, 1.0f);
-    n.length = std::clamp (s.seconds, 0.02f, 12.0f);
+    n.shape = std::clamp (s.seconds, 0.02f, 12.0f);
+    n.length = held ? 600.0f : n.shape;
+    n.held = held;
+    n.pitch = s.pitch;
     seed = seed * 1664525u + 1013904223u;
     n.noise = seed | 1u;
     n.phases = { 0.0f, 0.37f };
@@ -242,7 +245,7 @@ float PlayerSounds::sample (Note& n, float rate) noexcept
             const auto end = n.length + 0.1f;
             const auto in = saw (n.phases[0], n.hz * dt) + (n.kind == K::soloBass ? 0.4f * std::sin (twoPi * 2.0f * n.phases[0]) : 0.0f);
             n.active = t < end;
-            return n.filter.next (in).low * attack (0.008f) * std::exp (-2.2f * t / n.length) * std::min (1.0f, (end - t) / 0.05f);
+            return n.filter.next (in).low * attack (0.008f) * std::exp (-2.2f * t / n.shape) * std::min (1.0f, (end - t) / 0.05f);
         }
         case K::piano:
         case K::soloPiano:
@@ -252,14 +255,14 @@ float PlayerSounds::sample (Note& n, float rate) noexcept
             n.phases[0] -= std::floor (n.phases[0]);
             const auto in = triangle (n.phases[0]) + 0.25f * std::sin (2.0f * twoPi * n.phases[0]) * std::exp (-t * 6.0f);
             n.active = t < end;
-            return n.filter.next (in).low * attack (0.005f) * std::exp (-3.0f * t / end) * std::min (1.0f, (end - t) / 0.08f);
+            return n.filter.next (in).low * attack (0.005f) * std::exp (-3.0f * t / (n.shape + 0.4f)) * std::min (1.0f, (end - t) / 0.08f);
         }
         case K::pad:
         {
             const auto end = n.length * 1.12f;
             const auto in = 0.5f * (saw (n.phases[0], n.hz * 1.0046f * dt) + saw (n.phases[1], n.hz * 0.9954f * dt));
             n.active = t < end;
-            return n.filter.next (in).low * std::min ({ 1.0f, t / (n.length * 0.3f), (end - t) / (n.length * 0.27f) });
+            return n.filter.next (in).low * std::min ({ 1.0f, t / (n.shape * 0.3f), (end - t) / (n.shape * 0.27f) });
         }
         case K::soloStrings:
         {
@@ -284,6 +287,19 @@ void PlayerSounds::render (float* mono, std::size_t count, float rate) noexcept
         }
 }
 
+void PlayerSounds::release (int pitch) noexcept
+{
+    for (auto& n : notes)
+        if (n.active && n.held && n.pitch == pitch)
+        {
+            n.held = false;
+            // The same end as a note whose length was known, without a jump.
+            n.length = n.kind == Sound::Kind::soloStrings ? n.age / 0.9f
+                     : n.kind == Sound::Kind::pad         ? (n.age + 0.27f * n.shape) / 1.12f
+                                                          : n.age;
+        }
+}
+
 void PlayerSounds::silence() noexcept
 {
     for (auto& n : notes)
@@ -298,7 +314,7 @@ std::size_t PlayerSounds::countSounding() const noexcept
 //==============================================================================
 void Echo::prepare (double rate)
 {
-    delay = (std::size_t) std::max (1.0, 0.31 * rate);
+    delay = (std::size_t) std::max (1.0, (double) seconds * rate);
     line.assign (delay, 0.0f);
     position = 0;
 }
@@ -310,11 +326,11 @@ void Echo::render (const float* in, float* out, std::size_t count) noexcept
     for (std::size_t i = 0; i < count; ++i)
     {
         const auto old = line[position];
-        auto next = in[i] + 0.34f * old;
+        auto next = in[i] + feedback * old;
         if (std::abs (next) < 1.0e-9f)
             next = 0.0f;
         line[position] = next;
-        out[i] += 0.24f * old;
+        out[i] += level * old;
         position = position + 1 == delay ? 0 : position + 1;
     }
 }

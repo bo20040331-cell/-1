@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "EngineHostImpl.h"
+#include "StudioInstrument.h"
 
 #include <tracktion_engine/tracktion_engine.h>
 
@@ -177,6 +178,7 @@ EngineHost::EngineHost (Options options)
     impl->engine = std::make_unique<tracktion::Engine> (options.applicationName,
                                                         std::make_unique<AuroraUIBehaviour>(),
                                                         std::make_unique<AuroraEngineBehaviour> (options.scanPluginsInSeparateProcess));
+    impl->engine->getPluginManager().createBuiltInType<StudioInstrument>();
     impl->engine->getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<OutputTap> (impl->history));
 }
 

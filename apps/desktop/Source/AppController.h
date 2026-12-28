@@ -540,6 +540,9 @@ private:
     bool answerIsOpen = false;                    ///< the last words or press have not been answered on the screen yet
     bool standInAnswered = false;                 ///< not one of AURORA's own written lines: the conversation says so
     juce::String aloud;                           ///< what to read, where it is not what the screen says
+    void answerTheRoom (const juce::String& text);   ///< said to everybody in the studio: Aurora always answers
+    juce::String saidEarly;                        ///< the first sentence of an answer that is still being written
+    juce::String whoIsSilent;                      ///< the last line about those who cannot answer
     void passOnAnswer();                          ///< once it is there: into the studio's conversation, and aloud
     bool playAfterApply = false;                  ///< the brain wants the user to hear the change
     double playFromBeat = 0.0;

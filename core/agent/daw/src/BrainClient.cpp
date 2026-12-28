@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/agent/BrainClient.h"
 
+#include "aurora/agent/ToolRegistry.h"
+
 #include <juce_core/juce_core.h>
 
 namespace aurora::agent::brain
@@ -8,7 +10,8 @@ namespace aurora::agent::brain
 
 using core::Result;
 
-Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<bool>* cancel, std::string& answerLine, std::size_t longestAnswer)
+Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<bool>* cancel, std::string& answerLine, std::size_t longestAnswer,
+            const std::function<void (const std::string&)>& early)
 {
     juce::StreamingSocket socket;
     if (! socket.connect ("127.0.0.1", port, 2000))
@@ -37,9 +40,16 @@ Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<
         if (n <= 0 || got.size() > longestAnswer)
             return Result::fail ("Aurora 的大脑断线了");
         got.append (buffer, static_cast<std::size_t> (n));
-        if (const auto end = got.find ('\n'); end != std::string::npos)
+        for (auto end = got.find ('\n'); end != std::string::npos; end = got.find ('\n'))
         {
             answerLine = got.substr (0, end);
+            if (early && answerLine.starts_with ("{\"saying\""))
+            {
+                got.erase (0, end + 1);
+                if (const auto j = Json::parse (answerLine, nullptr, false); j.is_object() && j.contains ("saying") && j.at ("saying").is_string())
+                    early (j.at ("saying").get<std::string>());
+                continue;
+            }
             return Result::ok();
         }
     }

@@ -5,6 +5,8 @@
 #include "aurora/commands/CommandBus.h"
 #include "aurora/engine/AudioClipCommands.h"
 #include "aurora/engine/EditSession.h"
+#include "aurora/engine/EffectCommands.h"
+#include "aurora/jam/StudioSound.h"
 #include "aurora/engine/MidiCommands.h"
 #include "aurora/engine/MidiFileIO.h"
 #include "aurora/engine/TrackCommands.h"
@@ -942,4 +944,62 @@ TEST_CASE ("A failed file replace keeps the old file", "[engine][file]")
     CHECK (target.loadFileAsString() == "new");
     CHECK_FALSE (fresh.exists());
     CHECK_FALSE (target.getSiblingFile ("song.mid.old").exists());
+}
+
+TEST_CASE ("Studio instruments sound as loud as in the studio, end, and survive undo, saving and opening", "[engine][midi][render][commands][studio]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { engine::MidiNoteInfo { 60, 0.0, 2.0, 101 } })).wasOk());
+
+    for (int i = (int) engine::InstrumentPreset::studioDrums; i < engine::numInstrumentPresets; ++i)
+    {
+        const auto preset = static_cast<engine::InstrumentPreset> (i);
+        const std::string name = engine::instrumentPresetName (preset);
+        INFO (name);
+        CHECK (engine::parseInstrumentPreset (name) == preset);
+        CHECK (engine::parseInstrumentPreset (engine::instrumentPresetId (preset)) == preset);
+        REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset)).wasOk());
+        CHECK (session.getAudioTracks()[0].instrumentPreset == name);
+        CHECK (session.isInstrumentTrack (track));
+        const auto file = temp.folder.getChildFile ("studio" + juce::String (i) + ".wav");
+        const auto loud = renderedRms (session, file, 0.0, 0.3);
+        CHECK ((loud > 0.01 && loud < 0.5));
+        CHECK (renderedRms (session, file, 3.0, 3.9) < 0.002);
+        REQUIRE (bus.undo().wasOk());
+        CHECK (session.getAudioTracks()[0].instrumentPreset != name);
+        REQUIRE (bus.redo().wasOk());
+        CHECK (session.getAudioTracks()[0].instrumentPreset == name);
+        CHECK (std::abs (renderedRms (session, file, 0.0, 0.3) - loud) < 0.1 * loud);
+    }
+}
+
+TEST_CASE ("The studio's echo is a delay effect of the track: heard after the voice, gone when it is off", "[engine][midi][render][effects][studio]")
+{
+    TempFolder temp;
+    engine::EditSession session (getHost());
+    commands::CommandBus bus;
+    const auto track = addInstrumentTrack (session, bus);
+    const auto clip = createClip (session, bus, track, 0.0, 8.0);
+    REQUIRE (bus.execute (std::make_unique<engine::AddNotesCommand> (session, clip, std::vector { engine::MidiNoteInfo { 60, 0.0, 2.0, 101 } })).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, engine::InstrumentPreset::studioVoice)).wasOk());
+    REQUIRE (bus.execute (std::make_unique<engine::AddEffectCommand> (session, track, engine::EffectKind::delay)).wasOk());
+    const auto effect = session.getTrackEffects (track).at (0).effectId;
+    const auto echo = jam::studioEcho();
+    for (const auto& [id, value] : { std::pair { "length", echo.milliseconds }, { "feedback", echo.feedbackDb }, { "mix proportion", echo.mix } })
+        REQUIRE (bus.execute (std::make_unique<engine::SetEffectParameterCommand> (session, track, effect, id, value)).wasOk());
+
+    const auto file = temp.folder.getChildFile ("echo.wav");
+    const auto end = session.beatsToSeconds (2.0);
+    const auto voice = renderedRms (session, file, end - 0.3, end - 0.05), after = renderedRms (session, file, end + 0.15, end + 0.28);
+    CAPTURE (voice, after);
+    // The echoes of a held note: level, and each of the earlier ones a feedback softer.
+    const auto expected = 0.8 * jam::Echo::level / (1.0 - jam::Echo::feedback);
+    CHECK (after / voice > 0.4 * expected);
+    CHECK (after / voice < 1.6 * expected);
+    REQUIRE (bus.execute (std::make_unique<engine::SetEffectEnabledCommand> (session, track, effect, false)).wasOk());
+    CHECK (renderedRms (session, file, end + 0.15, end + 0.28) < 0.25 * after);
 }

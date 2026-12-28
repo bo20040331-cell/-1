@@ -37,12 +37,23 @@ enum class InstrumentPreset
     pad,
     lead,
     pluck,
-    drumKit
+    drumKit,
+    // The improvisation studio's own sounds, for what was recorded there.
+    studioDrums,
+    studioBass,
+    studioPiano,
+    studioStrings,
+    studioVoice,
+    studioViolin,
+    studioLowVoice
 };
+inline constexpr int numInstrumentPresets = 14;
 
 /** Display name and stable command value for a built-in instrument preset. */
 const char* instrumentPresetName (InstrumentPreset) noexcept;
 std::string_view instrumentPresetId (InstrumentPreset) noexcept;
+/** Whether its notes are drums, General MIDI, rather than pitches. */
+bool isDrums (InstrumentPreset) noexcept;
 std::optional<InstrumentPreset> parseInstrumentPreset (std::string_view);
 
 /** One audio track, top to bottom, as the UI and tests see it. */

@@ -495,6 +495,7 @@ std::string Talk::request (const std::string& token, const std::string& said, co
             answer.erase ("steps");
     line["tools"] = tools;
     line["to"] = to;
+    line["early"] = true;   // the first sentence may come before the notes are written
     return oneLine (line);
 }
 

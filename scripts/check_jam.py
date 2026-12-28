@@ -13,7 +13,7 @@ import check_voice
 
 
 class Check(check_voice.Check):
-    jam, record, keep, band, close, fx = (257, 146), (537, 103), (409, 103), (1116, 103), (1382, 103), (188, 676)
+    jam, record, keep, band, close, fx = (257, 146), (389, 103), (261, 103), (1116, 103), (1382, 103), (188, 676)
 
     def play(self): self.click(*self.band); self.click(1111, 137)      # the menu's first line: begin, or stop
 

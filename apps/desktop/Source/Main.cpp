@@ -1590,10 +1590,12 @@ private:
                             check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos
                                      && ask ("hear_light_instrument", agent::Json::object()).find ("60:") == std::string::npos,
                                    "an AI neither hears nor sounds before the user invites it");
-                            page.inviteGuest (true);
+                            page.getGuestButton().onClick();
+                            check (page.getGuestButton().getToggleState(), "the button says that they came");
                             check (view.getLightInstrument().getGuest().isInvited()
                                      && ask ("answer_light_instrument", phrase).find ("Not invited") == std::string::npos, "the user lets it in");
-                            page.inviteGuest (false);
+                            page.getGuestButton().onClick();
+                            check (! page.getGuestButton().getToggleState(), "and that they left");
                             view.getLightInstrument().stopBand();
                             check (ask ("answer_light_instrument", phrase).find ("Not invited") != std::string::npos, "and out again");
                             mcpReplies.resize (before);   // the checks after this count the answers about changes
@@ -1649,6 +1651,14 @@ private:
                         const auto kept = editSession->getMidiClips();
                         const auto drums = kept.empty() ? std::vector<engine::MidiNoteInfo>() : kept.back().notes;
                         check (drums.size() == 2 && std::abs (drums[1].startBeat - 4.0) < 1.0e-6, "a second bar begins on the second bar");
+                        // Found 2026-12-28: they came into the arrangement with other sounds than they had in the studio.
+                        const auto keptTracks = editSession->getAudioTracks();
+                        check (keptTracks.size() >= 2 && keptTracks[keptTracks.size() - 2].instrumentPreset == "Studio Violin"
+                                 && keptTracks.back().instrumentPreset == "Studio Drums", "they keep the studio's sounds");
+                        // Found 2026-12-28: "in the studio it has an effect, in the arrangement it is dry".
+                        const auto echoes = editSession->getTrackEffects (keptTracks[keptTracks.size() - 2].trackId);
+                        check (echoes.size() == 1 && echoes[0].kind == engine::EffectKind::delay && editSession->getTrackEffects (keptTracks.back().trackId).empty(),
+                               "the echo of your voice is an effect of its track");
                         saveShot ("-take");
                         check (commands.invokeDirectly (AppController::undo, false) && editSession->getNumAudioTracks() == tracksBefore, "undo the take");
                         view.showHomeScreen (true);

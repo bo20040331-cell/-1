@@ -1183,7 +1183,7 @@ theory::SongChords findProjectChords (const engine::EditSession& session, const 
         if (clip.trackIndex < 0 || clip.trackIndex >= static_cast<int> (tracks.size()))
             continue;
         const auto& track = tracks[static_cast<std::size_t> (clip.trackIndex)];
-        if (track.muted || track.instrumentPreset == engine::instrumentPresetName (engine::InstrumentPreset::drumKit))
+        if (track.muted || engine::isDrums (engine::parseInstrumentPreset (track.instrumentPreset).value_or (engine::InstrumentPreset::piano)))
             continue;
         for (const auto& n : clip.notes)
         {

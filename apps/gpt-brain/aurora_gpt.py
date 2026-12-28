@@ -16,11 +16,12 @@ sends the user's own global AGENTS.md, as it does in every conversation with Cod
 
     python aurora_gpt.py --hello FILE [--codex PATH] [--model NAME] [--effort low]
 """
-import argparse, json, os, queue, secrets, shutil, socketserver, subprocess, sys, tempfile, threading, time
+import argparse, json, os, queue, re, secrets, shutil, socketserver, subprocess, sys, tempfile, threading, time
 
 IDLE = 30 * 60          # seconds without a word: end; AURORA starts it again
 PATIENCE = 55           # AURORA waits 60 s for an answer
-LONGEST_NOTES = 30000   # characters of notes; a longer project is sent without them
+LONGEST_NOTES = 8000    # characters of notes: every one of them makes the user wait
+SAID = re.compile(r'"action"\s*:\s*"plan".*?"say"\s*:\s*("(?:[^"\\]|\\.)*")', re.S)
 
 INSTRUCTIONS = """You are GPT, standing in for "{to}" inside AURORA, a music program (DAW), until its own brain is ready.
 The user talks or types; speech may be misheard, so read it as a musician would. Your answer is read aloud.
@@ -161,10 +162,20 @@ def to_answer(text):
     return {"action": "plan", "reply": words, "steps": steps, "play": said.get("play") is True}
 
 
+def shorter(notes):
+    """A long project: what every track plays at first, enough to hear what it is."""
+    try:
+        for few in (24, 8):
+            short = dict(notes, only=f"too many: the first {few} notes of each track", tracks=[dict(t, notes=t["notes"][:few]) for t in notes["tracks"]])
+            if len(json.dumps(short, ensure_ascii=False)) <= LONGEST_NOTES: return short
+    except (TypeError, KeyError, ValueError): pass
+    return "too many to show"
+
+
 def to_text(request):
     project = dict(request.get("project") or {})
     if len(json.dumps(project.get("notes"), ensure_ascii=False)) > LONGEST_NOTES:
-        project["notes"] = "too many to show"
+        project["notes"] = shorter(project["notes"])
     lines = ["The open project now:", json.dumps(project, ensure_ascii=False, separators=(",", ":")), "", "The conversation so far:"]
     for turn in (request.get("history") or [])[-20:]:
         lines += ["User: " + str(turn.get("said")), "You: " + json.dumps(turn.get("answer"), ensure_ascii=False, separators=(",", ":"))]
@@ -189,19 +200,19 @@ class Gpt:
         except Failed:
             self.spare = None
 
-    def answer(self, request):
+    def answer(self, request, early=None):
         if self.current is not None: self.current.set()      # the user said something else meanwhile
         stop = threading.Event()
         with self.lock:
             self.current = stop
             try:
-                return self._answer(request, stop)
+                return self._answer(request, stop, early)
             except Failed as e:
                 return {"action": "refuse", "reason": str(e) + "。"}
             finally:
                 if self.current is stop: self.current = None
 
-    def _answer(self, request, stop):
+    def _answer(self, request, stop, early):
         if not self.codex.alive():
             self.codex, self.spare = Codex(self.program, self.folder), None
         instructions = INSTRUCTIONS.replace("{to}", str(request.get("to") or "Aurora")[:40]).replace(
@@ -212,7 +223,7 @@ class Gpt:
         try:
             turn = self.codex.call("turn/start", {"threadId": thread, "input": [{"type": "text", "text": to_text(request)}],
                                                   "effort": self.effort, "outputSchema": ANSWER})["turn"]["id"]
-            text, end = "", time.monotonic() + PATIENCE
+            text, coming, end = "", "", time.monotonic() + PATIENCE
             while True:
                 if stop.is_set() or time.monotonic() > end:
                     try: self.codex.call("turn/interrupt", {"threadId": thread, "turnId": turn}, 5)
@@ -221,6 +232,11 @@ class Gpt:
                 try: m = events.get(timeout=0.1)
                 except queue.Empty: continue
                 if m is None: raise Failed("Codex 自己关掉了，再说一次就会重开")
+                if early and m["method"] == "item/agentMessage/delta":     # the sentence comes first, the notes take long
+                    coming += str(m["params"].get("delta") or "")
+                    said = SAID.search(coming)
+                    if said:
+                        early(json.loads(said[1])); early = None
                 if m["method"] == "item/completed" and m["params"]["item"].get("type") == "agentMessage": text = m["params"]["item"].get("text", "")
                 if m["method"] == "turn/completed":
                     done = m["params"]["turn"]
@@ -252,7 +268,10 @@ def serve(gpt, hello):
             try: request = json.loads(self.rfile.readline(4 * 1024 * 1024))
             except ValueError: return
             if not isinstance(request, dict) or not secrets.compare_digest(str(request.get("token")), token): return
-            answer = gpt.answer(request)
+            def early(words):
+                try: self.wfile.write(json.dumps({"saying": words}, ensure_ascii=False).encode() + b"\n")
+                except OSError: pass
+            answer = gpt.answer(request, early if request.get("early") is True else None)
             last[0] = time.monotonic()
             try: self.wfile.write(json.dumps(answer, ensure_ascii=False).encode() + b"\n")
             except OSError: pass                     # AURORA stopped waiting

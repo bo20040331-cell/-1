@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "aurora/jam/JamTape.h"
 #include "aurora/jam/MidiTap.h"
+#include "aurora/jam/StudioSound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,16 +13,12 @@ namespace aurora::jam
 namespace
 {
     constexpr double shortestNote = 0.03;   // a hand that slides brushes past notes nobody means
-    constexpr int loudestVelocity = 104;
 
-    /** Loud and soft stay as they were; the loudest note of a part gets the same velocity in every part. */
-    void setVelocities (std::vector<std::pair<TakePart::Note, float>>& notes)
+    /** See velocityOf(): what is not a solo note, but for the short strokes of the snare. */
+    bool isSolo (const Sound& s) noexcept
     {
-        float loudest = 0.0f;
-        for (const auto& [note, level] : notes)
-            loudest = std::max (loudest, level);
-        for (auto& [note, level] : notes)
-            note.velocity = std::clamp ((int) std::lround (loudest > 0.0f ? level / loudest * (float) loudestVelocity : 0.0f), 24, 127);
+        return s.kind == Sound::Kind::soloBass || s.kind == Sound::Kind::soloPiano || s.kind == Sound::Kind::soloStrings
+            || (s.kind == Sound::Kind::snare && s.seconds <= 0.12f);
     }
 }
 
@@ -80,11 +77,11 @@ Take JamTape::make (double from, double to) const
 
     Take take;
     double beatAt = 0.0;                    // the time of some beginning of a bar
-    const auto keep = [&] (TakePart::Who who, int index, int pitch, double start, double end, float level)
+    const auto keep = [&] (TakePart::Who who, int index, int pitch, double start, double end, float level, bool solo = true)
     {
         const auto s = std::max (start, from), e = std::min (end, to);
         if (e - s > 1.0e-4)
-            played[{ (int) who, index }].push_back ({ { std::clamp (pitch, 0, 127), s, e - s, 100 }, level });
+            played[{ (int) who, index }].push_back ({ { std::clamp (pitch, 0, 127), s, e - s, velocityOf (level, solo) }, level });
     };
     const auto letGo = [&] (Held& h, double at, float level)
     {
@@ -128,7 +125,7 @@ Take JamTape::make (double from, double to) const
                     break;                  // the hit is over; only its beginning counts
                 const bool guest = e.sound.guest > 0;
                 keep (guest ? TakePart::Who::guest : TakePart::Who::player, guest ? e.sound.guest : (int) player,
-                      midi.note, e.time, e.time + midi.seconds, e.sound.level);
+                      midi.note, e.time, e.time + midi.seconds, e.sound.level, isSolo (e.sound));
                 break;
             }
         }
@@ -153,7 +150,6 @@ Take JamTape::make (double from, double to) const
 
     for (auto& [who, notes] : played)
     {
-        setVelocities (notes);
         TakePart part;
         part.who = (TakePart::Who) who.first;
         part.index = who.second;
