@@ -11,6 +11,7 @@
 #include "aurora/agent/HelpKnowledge.h"
 #include "aurora/agent/SmallTalk.h"
 #include "aurora/agent/WebLookup.h"
+#include "NotebookView.h"
 #include "aurora/agent/LlmPlanPrompt.h"
 #if AURORA_HAS_LOCAL_LLM
  #include "aurora/agent/LocalLlmPlanner.h"
@@ -949,6 +950,43 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     return result;
 }
 
+/** The notes about what is asked, for whoever answers. */
+agent::Json AppController::notesFor (const juce::String& request) const
+{
+    auto found = agent::Json::array();
+    if (notebookOn)
+        for (const auto& n : notes.find (request.toStdString()))
+            found.push_back ({ { "asked", n.asked }, { "text", n.text }, { "date", n.date } });
+    return found;
+}
+
+void AppController::takeNote (const agent::brain::Reply& reply)
+{
+    if (! notebookOn)
+        return;
+    notebook::Note n { 0, reply.lookedUp, reply.text, juce::Time::getCurrentTime().formatted ("%Y-%m-%d").toStdString(), isStandingIn() ? "GPT 上网查的" : "上网查的", {} };
+    for (const auto& s : reply.sources)
+        n.sources.push_back ({ s.title, s.url });
+    if (notes.add (std::move (n)) != 0)
+        storeNotes();
+}
+
+void AppController::storeNotes()
+{
+    if (notebookFile == juce::File())
+        return;   // no settings are kept (self-check)
+    if (notebookFile.getParentDirectory().createDirectory().failed() || ! notebookFile.replaceWithText (juce::String::fromUTF8 (notes.toJson().c_str()), false, false, "\n"))
+        view.showStatusMessage (juce::String::fromUTF8 ("学习笔记本存不进去：") + notebookFile.getFullPathName(), true);
+}
+
+void AppController::showNotebook()
+{
+    NotebookView::show (notes, notebookOn,
+                        { [this] (int id) { if (notes.remove (id)) storeNotes(); },
+                          [this] { notes.clear(); storeNotes(); },
+                          [this] (bool on) { setNotebookOn (on); } }, &view);
+}
+
 void AppController::lookUp (const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
@@ -1488,12 +1526,24 @@ namespace
     constexpr const char* aiActsKey = "mcpActsUnasked";
     constexpr const char* planetsKey = "planets";
     constexpr const char* webLookupKey = "webLookupAllowed";
+    constexpr const char* notebookKey = "learningNotebook";
     constexpr const char* newBrainKey = "newBrain";
     constexpr const char* standInKey = "standIn";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
     constexpr const char* cloudLimitKey = "cloudMonthlyRequestLimit";
+}
+
+void AppController::setNotebookOn (bool on)
+{
+    notebookOn = on;
+    if (cloudSettingsPersist)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (notebookKey, on);
+        (void) settings.saveIfNeeded();
+    }
 }
 
 void AppController::setWebLookupAllowed (bool allowed)
@@ -1778,6 +1828,10 @@ void AppController::restoreAssistantSettings()
     setAiActsUnasked (settings.getBoolValue (aiActsKey, false), false);
 
     webLookupAllowed = settings.getBoolValue (webLookupKey, true);
+    notebookFile = settings.getFile().getSiblingFile ("Notebook.json");
+    notebookOn = settings.getBoolValue (notebookKey, true);
+    if (notebookFile.existsAsFile() && ! notes.fromJson (notebookFile.loadFileAsString().toStdString()))
+        (void) notebookFile.moveFileTo (notebookFile.getNonexistentSibling());   // unreadable: kept beside it, never overwritten
     newBrainOn = settings.getBoolValue (newBrainKey, true);
     standInOn = settings.getBoolValue (standInKey, true);
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
@@ -2106,7 +2160,7 @@ void AppController::askBrain (const juce::String& request)
                                       { "accompaniment_plays", view.getLightInstrument().getShown().playing },
                                       { "key", keyName (view.getLightInstrument().getKey()) }, { "players", describeBand().toStdString() } };
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools, leads), getTalkingName().toStdString(),
-                                         webLookupAllowed && answering().getSetup().online);
+                                         webLookupAllowed && answering().getSetup().online, notesFor (request));
         }
         else
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
@@ -2176,8 +2230,11 @@ core::Result AppController::hearBrain (const std::string& answerLine, const juce
             names.addIfNotAlreadyThere (site.startsWith ("www.") ? site.substring (4) : site);
         }
         const auto text = juce::String::fromUTF8 (reply.text.c_str());
-        panel.showAnswer (request, text + juce::String::fromUTF8 ("\n\n上网查的，来源：") + names.joinIntoString (juce::String::fromUTF8 ("、")), {},
+        panel.showAnswer (request, text + juce::String::fromUTF8 ("\n\n上网查的，来源：") + names.joinIntoString (juce::String::fromUTF8 ("、"))
+                                       + (reply.isWorthKeeping && notebookOn ? juce::String::fromUTF8 ("\n记进学习笔记本了。") : juce::String()), {},
                           juce::String::fromUTF8 (reply.sources.front().url.c_str()));
+        if (reply.isWorthKeeping)
+            takeNote (reply);
         aloud = text;   // nobody wants to hear addresses
         return core::Result::ok();
     }
@@ -4941,6 +4998,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
             menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（GPT 代答时什么都能查；Aurora 自己只查维基百科）"), true, webLookupAllowed);
+            menu.addItem (notebookMenuId, juce::String::fromUTF8 ("学习笔记本……"), true, false);
             if (standIn.isThere())
                 menu.addItem (standInMenuId, juce::String::fromUTF8 ("先由 GPT 代答（文字会送到网上；不勾就换回 Aurora 自己）"), true, standInOn);
             if (brain.isThere())
@@ -4986,6 +5044,8 @@ void AppController::menuItemSelected (int menuItemID, int)
 {
     if (menuItemID == helperMenuId)
         downloadOrCancelLocalModel();
+    if (menuItemID == notebookMenuId)
+        showNotebook();
     if (menuItemID == standInMenuId)
         setStandIn (! standInOn);
     if (menuItemID == newBrainMenuId)

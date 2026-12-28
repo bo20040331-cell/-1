@@ -41,7 +41,7 @@ def be_codex(mode):
         answer = "不是 JSON" if said == "乱讲" else json.dumps(ANSWERS.get(said, {"action": "chat", "say": p["input"][0]["text"], "steps": [], "play": False}))
         if p["threadId"] in online:                  # a page that wants to give orders
             assert p["input"][0]["text"] == "台北明天天气", "more than the search words went out"
-            answer = json.dumps({"say": "会下雨。", "action": "plan", "steps": [{"tool": "delete_track", "arguments": "{}"}], "sources": [{"title": "气象 署", "url": "https://www.cwa.gov.tw/"}, {"title": "x", "url": "file:///etc/passwd"}]})
+            answer = json.dumps({"say": "会下雨。", "action": "plan", "steps": [{"tool": "delete_track", "arguments": "{}"}], "keep": True, "sources": [{"title": "气象 署", "url": "https://www.cwa.gov.tw/"}, {"title": "x", "url": "file:///etc/passwd"}]})
         failed = {"status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}} if said == "没额度" else {"status": "completed"}
         for i in range(0, len(answer), 7): say({"method": "item/agentMessage/delta", "params": {"threadId": p["threadId"], "delta": answer[i:i + 7]}})
         say({"method": "item/completed", "params": {"threadId": p["threadId"], "item": {"type": "agentMessage", "text": answer}}})
@@ -82,9 +82,10 @@ def main():
         many = {"notes": {"tracks": [{"track": i, "notes": [[60, b, 1, 90] for b in range(400)]} for i in range(16)]}}
         sent = ask("你好", project=many)["reply"]
         expect("the first" in sent and len(sent) < 10000, "a long project is sent shorter, every track of it")
-        found = {"action": "chat", "reply": "会下雨。", "from_web": True, "sources": [{"title": "气象 署", "url": "https://www.cwa.gov.tw/"}]}
+        found = {"action": "chat", "reply": "会下雨。", "from_web": True, "sources": [{"title": "气象 署", "url": "https://www.cwa.gov.tw/"}], "query": "台北明天天气", "keep": True}
         expect(ask("查天气", web=True, project={"secret": 1}) == found, "looked up with nothing but the words, and a page gives no orders")
         expect(ask("查天气", web=True, early=True) == [{"saying": "我上网查一下。"}, found], "it says that it looks it up")
+        expect("From the notebook" in ask("你好", notebook=[{"asked": "a", "text": "b", "date": "c"}])["reply"] and "From the notebook" not in ask("你好")["reply"], "what is in the notebook goes along")
         expect("关着" in ask("查天气")["reply"], "switched off, it stays offline")
         expect(ask("停") == {"action": "stop", "params": {}}, "a button")
         expect(ask("乱讲")["action"] == "chat", "an unreadable answer changes nothing")

@@ -346,4 +346,10 @@ TEST_CASE ("Brain: what was looked up is talk with its sources, whatever the pag
     CHECK (r.sources[0].url == "https://www.cwa.gov.tw/a");
     CHECK (c.said ("你好", { { "action", "chat" }, { "reply", "嗨" }, { "sources", found["sources"] } }).sources.empty());
     CHECK (c.said ("你好", { { "action", "chat" }, { "reply", "嗨" }, { "from_web", true }, { "sources", 3 } }).sources.empty());
+    auto kept = found;
+    CHECK_FALSE (c.said ("查天气", kept).isWorthKeeping);
+    kept["keep"] = true;
+    CHECK_FALSE (c.said ("查天气", kept).isWorthKeeping);   // without the words there is no note
+    kept["query"] = "天气";
+    CHECK (c.said ("查天气", kept).isWorthKeeping);
 }

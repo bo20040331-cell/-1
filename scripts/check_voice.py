@@ -16,6 +16,7 @@ PART = [{"tool": "add_track", "arguments": {"kind": "instrument"}}, {"tool": "re
         {"tool": "write_midi_clip", "arguments": {"track": 1, "start_beat": 4, "length_beats": 64, "notes": "60:0:4 64:0:4 67:0:4", "name": "和弦"}}]
 ANSWERS = {"第五拍開始來一段鋼琴，C 和弦": {"action": "plan", "reply": "好，第五拍进来。", "steps": PART, "play": True},
            "明天台北天气": {"action": "chat", "reply": "明天台北会下雨，十八到二十二度。", "from_web": True, "sources": [{"title": "气象署", "url": "https://www.cwa.gov.tw/V8/"}, {"title": "x", "url": "file:///etc/passwd"}]},
+           "富士山多高": {"action": "chat", "reply": "三千七百七十六公尺。", "from_web": True, "keep": True, "query": "富士山有多高", "sources": [{"title": "x", "url": "https://www.example.org/fuji"}]},
            "坏掉": {"action": "refuse", "reason": "GPT 的额度暂时用完了，过一阵子再试。"}}
 
 
@@ -154,6 +155,10 @@ class Check(check_aurora.Check):
                 self.speak("明天台北天气", 5); self.shot("voice-14b-looked-up")
                 self.expect(self.heard("gpt")[-1]["web"] is True, "it may not look things up")
                 self.expect([l["text"] for l in self.heard("ears") if l.get("op") == "speak"][-1] == "明天台北会下雨，十八到二十二度。", f"read aloud: {[l.get('text') for l in self.heard('ears')][-4:]}")
+                book = lambda: [json.loads(f.read_text())["notes"] for f in (self.home / ".config").rglob("Notebook.json")]
+                self.expect(not book(), "the weather was written down")
+                tell("富士山多高", 2); self.shot("voice-14c-noted"); self.expect([n["asked"] for n in book()[0]] == ["富士山有多高"], f"notebook: {book()}")
+                tell("富士山高不高", 2); self.expect([n["text"] for n in self.heard("gpt")[-1]["notebook"]] == ["三千七百七十六公尺。"], "it does not look into the notebook")
                 tell("慢慢写", 2); self.shot("voice-15-first-sentence"); time.sleep(4); self.shot("voice-16-proposal")
                 self.expect(not notes(), "it changed something before 'yes'")
                 n = len(self.heard("gpt")); tell("我不想活了", 2); self.shot("voice-17-distress-there"); self.expect(len(self.heard("gpt")) == n, "it went to GPT")

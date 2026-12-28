@@ -20,6 +20,8 @@ target_sources(AuroraDesktop PRIVATE
     Source/HandControl.cpp
     Source/LightView.h
     Source/LightView.cpp
+    Source/NotebookView.cpp
+    Source/NotebookView.h
     Source/BandCaller.h
     Source/BandCaller.cpp
     Source/BrainCaller.h
@@ -82,6 +84,7 @@ target_link_libraries(AuroraDesktop
         aurora::body_server
         aurora::hand
         aurora::jam
+        aurora::notebook
         aurora::voice
         aurora::engine
         aurora::agent_daw
