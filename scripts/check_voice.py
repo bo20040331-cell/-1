@@ -15,6 +15,7 @@ import check_aurora
 PART = [{"tool": "add_track", "arguments": {"kind": "instrument"}}, {"tool": "rename_track", "arguments": {"track": 1, "name": "钢琴"}},
         {"tool": "write_midi_clip", "arguments": {"track": 1, "start_beat": 4, "length_beats": 64, "notes": "60:0:4 64:0:4 67:0:4", "name": "和弦"}}]
 ANSWERS = {"第五拍開始來一段鋼琴，C 和弦": {"action": "plan", "reply": "好，第五拍进来。", "steps": PART, "play": True},
+           "明天台北天气": {"action": "chat", "reply": "明天台北会下雨，十八到二十二度。", "from_web": True, "sources": [{"title": "气象署", "url": "https://www.cwa.gov.tw/V8/"}, {"title": "x", "url": "file:///etc/passwd"}]},
            "坏掉": {"action": "refuse", "reason": "GPT 的额度暂时用完了，过一阵子再试。"}}
 
 
@@ -150,6 +151,9 @@ class Check(check_aurora.Check):
                     self.click(*self.field); self.x("key", "ctrl+v"); time.sleep(0.3); self.x("key", "Return"); time.sleep(wait)
                 tell("大家好吗，今天弹蓝调", 2); self.shot("voice-14-everybody")
                 self.expect(self.heard("gpt")[-1]["said"] == "大家好吗，今天弹蓝调" and self.heard("gpt")[-1]["to"] == "Aurora", "nobody answers in the studio")
+                self.speak("明天台北天气", 5); self.shot("voice-14b-looked-up")
+                self.expect(self.heard("gpt")[-1]["web"] is True, "it may not look things up")
+                self.expect([l["text"] for l in self.heard("ears") if l.get("op") == "speak"][-1] == "明天台北会下雨，十八到二十二度。", f"read aloud: {[l.get('text') for l in self.heard('ears')][-4:]}")
                 tell("慢慢写", 2); self.shot("voice-15-first-sentence"); time.sleep(4); self.shot("voice-16-proposal")
                 self.expect(not notes(), "it changed something before 'yes'")
                 n = len(self.heard("gpt")); tell("我不想活了", 2); self.shot("voice-17-distress-there"); self.expect(len(self.heard("gpt")) == n, "it went to GPT")

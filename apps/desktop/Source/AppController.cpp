@@ -806,7 +806,9 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         return core::Result::ok();
     }
     // Looking something up goes online only when the user asks for it.
-    if (agent::WebLookup::isAskedFor (request.toStdString()))
+    // A stand-in that is online anyway can look up everything, not only the encyclopedia.
+    if (const bool gptLooksUp = standsIn && webLookupAllowed && answering().getSetup().online && answering().getSetup().tools;
+        ! gptLooksUp && agent::WebLookup::isAskedFor (request.toStdString()))
     {
         lookUp (request);
         return core::Result::ok();
@@ -2103,21 +2105,22 @@ void AppController::askBrain (const juce::String& request)
                 project["studio"] = { { "you_lead", leads }, { "open", view.getLightView().isOpen() },
                                       { "accompaniment_plays", view.getLightInstrument().getShown().playing },
                                       { "key", keyName (view.getLightInstrument().getKey()) }, { "players", describeBand().toStdString() } };
-            line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools, leads), getTalkingName().toStdString());
+            line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools, leads), getTalkingName().toStdString(),
+                                         webLookupAllowed && answering().getSetup().online);
         }
         else
             line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
         aiWorker.addJob ([this, alive, serial, cancelFlag, request, line, port = hello.port]
         {
             std::string answer;
-            const auto result = agent::brain::ask (port, line, 60000, cancelFlag.get(), answer, 256 * 1024, [this, alive, serial] (const std::string& words)
+            const auto result = agent::brain::ask (port, line, 120000, cancelFlag.get(), answer, 256 * 1024, [this, alive, serial] (const std::string& words)
             {
                 juce::MessageManager::callAsync ([this, alive, serial, words = juce::String::fromUTF8 (words.c_str()).trim()]
                 {
                     if (alive.expired() || serial != aiRequestSerial || words.isEmpty())
                         return;
                     saidEarly = words;
-                    view.getWorkspaces().getAssistantPanel().showMessage (words + juce::String::fromUTF8 ("\n正在写，写好会先给你看……"), false);
+                    view.getWorkspaces().getAssistantPanel().showMessage (words + juce::String::fromUTF8 (words.contains (juce::String::fromUTF8 ("上网查")) ? "\n正在查……" : "\n正在写，写好会先给你看……"), false);
                     view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (isStandingIn() ? "（GPT 代答）" : ""), words, false);
                 });
             });
@@ -2164,6 +2167,20 @@ core::Result AppController::hearBrain (const std::string& answerLine, const juce
 
     const auto reply = brainTalk().read (answerLine, request.toStdString(), aiTools, project);
     using Kind = agent::brain::Reply::Kind;
+    if (reply.kind == Kind::say && ! reply.sources.empty())
+    {
+        juce::StringArray names;
+        for (const auto& s : reply.sources)
+        {
+            const auto site = juce::URL (juce::String::fromUTF8 (s.url.c_str())).getDomain();
+            names.addIfNotAlreadyThere (site.startsWith ("www.") ? site.substring (4) : site);
+        }
+        const auto text = juce::String::fromUTF8 (reply.text.c_str());
+        panel.showAnswer (request, text + juce::String::fromUTF8 ("\n\n上网查的，来源：") + names.joinIntoString (juce::String::fromUTF8 ("、")), {},
+                          juce::String::fromUTF8 (reply.sources.front().url.c_str()));
+        aloud = text;   // nobody wants to hear addresses
+        return core::Result::ok();
+    }
     if (reply.kind == Kind::say)
     {
         // Where it does not know, the encyclopedia may: only after the user's press.
@@ -4923,7 +4940,7 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, handControl);
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
-            menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（你叫它查才查，只连维基百科）"), true, webLookupAllowed);
+            menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（GPT 代答时什么都能查；Aurora 自己只查维基百科）"), true, webLookupAllowed);
             if (standIn.isThere())
                 menu.addItem (standInMenuId, juce::String::fromUTF8 ("先由 GPT 代答（文字会送到网上；不勾就换回 Aurora 自己）"), true, standInOn);
             if (brain.isThere())

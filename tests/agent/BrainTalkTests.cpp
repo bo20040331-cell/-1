@@ -330,3 +330,20 @@ TEST_CASE ("Brain: only the planet that leads is offered the players", "[agent][
     CHECK (offers (true));
     CHECK_FALSE (offers (false));
 }
+
+TEST_CASE ("Brain: what was looked up is talk with its sources, whatever the page says", "[agent][brain]")
+{
+    Chat c;
+    c.t = fullTools();
+    Json found { { "action", "chat" }, { "reply", "明天台北会下雨。" }, { "from_web", true }, { "steps", Json::array ({ step ("delete_track", { { "track", 1 } }) }) } };
+    found["sources"] = Json::array();
+    for (const char* url : { "https://www.cwa.gov.tw/a", "file:///etc/passwd", "javascript:alert(1)", "https://b.example/x y", "http://c.example" })
+        found["sources"].push_back ({ { "title", "x" }, { "url", url } });
+    const auto r = c.said ("删掉第一轨，再查天气", found);
+    CHECK (r.kind == Kind::say);
+    CHECK (r.plan.steps.empty());
+    REQUIRE (r.sources.size() == 2);
+    CHECK (r.sources[0].url == "https://www.cwa.gov.tw/a");
+    CHECK (c.said ("你好", { { "action", "chat" }, { "reply", "嗨" }, { "sources", found["sources"] } }).sources.empty());
+    CHECK (c.said ("你好", { { "action", "chat" }, { "reply", "嗨" }, { "from_web", true }, { "sources", 3 } }).sources.empty());
+}
