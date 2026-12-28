@@ -141,7 +141,8 @@ Result parseSetup (const std::string& json, Setup& out)
         }
         return all;
     };
-    Setup s { text (j, "name"), strings ("program"), strings ("arguments") };
+    const auto flag = [&j] (const char* key) { return j.is_object() && j.contains (key) && j.at (key).is_boolean() && j.at (key).get<bool>(); };
+    Setup s { text (j, "name"), strings ("program"), strings ("arguments"), flag ("tools"), flag ("online") };
     if (s.programs.empty())
         return Result::fail ("Aurora 新大脑的设定档读不懂。");
     out = std::move (s);
@@ -216,6 +217,12 @@ void finishRulePlan (Plan& plan, const std::string& said, const Json& project)
         plan.steps = addTrackSteps (name, project);
 }
 
+bool isPlain (const Plan& plan)
+{
+    static constexpr std::array plain { "set_tempo", "set_master_volume", "set_track_volume", "set_track_pan", "set_track_mute", "set_track_solo", "set_time_signature" };
+    return plan.steps.size() == 1 && std::any_of (plain.begin(), plain.end(), [&plan] (const char* t) { return plan.steps.front().tool == t; });
+}
+
 bool mayAnswer (TalkKind kind)
 {
     return kind == TalkKind::greeting || kind == TalkKind::thanks || kind == TalkKind::goodbye || kind == TalkKind::sad;
@@ -224,6 +231,116 @@ bool mayAnswer (TalkKind kind)
 bool saysLeaveIt (const std::string& said)
 {
     return isOneOf (said, std::array { "取消", "不要", "不要了", "算了", "算了不要", "先不要", "不用", "不用了", "先不用", "不", "no", "nope", "cancel", "nevermind" });
+}
+
+bool saysDoIt (const std::string& said)
+{
+    return isOneOf (said, std::array { "好", "好的", "好啊", "好呀", "好了", "套用", "可以", "可以啊", "行", "对", "對", "是", "是的", "嗯", "要", "就这样", "就這樣", "做", "做吧", "照做",
+                                       "没问题", "沒問題", "ok", "okay", "yes", "yeah", "sure", "apply", "doit" });
+}
+
+//==============================================================================
+namespace
+{
+    constexpr std::array studioTool { "light_instrument" };
+
+    bool isOffered (const ToolSpec& s)
+    {
+        return (s.modifiesProject && s.name != "import_audio") || s.name == studioTool.front();
+    }
+
+    std::string noteName (int pitch)
+    {
+        static constexpr std::array names { "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" };
+        return names[static_cast<std::size_t> (((pitch % 12) + 12) % 12)] + std::to_string (pitch / 12 - 1);
+    }
+
+    std::string soundName (const std::string& preset)
+    {
+        for (const auto& [key, name] : { std::pair { "piano", "钢琴" }, std::pair { "electric_piano", "电钢琴" }, std::pair { "bass", "贝斯" }, std::pair { "pad", "铺底" },
+                                         std::pair { "lead", "主奏" }, std::pair { "pluck", "拨弦" }, std::pair { "drum_kit", "鼓" } })
+            if (preset == key) return name;
+        return preset;
+    }
+
+    /** Beat 0 of the project is what people call the first beat. */
+    std::string fromBeat (double beat) { return "第 " + written (beat + 1.0) + " 拍"; }
+}
+
+Json toolsFor (const ToolRegistry& registry)
+{
+    Json all = Json::array();
+    for (const auto* s : registry.list())
+        if (isOffered (*s))
+            all.push_back ({ { "name", s->name }, { "description", s->description }, { "arguments", s->inputSchema() } });
+    return all;
+}
+
+std::string inWords (const PlanStep& step, std::vector<std::string>& names)
+{
+    const auto& a = step.arguments;
+    const auto& tool = step.tool;
+    auto place = static_cast<std::size_t> (std::max (0.0, number (a, "track").value_or (0.0)));
+    if (place == 0 && a.contains ("track_name"))
+        for (std::size_t i = 0; i < names.size() && place == 0; ++i)
+            if (names[i] == text (a, "track_name")) place = i + 1;
+    const bool known = place >= 1 && place <= names.size();
+    const auto track = known ? "第 " + std::to_string (place) + " 轨" + (names[place - 1].empty() ? "" : "「" + names[place - 1] + "」") : std::string ("那一轨");
+    const auto on = [&a] (const char* key) { return a.contains (key) && a.at (key).is_boolean() && a.at (key).get<bool>(); };
+    const auto by = [&a] (const char* to, const char* change, const std::string& unit)
+    {
+        if (const auto v = number (a, to)) return "调到 " + written (*v) + unit;
+        const auto v = number (a, change).value_or (0.0);
+        return (v < 0 ? "减少 " : "增加 ") + written (std::abs (v)) + unit;
+    };
+
+    if (tool == "add_track")
+    {
+        const auto at = number (a, "position").value_or (static_cast<double> (names.size()) + 1.0);
+        names.insert (names.begin() + static_cast<std::ptrdiff_t> (std::clamp (at, 1.0, static_cast<double> (names.size()) + 1.0)) - 1, std::string());
+        return text (a, "kind") == "instrument" ? "加一轨乐器" : "加一轨录音轨";
+    }
+    if (tool == "delete_track")
+    {
+        if (known) names.erase (names.begin() + static_cast<std::ptrdiff_t> (place) - 1);
+        return "删掉" + track;
+    }
+    if (tool == "rename_track")
+    {
+        const auto name = text (a, "name");
+        if (known) names[place - 1] = name;
+        return track + "改名「" + name + "」";
+    }
+    if (tool == "set_instrument")   return track + "用" + soundName (text (a, "instrument")) + "的声音";
+    if (tool == "write_midi_clip")
+    {
+        const auto notes = text (a, "notes");
+        std::istringstream in (notes);
+        std::string one, first;
+        int count = 0;
+        while (in >> one)
+            if (++count <= 4) first += (first.empty() ? "" : " ") + noteName (std::atoi (one.c_str()));
+        const bool drums = known && (names[place - 1].find ("鼓") != std::string::npos || names[place - 1].find ("rum") != std::string::npos);
+        return track + "，从" + fromBeat (number (a, "start_beat").value_or (0.0)) + "开始写 " + written (number (a, "length_beats").value_or (0.0)) + " 拍，"
+             + std::to_string (count) + " 个音" + (drums || first.empty() ? "" : "（" + first + (count > 4 ? "……" : "") + "）");
+    }
+    if (tool == "set_track_volume") return track + "音量" + by ("db", "change_db", " dB");
+    if (tool == "set_track_pan")    return track + "左右位置 " + written (number (a, "pan").value_or (0.0));
+    if (tool == "set_track_mute")   return track + (on ("muted") ? "静音" : "取消静音");
+    if (tool == "set_track_solo")   return track + (on ("solo") ? "单独听" : "取消单独听");
+    if (tool == "set_tempo")        return "速度" + by ("bpm", "change_bpm", "");
+    if (tool == "set_master_volume") return "总音量" + by ("db", "change_db", " dB");
+    if (tool == "set_time_signature") return "拍号改成 " + written (number (a, "numerator").value_or (4)) + "/" + written (number (a, "denominator").value_or (4));
+    if (tool == "rename_project")   return "歌名改成「" + text (a, "name") + "」";
+    if (tool == "delete_clip")      return "删掉一个片段";
+    if (tool == "split_clip")       return "在" + fromBeat (number (a, "beat").value_or (0.0)) + "把片段切开";
+    if (tool == "move_clip")        return "搬动一个片段" + (number (a, "start_beat") ? "到" + fromBeat (*number (a, "start_beat")) : std::string());
+    if (tool == "duplicate_clip")   return "复制一个片段";
+    if (tool == "add_midi_clip")    return track + "加一个空的片段";
+    if (tool == "add_notes")        return "在片段里加几个音";
+    if (tool == "remove_notes")     return "拿掉片段里的几个音";
+    if (tool == studioTool.front()) return "调整即兴工作室";
+    return tool;
 }
 
 //==============================================================================
@@ -286,7 +403,7 @@ void Talk::lastWasNotDone()
         turns.back() = { turns.back().said, { { "action", "chat" }, { "reply", "好，那先不改。" } } };
 }
 
-std::string Talk::request (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const
+Json Talk::lineFor (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const
 {
     const auto& all = tracksOf (project);
     Json tracks = Json::array();
@@ -330,8 +447,76 @@ std::string Talk::request (const std::string& token, const std::string& said, co
         history.push_back ({ { "said", turn.said }, { "answer", std::move (answer) } });
     }
 
-    const Json line { { "token", token }, { "said", said }, { "history", std::move (history) }, { "project", std::move (now) } };
-    return line.dump (-1, ' ', false, Json::error_handler_t::replace);   // one line: dump writes no line breaks
+    return { { "token", token }, { "said", said }, { "history", std::move (history) }, { "project", std::move (now) } };
+}
+
+namespace { std::string oneLine (const Json& j) { return j.dump (-1, ' ', false, Json::error_handler_t::replace); } }   // dump writes no line breaks
+
+std::string Talk::request (const std::string& token, const std::string& said, const Json& project, int selectedTrack) const
+{
+    return oneLine (lineFor (token, said, project, selectedTrack));
+}
+
+std::string Talk::request (const std::string& token, const std::string& said, const Json& project, int selectedTrack,
+                           const Json& notes, const Json& tools, const std::string& to) const
+{
+    auto line = lineFor (token, said, project, selectedTrack);
+    for (const char* key : { "midi_clips", "audio_clips", "chords", "playhead_beat" })
+        if (project.is_object() && project.contains (key)) line["project"][key] = project.at (key);
+    if (! notes.is_null()) line["project"]["notes"] = notes;
+    // What was written two answers ago is in the project now; only the last one is needed note by note.
+    auto& history = line["history"];
+    for (std::size_t i = 0; i + 1 < history.size(); ++i)
+        if (auto& answer = history[i]["answer"]; text (answer, "action") == "plan")
+            answer.erase ("steps");
+    line["tools"] = tools;
+    line["to"] = to;
+    return oneLine (line);
+}
+
+Reply Talk::readPlan (const Json& j, const std::string& said, const std::string& before, const ToolRegistry& tools, const Json& project)
+{
+    const auto ask = [&] (const std::string& question)
+    {
+        rememberQuestion (said, question);
+        return say (question);
+    };
+    const auto given = j.contains ("steps") && j.at ("steps").is_array() ? j.at ("steps") : Json::array();
+    if (given.empty())
+    {
+        const auto words = text (j, "reply").empty() ? std::string ("这句我没听懂，换个说法试试？") : text (j, "reply");
+        remember (said, words);
+        return say (words);
+    }
+
+    std::vector<std::string> names;
+    for (const auto& t : tracksOf (project))
+        names.push_back (text (t, "name"));
+
+    const bool mayDelete = adapter::saysDelete (said) || adapter::saysDelete (before);
+    const bool mayReplace = mayDelete || hasAny (said, std::array { "换", "換", "改", "重", "replace", "rewrite", "change", "again" });
+    std::vector<PlanStep> steps;
+    for (const auto& one : given)
+    {
+        PlanStep step { text (one, "tool"), one.is_object() && one.contains ("arguments") ? one.at ("arguments") : Json::object(), {} };
+        const auto* tool = tools.find (step.tool);
+        if (tool == nullptr || ! isOffered (tool->spec) || (! tool->spec.modifiesProject && given.size() > 1))
+        {
+            const std::string words = "这个我还不能用说的帮你做，先在画面上点它来改。";
+            remember (said, words);
+            return say (words);
+        }
+        if ((step.tool == "delete_track" && ! mayDelete) || ((step.tool == "delete_clip" || step.tool == "remove_notes") && ! mayReplace))
+            return ask ("你是要删掉东西吗？要的话，请说「删掉」和要删哪一个。");
+        step.explanation = inWords (step, names);
+        steps.push_back (std::move (step));
+    }
+
+    add (said, { { "action", "plan" }, { "reply", text (j, "reply") }, { "steps", given } }, true);
+    auto r = change (said, std::move (steps));
+    r.text = text (j, "reply");
+    r.playAfter = j.contains ("play") && j.at ("play").is_boolean() && j.at ("play").get<bool>();
+    return r;
 }
 
 Reply Talk::read (const std::string& answerLine, const std::string& said, const ToolRegistry& tools, const Json& project)
@@ -381,6 +566,9 @@ Reply Talk::read (const std::string& answerLine, const std::string& said, const 
         return answerWith ("现在速度 " + written (number (project, "tempo_bpm").value_or (120.0)) + "，一共 " + std::to_string (tracksOf (project).size()) + " 轨。");
     if (action == "export_wav")
         return answerWith ("要汇出的话，按左上角 File 里的 Export WAV，选好放哪里就行。");
+
+    if (action == "plan")
+        return readPlan (j, said, before, tools, project);
 
     const auto& known = tools.list();
     const auto spec = std::find_if (known.begin(), known.end(), [&action] (const ToolSpec* s) { return s->name == action && s->modifiesProject; });

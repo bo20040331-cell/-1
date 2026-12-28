@@ -8,9 +8,8 @@ namespace aurora::agent::brain
 
 using core::Result;
 
-Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<bool>* cancel, std::string& answerLine)
+Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<bool>* cancel, std::string& answerLine, std::size_t longestAnswer)
 {
-    constexpr std::size_t longestAnswer = 256 * 1024;
     juce::StreamingSocket socket;
     if (! socket.connect ("127.0.0.1", port, 2000))
         return Result::fail ("Aurora 的大脑没有回应");
@@ -25,7 +24,7 @@ Result ask (int port, const std::string& line, int timeoutMs, const std::atomic<
     }
 
     std::string got;
-    char buffer[4096];
+    char buffer[16384];
     const auto started = juce::Time::getMillisecondCounter();
     while (juce::Time::getMillisecondCounter() - started < static_cast<juce::uint32> (timeoutMs))
     {

@@ -103,7 +103,7 @@ namespace
     the engine's own: JUCE hands it a scratch buffer to fill and adds that to the output. */
 struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
-    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l) : bridge (b), server (s), light (l) {}
+    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l, voice::SampleRing& v) : bridge (b), server (s), light (l), voiceOut (v) {}
 
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override
@@ -123,6 +123,8 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
             bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
             drummer.render (preview.data(), (std::size_t) count, streamPosition, rate);
             light.render (preview.data(), (std::size_t) count);
+            if (const auto spoken = voiceOut.pop (words.data(), (std::size_t) count); spoken > 0)
+                juce::FloatVectorOperations::add (preview.data(), words.data(), (int) spoken);
             streamPosition += (std::uint64_t) count;
 
             for (int channel = 0; channel < numOutputs; ++channel)
@@ -148,9 +150,10 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
     body::BeatClock clock;
     body::Drummer drummer;
     jam::LightInstrument& light;
+    voice::SampleRing& voiceOut;   ///< what Aurora says
     std::uint64_t streamPosition = 0;   ///< audio thread; goes on counting when the device restarts
     std::atomic<double> sampleRate { 48000.0 };
-    std::array<float, body::AudioBridge::maxBlockSamples> preview {};
+    std::array<float, body::AudioBridge::maxBlockSamples> preview {}, words {};
 };
 
 struct AppController::BodyMicSender final : juce::Thread
@@ -197,7 +200,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         bodyState.store (body::AiState::resting, std::memory_order_relaxed);
     };
     bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
-    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument());
+    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument(), voiceOut);
     session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
@@ -214,11 +217,36 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     view.getWorkspaces().onJam = [this] { commandManager.invokeDirectly (lightInstrument, true); };
     view.getLightView().onTake = [this] (const jam::Take& take) { return keepTake (take).wasOk(); };
     view.getLightView().onCamera = [this] { commandManager.invokeDirectly (handControl, true); };
-    home.onAgent = [this] (const juce::String& id)
+    home.onAgent = [this] (const juce::String& id) { talkTo (id, false); };   // its settings are in AI Studio
+    home.getOrb().onClick = [this]
     {
-        view.showHomeScreen (false);
-        view.getWorkspaces().showWorkspace (Workspace::aiStudio);
-        view.getWorkspaces().getAIStudio().pickAgent (id);
+        if (view.getAssistantPopup().isVisible() && talkingTo.isEmpty())
+            return view.showAssistantPopup (false);
+        talkTo ({}, false);
+    };
+    view.getLightView().onPlanet = [this] (const juce::String& id) { talkTo (id, true); };
+    view.getAssistantPopup().onMicrophone = [this]
+    {
+        if (voiceChat.getState() == VoiceChat::State::listening && session.isPlaying())
+            return togglePlayPause();   // the music stops, and it listens again
+        voiceChat.press();
+    };
+    view.getAssistantPopup().onClosed = [this] { voiceChat.stop(); view.getLightView().setTalkingTo ({}, false); };
+    voiceChat.onSaid = [this] (const juce::String& words) { view.getAssistantPopup().submit (words); };
+    voiceChat.isMusicPlaying = [this] { return session.isPlaying(); };
+    voiceChat.getOutputRate = [this] { return bodyAudio->sampleRate.load (std::memory_order_relaxed); };
+    voiceChat.getWords = [this]
+    {
+        juce::StringArray names;
+        for (const auto& t : session.getAudioTracks())
+            names.addIfNotAlreadyThere (juce::String::fromUTF8 (t.name.c_str()).substring (0, 40));
+        return names;
+    };
+    voiceChat.onChanged = [this]
+    {
+        const bool speaks = voiceChat.getState() == VoiceChat::State::speaking;
+        view.getAssistantPopup().setVoice (voiceChat.isThere(), voiceChat.isOn(), voiceChat.getLevel(), voiceChat.getStatus());
+        view.getLightView().setTalkingTo (voiceChat.isOn() ? talkingTo : juce::String(), voiceChat.isOn(), speaks);
     };
     home.onResume = [this] { view.showHomeScreen (false); commandManager.commandStatusChanged(); };
     home.onRecent = [this] (const juce::File& folder)
@@ -413,8 +441,15 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         panel.onPlanetAiChosen = [this] (const juce::String& id, const juce::String& ai) { planets.putIn (id, ai); planetsChanged(); };
         panel.onPlanetRemoved = [this, later] (const juce::String& id) { later ([this, id] { planets.remove (id); planetsChanged(); }); };
         view.getWorkspaces().getAIStudio().getSky().onCreate = [this] { (void) createPlanet(); };
-        panel.onPreview = [this] (const juce::String& text) { (void) previewAiRequest (text); };
-        panel.onApply = [this] { (void) applyAiChange(); };
+        panel.onPreview = [this] (const juce::String& text)
+        {
+            view.getLightView().addMessage ({}, text, true);
+            aloud = {};
+            standInAnswered = false;
+            answerIsOpen = true;
+            (void) previewAiRequest (text);
+        };
+        panel.onApply = [this] { answerIsOpen = true; (void) applyAiChange(); };
         panel.onCancel = [this] { cancelAiChange(); };
         panel.onUndo = [this] { (void) undoAiChange(); };
         panel.onMcpToggled = [this] (bool on) { (void) setMcpEnabled (on, true); };
@@ -735,6 +770,10 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
     const bool wasShown = ! aiPending.isEmpty();
+    // "Yes" to what is shown. An AI app's proposal still needs the press: the word may have been meant for somebody else.
+    if (wasShown && ! mcpAnswer && agent::brain::saysDoIt (request.toStdString()))
+        return applyAiChange();
+    playAfterApply = false;
     declineMcpRequest ("The user typed another request in AURORA instead");
     aiPending = {};
     panel.clearPreview();
@@ -744,7 +783,7 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     // "Leave it" is about what is shown, not about the change before that.
     if (wasShown && agent::brain::saysLeaveIt (request.toStdString()))
     {
-        brainTalk.lastWasNotDone();
+        brainTalk().lastWasNotDone();
         panel.showAnswer (request, juce::String::fromUTF8 ("好，先不改。"));
         return core::Result::ok();
     }
@@ -754,8 +793,10 @@ core::Result AppController::previewAiRequest (const juce::String& request)
     const bool brainTalks = canBrainTalk();
     if (brainTalks)
         wakeBrain();   // it may have gone to sleep; written answers do not wait for it
+    const bool standsIn = brainTalks && isStandingIn();
     if (const auto talk = agent::SmallTalk::classify (request.toStdString());
-        talk != agent::TalkKind::none && ! (brainTalks && brain.isAwake() && agent::brain::mayAnswer (talk)))
+        talk != agent::TalkKind::none && ! (brainTalks && answering().isAwake() && agent::brain::mayAnswer (talk))
+        && ! (standsIn && talkingTo.isNotEmpty() && talk != agent::TalkKind::distress))   // the written lines are Aurora's
     {
         panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::answer (talk).c_str()));
         return core::Result::ok();
@@ -771,9 +812,27 @@ core::Result AppController::previewAiRequest (const juce::String& request)
 
     const bool aboutWork = agent::SmallTalk::isAboutWork (request.toStdString());
 
+    // A brain with tools understands a whole wish; the rules would do the part they know
+    // and drop the rest. They only keep what is short and plain, and what AURORA's buttons do.
+    if (standsIn && answering().getSetup().tools)
+    {
+        agent::HelpAnswer known;
+        const auto text = request.toStdString();
+        const bool aboutButtons = agent::HelpKnowledge::asksHow (text) && agent::HelpKnowledge::answer (text, known);
+        agent::Plan plan;
+        bool notUnderstood = false;
+        const bool plain = request.length() <= 16 && ! agent::SmallTalk::isNotAnOrder (text)
+                        && agent::RuleBasedIntentParser().parse (text, aiTools, plan, notUnderstood).wasOk() && agent::brain::isPlain (plan);
+        if (! aboutButtons && ! plain)
+        {
+            askBrain (request);
+            return core::Result::ok();
+        }
+    }
+
     // "Write four bars of C G Am F with drums": Aurora does it, checks it and tries again.
     if (agent::Json project; aiAgent->read ("get_project", agent::Json::object(), project).wasOk())
-        if (const auto wish = agent::parts::read (request.toStdString(), project); wish.isForMe())
+        if (const auto wish = agent::parts::read (request.toStdString(), project); ! standsIn && wish.isForMe())
         {
             if (! wish.goal)
             {
@@ -864,13 +923,13 @@ core::Result AppController::previewAiRequest (const juce::String& request)
         agent::brain::finishRulePlan (plan, request.toStdString(), project);
         result = aiAgent->prepare (plan, aiPending);
         if (result.wasOk())
-            brainTalk.remember (request.toStdString(), plan, project);
+            brainTalk().remember (request.toStdString(), plan, project);
     }
 
     if (result.failed())
     {
         if (! notUnderstood)
-            brainTalk.rememberQuestion (request.toStdString(), result.getError());   // "速度要多少？" - "120"
+            brainTalk().rememberQuestion (request.toStdString(), result.getError());   // "速度要多少？" - "120"
         if (notUnderstood && ! aboutWork)
         {
             panel.showAnswer (request, juce::String::fromUTF8 (agent::SmallTalk::cannotChatYet().c_str()));
@@ -1087,6 +1146,7 @@ void AppController::requestApproval (std::uint64_t ticket, agent::PendingChange 
 {
     // One request at a time: a newer one replaces the one still waiting.
     declineMcpRequest ("Another request replaced it before the user decided");
+    playAfterApply = false;
     stopThinking();
 
     aiPending = std::move (change);
@@ -1172,7 +1232,7 @@ core::Result AppController::applyAiChange()
         panel.clearPreview();
         refreshViews();
         const auto text = juce::String::fromUTF8 (outcome.text.c_str());
-        brainTalk.remember (goal->request, outcome.text);
+        brainTalk().remember (goal->request, outcome.text);
         panel.showAnswer (juce::String::fromUTF8 (goal->request.c_str()), text);
         panel.showMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了。" : "没做成，看上面的说明。"), ! outcome.good);
         view.showStatusMessage (juce::String::fromUTF8 (outcome.good ? "写好了，检查过了" : "没做成，看 Aurora 的说明"), ! outcome.good);
@@ -1188,7 +1248,14 @@ core::Result AppController::applyAiChange()
     if (answer)
         answer (report);
     else if (report.succeeded)
-        brainTalk.lastWasDone();
+        brainTalk().lastWasDone();
+
+    aloud = juce::String::fromUTF8 (report.succeeded ? "好了。" : "没做成，什么都没有改。");
+    if (std::exchange (playAfterApply, false) && report.succeeded && ! session.isPlaying())
+    {
+        session.setPositionSeconds (session.beatsToSeconds (playFromBeat));
+        togglePlayPause();
+    }
 
     if (! report.succeeded)
     {
@@ -1231,9 +1298,10 @@ void AppController::cancelAiChange()
 {
     const bool wasThinking = view.getWorkspaces().getAssistantPanel().isThinking();
     if (! aiPending.isEmpty() && ! mcpAnswer)
-        brainTalk.lastWasNotDone();
+        brainTalk().lastWasNotDone();
     stopThinking();
     aiPending = {};
+    playAfterApply = false;
     declineMcpRequest ("The user pressed Cancel");
     auto& panel = view.getWorkspaces().getAssistantPanel();
     panel.clearPreview();
@@ -1415,6 +1483,7 @@ namespace
     constexpr const char* planetsKey = "planets";
     constexpr const char* webLookupKey = "webLookupAllowed";
     constexpr const char* newBrainKey = "newBrain";
+    constexpr const char* standInKey = "standIn";
     constexpr const char* cloudEnabledKey = "cloudEnabled";
     constexpr const char* cloudApiKeyKey = "cloudApiKey";
     constexpr const char* cloudModelKey = "cloudModel";
@@ -1707,6 +1776,7 @@ void AppController::restoreAssistantSettings()
 
     webLookupAllowed = settings.getBoolValue (webLookupKey, true);
     newBrainOn = settings.getBoolValue (newBrainKey, true);
+    standInOn = settings.getBoolValue (standInKey, true);
     cloudSettings.enabled = settings.getBoolValue (cloudEnabledKey, false);
     cloudSettings.apiKey = settings.getValue (cloudApiKeyKey).trim().toStdString();
     if (const auto model = settings.getValue (cloudModelKey).trim(); model.isNotEmpty())
@@ -1733,25 +1803,107 @@ void AppController::enableBrain (const juce::File& setupFile)
     view.onAssistantOpened = [this] { if (canBrainTalk()) wakeBrain(); };   // it needs a while: start before the first word
 }
 
-void AppController::wakeBrain()
+void AppController::enableStandIn (const juce::File& setupFile)
+{
+    if (const auto r = standIn.load (setupFile); r.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+    showWhoAnswers();
+}
+
+void AppController::setStandIn (bool on)
+{
+    cancelAiChange();
+    voiceChat.stop();
+    talks.clear();   // what was said to one brain is not told to the other
+    if (! on)
+        standIn.sleep();
+    else
+        brain.sleep();
+    standInOn = on;
+    brainFailedMs = 0;
+    if (cloudSettingsPersist)
+    {
+        juce::PropertiesFile settings (assistantSettingsOptions());
+        settings.setValue (standInKey, on);
+        (void) settings.saveIfNeeded();
+    }
+    showWhoAnswers();
+    view.showStatusMessage (juce::String::fromUTF8 (on ? "先由 GPT 代答，你说的话会变成文字送到网上" : "换回 Aurora 自己回答"));
+}
+
+void AppController::enableVoice (const juce::File& setupFile)
+{
+    if (const auto r = voiceChat.load (setupFile); r.failed())
+        view.showStatusMessage (juce::String::fromUTF8 (r.getError().c_str()), true);
+    view.getAssistantPopup().setVoice (voiceChat.isThere(), false, 0.0f, {});
+}
+
+juce::String AppController::getTalkingName() const
+{
+    for (const auto& p : view.getHomeScreen().getPlanets())
+        if (p->getInfo().id == talkingTo)
+            return p->getInfo().name;
+    return "Aurora";
+}
+
+/** Always on the screen: who really answers, and whether words leave this computer. */
+void AppController::showWhoAnswers()
 {
     auto& popup = view.getAssistantPopup();
-    if (brain.isAwake())
-        return popup.setStatus (juce::String::fromUTF8 ("醒着"));
-    popup.setStatus (juce::String::fromUTF8 ("正在醒来，大约 20 秒，可以先打字"));
-    if (std::exchange (brainIsWaking, true))
-        return;   // already waited for
-    brain.whenAwake ([this, alive = std::weak_ptr<bool> (aliveToken)] (const agent::brain::Hello& hello)
+    popup.setWho (getTalkingName());
+    if (isStandingIn())
+        popup.setStatus (juce::String::fromUTF8 (answering().getSetup().online ? "GPT 代答，文字会送到网上" : "GPT 代答"));
+    else if (talkingTo.isNotEmpty())
+        popup.setStatus (juce::String::fromUTF8 ("Aurora 代答"));
+    else
+        popup.setStatus (juce::String::fromUTF8 (brain.isAwake() ? "醒着" : brainIsWaking ? "正在醒来，大约 20 秒，可以先打字" : ""));
+}
+
+void AppController::talkTo (const juce::String& planetId, bool byVoice)
+{
+    if (talkingTo != planetId)
+    {
+        cancelAiChange();
+        voiceChat.stop();
+        talkingTo = planetId;
+        view.getAssistantPopup().startOver();
+    }
+    view.showAssistantPopup (true);
+    showWhoAnswers();
+    if (byVoice)
+        view.getAssistantPopup().onMicrophone();
+}
+
+void AppController::passOnAnswer()
+{
+    auto& panel = view.getWorkspaces().getAssistantPanel();
+    if (! answerIsOpen || panel.isThinking())
+        return;
+    answerIsOpen = false;
+    const auto text = view.getAssistantPopup().getReplyText();
+    view.getLightView().addMessage (getTalkingName() + juce::String::fromUTF8 (standInAnswered ? "（GPT 代答）" : ""), text, false);
+    voiceChat.answer (aloud.isNotEmpty() ? std::exchange (aloud, {}) : text);
+}
+
+void AppController::wakeBrain()
+{
+    if (answering().isAwake() || brainIsWaking)
+        return showWhoAnswers();
+    brainIsWaking = true;
+    showWhoAnswers();
+    answering().whenAwake ([this, alive = std::weak_ptr<bool> (aliveToken)] (const agent::brain::Hello&)
     {
         if (alive.expired())
             return;
         brainIsWaking = false;
-        view.getAssistantPopup().setStatus (juce::String::fromUTF8 (hello.error.empty() ? "醒着" : ""));
+        showWhoAnswers();
     });
 }
 
 bool AppController::canBrainTalk() const
 {
+    if (isStandingIn())
+        return true;
     return newBrainOn && brain.isThere() && (brainFailedMs == 0 || juce::Time::getMillisecondCounter() - brainFailedMs > 60000);
 }
 
@@ -1763,7 +1915,6 @@ void AppController::setNewBrain (bool on)
     if (! on)
     {
         brain.sleep();   // frees its memory
-        view.getAssistantPopup().setStatus ({});
     }
     if (cloudSettingsPersist)
     {
@@ -1771,6 +1922,7 @@ void AppController::setNewBrain (bool on)
         settings.setValue (newBrainKey, on);
         (void) settings.saveIfNeeded();
     }
+    showWhoAnswers();
     view.showStatusMessage (juce::String::fromUTF8 (on ? "Aurora 换上新大脑了" : "Aurora 换回之前的大脑了"));
 }
 
@@ -1780,11 +1932,11 @@ void AppController::askBrain (const juce::String& request)
     const auto serial = ++aiRequestSerial;
     auto cancelFlag = std::make_shared<std::atomic<bool>> (false);
     aiThinkingCancel = cancelFlag;
-    panel.showMessage (juce::String::fromUTF8 (brain.isAwake() ? "让我想一下……" : "我正在醒来，大概要几十秒，醒了就回你……"), false);
+    panel.showMessage (juce::String::fromUTF8 (answering().isAwake() ? "让我想一下……" : isStandingIn() ? "正在叫 GPT 过来……" : "我正在醒来，大概要几十秒，醒了就回你……"), false);
     panel.setThinking (true);
 
     std::weak_ptr<bool> alive = aliveToken;
-    brain.whenAwake ([=, this] (const agent::brain::Hello& hello)
+    answering().whenAwake ([=, this] (const agent::brain::Hello& hello)
     {
         if (alive.expired() || serial != aiRequestSerial)
             return;
@@ -1797,8 +1949,17 @@ void AppController::askBrain (const juce::String& request)
         const auto selected = view.getWorkspaces().getArrangeView().getSelectedTrackId();
         const auto tracks = session.getAudioTracks();
         const auto at = std::find_if (tracks.begin(), tracks.end(), [selected] (const auto& t) { return t.trackId == selected; });
-        const auto line = brainTalk.request (hello.token, request.toStdString(), project,
-                                             at == tracks.end() ? 0 : static_cast<int> (at - tracks.begin()) + 1);
+        const auto chosen = at == tracks.end() ? 0 : static_cast<int> (at - tracks.begin()) + 1;
+        std::string line;
+        if (answering().getSetup().tools)
+        {
+            agent::Json notes;
+            if (aiAgent->read ("get_notes", { { "from_beat", 0.0 }, { "to_beat", 1000000.0 } }, notes).failed())
+                notes = nullptr;
+            line = brainTalk().request (hello.token, request.toStdString(), project, chosen, notes, agent::brain::toolsFor (aiTools), getTalkingName().toStdString());
+        }
+        else
+            line = brainTalk().request (hello.token, request.toStdString(), project, chosen);
         aiWorker.addJob ([this, alive, serial, cancelFlag, request, line, port = hello.port]
         {
             std::string answer;
@@ -1819,8 +1980,18 @@ void AppController::askBrain (const juce::String& request)
 
 void AppController::answerWithoutBrain (const juce::String& request, const std::string& why)
 {
+    if (isStandingIn())   // the user chose who answers: nobody else is woken for it
+    {
+        standIn.sleep();
+        aiThinkingCancel = nullptr;
+        auto& panel = view.getWorkspaces().getAssistantPanel();
+        panel.setThinking (false);
+        panel.showAnswer (request, juce::String::fromUTF8 (why.c_str()) + juce::String::fromUTF8 ("。再说一次就会重新叫它；要换回 Aurora 自己回答，在上面 View 选单里取消「先由 GPT 代答」。"));
+        aloud = juce::String::fromUTF8 ("GPT 没接上，原因写在画面上。");
+        return showWhoAnswers();
+    }
     brain.sleep();   // one that hangs is ended; it starts afresh next time
-    view.getAssistantPopup().setStatus ({});
+    showWhoAnswers();
     brainFailedMs = juce::jmax (juce::uint32 { 1 }, juce::Time::getMillisecondCounter());
     view.showStatusMessage (juce::String::fromUTF8 (why.c_str()) + juce::String::fromUTF8 ("，先用之前的大脑回答"), true);
     (void) previewAiRequest (request);
@@ -1829,11 +2000,12 @@ void AppController::answerWithoutBrain (const juce::String& request, const std::
 core::Result AppController::hearBrain (const std::string& answerLine, const juce::String& request)
 {
     auto& panel = view.getWorkspaces().getAssistantPanel();
+    standInAnswered = isStandingIn();
     agent::Json project;
     if (aiAgent->read ("get_project", agent::Json::object(), project).failed())
         project = nullptr;
 
-    const auto reply = brainTalk.read (answerLine, request.toStdString(), aiTools, project);
+    const auto reply = brainTalk().read (answerLine, request.toStdString(), aiTools, project);
     using Kind = agent::brain::Reply::Kind;
     if (reply.kind == Kind::say)
     {
@@ -1849,15 +2021,30 @@ core::Result AppController::hearBrain (const std::string& answerLine, const juce
     if (const auto r = aiAgent->prepare (reply.plan, aiPending); r.failed())
     {
         aiPending = {};
-        brainTalk.lastWasNotDone();
+        brainTalk().lastWasNotDone();
         panel.showAnswer (request, juce::String::fromUTF8 ("这个我做不了：") + juce::String::fromUTF8 (r.getError().c_str()));
         return r;
     }
+    if (reply.playAfter)
+    {
+        playAfterApply = true;
+        playFromBeat = std::numeric_limits<double>::max();
+        for (const auto& step : reply.plan.steps)
+            if (step.arguments.contains ("start_beat") && step.arguments.at ("start_beat").is_number())
+                playFromBeat = std::min (playFromBeat, step.arguments.at ("start_beat").get<double>());
+        if (playFromBeat == std::numeric_limits<double>::max())
+            playFromBeat = 0.0;
+    }
     // Each step's words are written by Talk::read from the very values that run, not by the model.
-    auto plain = juce::String::fromUTF8 ("我打算这样改：");
+    const auto sentence = juce::String::fromUTF8 (reply.text.c_str()).trim();
+    auto plain = (sentence.isEmpty() ? juce::String() : sentence + "\n") + juce::String::fromUTF8 ("我打算这样改：");
     for (const auto& step : reply.plan.steps)
         plain << "\n" << juce::String::fromUTF8 ("・") << juce::String::fromUTF8 (step.explanation.c_str());
     showAiPreview ({}, plain);
+    if (sentence.isNotEmpty())
+        aloud = sentence + juce::String::fromUTF8 (" 要的话说，好。");
+    if (aiActsUnasked && isStandingIn() && agent::mayRunUnasked (aiPending.getPlan(), aiTools))   // the user's switch: the same path as Apply
+        return applyAiChange();
     return core::Result::ok();
 }
 
@@ -3592,6 +3779,7 @@ void AppController::restoreHomeSettings()
 
 void AppController::timerCallback()
 {
+    passOnAnswer();
     updateBody();
     updateDrummerStrip();
     updateTransport();
@@ -4546,6 +4734,8 @@ juce::PopupMenu AppController::getMenuForIndex (int index, const juce::String&)
             menu.addCommandItem (&commandManager, lightInstrument);
             menu.addCommandItem (&commandManager, letAiAct);
             menu.addItem (webLookupMenuId, juce::String::fromUTF8 ("允许上网查资料（你叫它查才查，只连维基百科）"), true, webLookupAllowed);
+            if (standIn.isThere())
+                menu.addItem (standInMenuId, juce::String::fromUTF8 ("先由 GPT 代答（文字会送到网上；不勾就换回 Aurora 自己）"), true, standInOn);
             if (brain.isThere())
                 menu.addItem (newBrainMenuId, juce::String::fromUTF8 ("Aurora 用新大脑（不勾就换回之前的）"), true, newBrainOn);
            #if AURORA_HAS_LOCAL_LLM
@@ -4589,6 +4779,8 @@ void AppController::menuItemSelected (int menuItemID, int)
 {
     if (menuItemID == helperMenuId)
         downloadOrCancelLocalModel();
+    if (menuItemID == standInMenuId)
+        setStandIn (! standInOn);
     if (menuItemID == newBrainMenuId)
         setNewBrain (! newBrainOn);
     if (menuItemID == webLookupMenuId)

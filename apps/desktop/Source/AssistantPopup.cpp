@@ -41,11 +41,14 @@ AssistantPopup::AssistantPopup (AssistantPanel& p) : panel (p)
     undoButton.onClick = [this] { if (panel.onUndo) panel.onUndo(); };
     sendButton.setButtonText (zh ("发送"));
     sendButton.onClick = [this] { submit (input.getText()); };
+    micButton.setTitle (zh ("用说的"));
+    micButton.onClick = [this] { if (onMicrophone) onMicrophone(); };
+    setVoice (false, false, 0.0f, {});
     closeButton.setButtonText (zh ("×"));
     closeButton.setTitle (zh ("关闭"));
     closeButton.onClick = [this] { if (onClose) onClose(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &asked, &reply, &input, &sendButton, &closeButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &asked, &reply, &input, &sendButton, &closeButton, &micButton })
         addAndMakeVisible (c);
     addChildComponent (applyButton);
     addChildComponent (notNowButton);
@@ -72,6 +75,7 @@ void AssistantPopup::submit (const juce::String& request)
 
     asked.setText (text, juce::dontSendNotification);
     input.clear();
+    fresh = false;
     panel.setRequestText (text);
     panel.submit();
 }
@@ -82,6 +86,42 @@ void AssistantPopup::setStatus (const juce::String& words)
         return;
     status = words;
     repaint();
+}
+
+void AssistantPopup::setWho (const juce::String& name)
+{
+    if (std::exchange (who, name) != name)
+        repaint();
+}
+
+void AssistantPopup::startOver()
+{
+    asked.setText ({}, juce::dontSendNotification);
+    fresh = true;
+    refresh();
+}
+
+void AssistantPopup::setVoice (bool possible, bool on, float level, const juce::String& doing)
+{
+    const bool moved = voiceOn != on || voiceLine.isEmpty() != doing.isEmpty();
+    micButton.setButtonText (zh (on ? "停" : "用说的"));
+    micButton.setAlpha (possible ? 1.0f : 0.5f);
+    micButton.setColour (juce::TextButton::buttonColourId, on ? theme::wine : theme::button);
+    voiceOn = on;
+    voiceLevel = level;
+    voiceLine = doing;
+    if (moved)
+    {
+        resized();
+        repaint();
+    }
+    repaint (voiceArea);
+}
+
+void AssistantPopup::visibilityChanged()
+{
+    if (! isVisible() && onClosed)
+        onClosed();
 }
 
 void AssistantPopup::refresh()
@@ -108,7 +148,7 @@ void AssistantPopup::refresh()
     }
     else
     {
-        text = panel.getLastAnswer().isNotEmpty() ? panel.getLastAnswer() : panel.getMessage();
+        text = fresh ? juce::String() : panel.getLastAnswer().isNotEmpty() ? panel.getLastAnswer() : panel.getMessage();
         if (text.isEmpty())
             text = zh ("我在。可以问我怎么用，也可以直接叫我改，改之前会先问你。");
     }
@@ -147,7 +187,23 @@ void AssistantPopup::paint (juce::Graphics& g)
 
     g.setColour (theme::dimText);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText (status.isEmpty() ? juce::String ("AURORA") : "AURORA" + zh (" · ") + status, getLocalBounds().removeFromTop (36).withTrimmedLeft (16).withTrimmedRight (44), juce::Justification::centredLeft, false);
+    g.drawFittedText (status.isEmpty() ? who : who + zh (" · ") + status, getLocalBounds().removeFromTop (36).withTrimmedLeft (16).withTrimmedRight (44), juce::Justification::centredLeft, 1, 0.8f);
+
+    if (voiceLine.isNotEmpty())
+    {
+        auto line = voiceArea;
+        if (voiceOn)
+        {
+            const auto bar = line.removeFromBottom (6).toFloat();
+            g.setColour (theme::button);
+            g.fillRoundedRectangle (bar, 3.0f);
+            g.setColour (theme::accent);
+            g.fillRoundedRectangle (bar.withWidth (juce::jmax (6.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, voiceLevel))), 3.0f);
+        }
+        g.setColour (theme::text);
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawFittedText (voiceLine, line, juce::Justification::centredLeft, 2, 0.8f);
+    }
 }
 
 void AssistantPopup::resized()
@@ -157,10 +213,15 @@ void AssistantPopup::resized()
     area.removeFromTop (6);
 
     auto inputRow = area.removeFromBottom (36);
-    sendButton.setBounds (inputRow.removeFromRight (64));
-    inputRow.removeFromRight (8);
+    sendButton.setBounds (inputRow.removeFromRight (56));
+    inputRow.removeFromRight (6);
+    micButton.setBounds (inputRow.removeFromRight (72));
+    inputRow.removeFromRight (6);
     input.setBounds (inputRow);
     area.removeFromBottom (8);
+    voiceArea = voiceLine.isEmpty() ? juce::Rectangle<int>() : area.removeFromBottom (voiceOn ? 40 : 34);
+    if (! voiceArea.isEmpty())
+        area.removeFromBottom (6);
 
     if (applyButton.isVisible() || notNowButton.isVisible() || doItButton.isVisible() || sourceButton.isVisible() || undoButton.isVisible())
     {

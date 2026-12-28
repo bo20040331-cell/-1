@@ -6,12 +6,12 @@
 namespace aurora::desktop
 {
 
-juce::File BrainCaller::findSetup()
+juce::File BrainCaller::findSetup() const
 {
-    const auto own = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("AURORA/aurora-brain.json");
+    const auto own = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("AURORA").getChildFile (fileName);
     return own.existsAsFile() ? own
                               : juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory()
-                                    .getSiblingFile (juce::String::fromUTF8 ("Aurora新大腦")).getChildFile ("aurora-brain.json");
+                                    .getSiblingFile (juce::String::fromUTF8 ("Aurora新大腦")).getChildFile (fileName);
 }
 
 core::Result BrainCaller::load (const juce::File& file)
@@ -42,7 +42,7 @@ void BrainCaller::wake()
     {
         auto arguments = setup.arguments;
         arguments.insert (arguments.end(), { "--hello", helloFile.getFullPathName().toStdString() });
-        program = ChildProgram::start (file, arguments, folder, folder.getChildFile (juce::String::fromUTF8 ("新大腦紀錄.txt")));
+        program = ChildProgram::start (file, arguments, folder, folder.getChildFile (fileName.upToLastOccurrenceOf (".", false, false) + juce::String::fromUTF8 ("-紀錄.txt")));
     }
     startedMs = juce::Time::getMillisecondCounter();
     startTimer (200);   // also when it did not start: whoever asks next hears why
@@ -53,7 +53,7 @@ void BrainCaller::sleep()
     program = nullptr;
     hello = {};
     if (isTimerRunning())
-        fail ("新大脑关着");
+        fail ("关着");
 }
 
 void BrainCaller::whenAwake (std::function<void (const agent::brain::Hello&)> then)
@@ -63,7 +63,7 @@ void BrainCaller::whenAwake (std::function<void (const agent::brain::Hello&)> th
     if (! isThere())
     {
         agent::brain::Hello none;
-        none.error = "这台电脑上没有新大脑";
+        none.error = (juce::String::fromUTF8 ("这台电脑上没有") + name).toStdString();
         return then (none);
     }
     waiting.push_back (std::move (then));
@@ -73,22 +73,22 @@ void BrainCaller::whenAwake (std::function<void (const agent::brain::Hello&)> th
 void BrainCaller::timerCallback()
 {
     if (program == nullptr)
-        return fail ("新大脑的程式开不起来");
+        return fail ("的程式开不起来");
 
     const bool running = program->isRunning();   // before the file: it may write why, then end
     agent::brain::Hello said;
     if (helloFile.existsAsFile() && agent::brain::parseHello (helloFile.loadFileAsString().toStdString(), said))
         return finish (said);
     if (! running)
-        return fail ("新大脑的程式自己结束了");
+        return fail ("的程式自己结束了");
     if (juce::Time::getMillisecondCounter() - startedMs > static_cast<juce::uint32> (patienceMs))
-        return fail ("新大脑太久没醒来");
+        return fail ("太久没醒来");
 }
 
 void BrainCaller::fail (const char* why)
 {
     agent::brain::Hello none;
-    none.error = why;
+    none.error = (name + juce::String::fromUTF8 (why)).toStdString();
     finish (none);
 }
 

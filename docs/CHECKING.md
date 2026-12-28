@@ -44,6 +44,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | MIDI 選「不送」，勾選的樂手在 AURORA 裡照樣被關成靜音，只有選了 Microsoft GS 才有聲音 | `MidiTapTests.cpp`：沒開埠時四個都勾著也要量得到聲音；開了再關，聲音要回來 |
 | 說「加一轨钢琴」只加了一條空的音訊軌；「把第二轨调小声」被退回 | `BrainTests.cpp`：在真的工程裡說這兩句，看音色、名字和音量 |
 | 用說的「復原」會離開首頁，對話框跟著不見 | `scripts/check_brain.py`：連續說「算了」「復原」「重做」 |
+| 即興工作室的大星球點了沒反應（它自己收走點擊），而檢查還是過，因為比的是上一句一樣的話 | `scripts/check_voice.py`：每一步說不同的話，再看圖 |
+| 送給 GPT 的東西夾帶了電腦裡的說明檔和資料夾名稱 | 用假的網路端把整份請求印出來看；`aurora_gpt.py` 的 `QUIET` 和 `isolatedDynamicTools` |
 | 大腦睡著後，打招呼只拿到固定回覆，而且不會叫醒它 | `scripts/check_brain.py`：過一分鐘再說話，要重新啟動 |
 | 繁體的「怎麼錄音」找不到說明；英文問調性（key）卻回答雲端金鑰 | `HelpKnowledgeTests.cpp` |
 | AURORA 重開後，GPT 要等有人用它才會出現 | `McpEndToEndTests.cpp`：重開三次，AI 沒開口也要自己回來，而且只報到一次 |
