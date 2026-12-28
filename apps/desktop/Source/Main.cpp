@@ -1611,6 +1611,9 @@ private:
                             check (lead ({ { "chords", "hello" } }).find ("Dm7 G7 Cmaj7") == std::string::npos
                                      && jam::chordsInWords (view.getLightInstrument().getSong()) == "Dm7 G7 Cmaj7", "chords that cannot be read change nothing");
                             tell ("大家停");
+                            // The players stop with the next piece of sound, not in the middle of this line.
+                            for (int i = 0; i < 100 && view.getLightInstrument().getShown().playing; ++i)
+                                juce::Thread::sleep (10);
                             page.refresh();
                             check (! view.getLightInstrument().getGuest().isInvited() && page.getBandLine().isEmpty(), "and everybody stops");
                             view.getLightInstrument().setStyle (jam::Style::own);
