@@ -525,7 +525,7 @@ namespace
 
     bool soundsUnsure (const std::string& words)
     {
-        return hasAny (words, std::array { "不知道", "不确定", "不確定", "不太清楚", "不清楚", "没听过", "沒聽過", "don't know", "not sure" });
+        return hasAny (words, std::array { "不知道", "不确定", "不確定", "不太清楚", "不清楚", "没听过", "沒聽過", "不太了解", "不了解", "不熟", "不太懂", "不懂这", "不懂這", "只懂音乐", "只懂音樂", "don't know", "not sure" });
     }
 
     /** At most so many bytes, never half a character. */

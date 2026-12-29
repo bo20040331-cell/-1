@@ -162,3 +162,14 @@ TEST_CASE ("Voice: samples from one thread to another", "[voice]")
     CHECK (ring->waiting() == 7);
     CHECK (ring->pop (out.data(), out.size()) == 7);
 }
+
+TEST_CASE ("Speech: what the ear writes, as a musician meant it", "[voice]")
+{
+    CHECK (asMusician ("大家改蓝调和弦，用C七F七G七一。") == "大家改蓝调和弦，用C7F7G7。");
+    CHECK (asMusician ("Am七、Bb九、F#m七") == "Am7、Bb9、F#m7");
+    CHECK (asMusician ("Cmaj七") == "Cmaj7");
+    CHECK (asMusician ("大家庭。") == "大家停。");
+    CHECK (asMusician ("大家庭") == "大家停");
+    for (const char* same : { "", "大家庭的歌", "写一首大家庭。", "鼓打四个小节，停两个小节。", "CD七张", "C 大调", "我有七个", "用 C7 F7", "\xe5\xa4", "C", "C\xe4" })
+        CHECK (asMusician (same) == same);
+}

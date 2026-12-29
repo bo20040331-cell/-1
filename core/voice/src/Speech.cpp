@@ -2,6 +2,7 @@
 #include "aurora/voice/Speech.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -207,6 +208,55 @@ core::Result fromWav (const std::string& b, std::vector<float>& samples, double&
         at = body + there + (there & 1);
     }
     return bad();
+}
+
+std::string asMusician (const std::string& heard)
+{
+    const auto isLetter = [] (char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto startsAt = [&heard] (std::size_t at, const char* word) { return heard.compare (at, std::char_traits<char>::length (word), word) == 0; };
+    const std::array marks { "。", "，", "！", "？", ".", ",", "!", "?", " " };
+    const auto isEnd = [&] (std::size_t at) { return at >= heard.size() || std::any_of (marks.begin(), marks.end(), [&] (const char* m) { return startsAt (at, m); }); };
+
+    for (const std::string wrong : { "大家庭", "大家亭", "大家挺" })
+        if (heard.starts_with (wrong) && std::all_of (heard.begin() + static_cast<std::ptrdiff_t> (wrong.size()), heard.end(), [&, at = wrong.size()] (char) mutable
+            {
+                // Only marks may follow: "大家庭的歌" is about a family.
+                const bool fine = (static_cast<unsigned char> (heard[at]) & 0xc0) == 0x80 || isEnd (at);
+                ++at;
+                return fine;
+            }))
+            return "大家停" + heard.substr (wrong.size());
+
+    std::string out;
+    bool afterChord = false;   // right behind a letter A to G that stands alone, with what belongs to it
+    for (std::size_t i = 0; i < heard.size();)
+    {
+        if (heard[i] >= 'A' && heard[i] <= 'G' && (i == 0 || ! isLetter (heard[i - 1])))
+        {
+            auto end = i + 1;
+            if (end < heard.size() && (heard[end] == '#' || heard[end] == 'b')) ++end;
+            for (const char* kind : { "maj", "min", "dim", "aug", "sus", "add", "m" })
+                if (startsAt (end, kind)) { end += std::char_traits<char>::length (kind); break; }
+            afterChord = end >= heard.size() || ! isLetter (heard[end]);
+            out += heard.substr (i, end - i);
+            i = end;
+            continue;
+        }
+        if (afterChord)
+        {
+            const char* digit = startsAt (i, "七") ? "7" : startsAt (i, "九") ? "9" : startsAt (i, "六") ? "6" : nullptr;
+            afterChord = false;
+            if (digit != nullptr)
+            {
+                out += digit;
+                i += 3;
+                if (startsAt (i, "一") && isEnd (i + 3)) i += 3;   // a breath at the end, heard as "one"
+                continue;
+            }
+        }
+        out += heard[i++];
+    }
+    return out;
 }
 
 } // namespace aurora::voice
