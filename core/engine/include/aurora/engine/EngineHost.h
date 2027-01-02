@@ -78,6 +78,15 @@ public:
         the microphone. Empty without an audio device. */
     analysis::OutputHistory& getOutputHistory() noexcept;
 
+    /** The sound device no longer waits for its loudspeaker (another program took it,
+        it was removed, ...). The project's playhead stands still meanwhile. Any thread. */
+    bool isSoundRunningAway() const noexcept;
+    /** Message thread: closes the sound device and opens it again, with its outputs.
+        False when there is no output to be had now. */
+    bool reopenSoundDevice();
+    /** For tests and the sound check only: false shows what happens without it. */
+    void setSoundGuard (bool) noexcept;
+
     //==============================================================================
     // External plug-ins (M4d). VST3 only for now.
 

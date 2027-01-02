@@ -40,6 +40,16 @@ AURORA 不自己寫 DAW 引擎，而是使用 Tracktion Engine（版本鎖定在
 - File > Audio Settings 開啟 JUCE 的裝置選擇視窗（輸出與輸入）。開啟的每個輸入（或立體聲對）出現在 Transport > Recording Input。
 - Rec 按鈕／Transport > Record（R）開始與停止錄音；錄音中按空白鍵也會停止並保留。錄音中執行其他命令（Ctrl+S、Ctrl+Z、New、Open、關閉）會先停止錄音並加入錄好的片段（一個 Undo 步驟）；所以錄音中按 Ctrl+Z 會移除剛錄的這段，錄音中關閉或 New／Open 會詢問是否存檔（`AppController::needsDiscardConfirmation`）。裝置設定由 Tracktion 的 DeviceManager 自動保存；狀態列在裝置改變時更新。
 
+### 聲音裝置不等人的時候（`SoundPace`）
+
+播放頭走多快，是看聲音裝置要了多少取樣。JUCE 的 Windows Audio 裝置有選輸出時只靠輸出來等；輸出被別的程式占走、被拔掉或沒有開任何聲道時，它不等就繼續要，播放時間會快幾十到幾百倍，而且沒有聲音。
+
+- `EngineHost` 在聲音執行緒上比對「要了幾秒的聲音」和真正過了幾秒。多出 0.3 秒就讓引擎送靜音、播放頭停住（不加鎖、不配置記憶體）。裝置自己的時鐘快一點、卡一下再補，都不算。
+- `AppController::watchSoundDevice()` 接著重新打開裝置，從原位置繼續。10 秒內又發生就停下來，並寫出原因。
+- 剛打開裝置時，引擎會丟掉那一刻的播放；`EditSession::wasCutOff()` 為真時，計時器再按一次（最多約兩秒）。
+
+**測試音檢查**：`AURORA --sound-check=報告.json` 在使用者選的裝置上放約 50 秒自己做的測試音，比對 3 秒、10 秒、停止、跳轉、重播和送出去的音量，檔案是 44.1k 和 48k 各一次。`--watch=30` 改成連放 30 秒、每 0.25 秒記一次速度；`--no-guard` 關掉看守，用來看故障本身。它用自己的專案、設定和自動存檔，不碰使用者的。量的是送給裝置的聲音，喇叭有沒有響還是要人聽。
+
 ## 混音（M4a）
 
 - 每條音軌的音量與聲像用 Tracktion 音軌自帶的 `VolumeAndPanPlugin`：`EditSession::setTrackVolumeDb`（-60 到 +6 dB）、`setTrackPan`（-1 左到 +1 右），只由 `SetTrackVolumeCommand`（`set_track_volume`）與 `SetTrackPanCommand`（`set_track_pan`）呼叫，可 Undo，隨專案存檔（屬於 Edit）。

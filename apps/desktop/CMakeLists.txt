@@ -67,11 +67,18 @@ target_sources(AuroraDesktop PRIVATE
     Source/ClipAnalyser.cpp
     Source/AudioSettingsDialog.h
     Source/AudioSettingsDialog.cpp
+    Source/SoundCheck.h
+    Source/SoundCheck.cpp
     Source/SmokeTest.h
     Source/SmokeTest.cpp)
 
 # JUCE/Tracktion definitions (JUCE_WEB_BROWSER=0 etc.) come from aurora::engine,
 # which also compiles the JUCE and Tracktion modules once for the whole app.
+# Which function is at which address, to read a crash dump by. Changes nothing in the program.
+if(MSVC)
+    target_link_options(AuroraDesktop PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/AURORA.map")
+endif()
+
 # Which source this is, for the record of operations. Taken when CMake configures;
 # on CI it is the commit in the artifact's name.
 execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

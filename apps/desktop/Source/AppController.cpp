@@ -106,7 +106,7 @@ namespace
     the engine's own: JUCE hands it a scratch buffer to fill and adds that to the output. */
 struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
 {
-    BodyAudioCallback (body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l, voice::SampleRing& v) : bridge (b), server (s), light (l), voiceOut (v) {}
+    BodyAudioCallback (const engine::EngineHost& h, body::AudioBridge& b, const body::BodyServer& s, jam::LightInstrument& l, voice::SampleRing& v) : host (h), bridge (b), server (s), light (l), voiceOut (v) {}
 
     void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs, float* const* outputs, int numOutputs,
                                            int numSamples, const juce::AudioIODeviceCallbackContext&) override
@@ -115,6 +115,14 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         const auto rate = sampleRate.load (std::memory_order_relaxed);
         const auto* input = numInputs > 0 ? inputs[0] : nullptr;
         const bool listening = input != nullptr && server.isConnected();   // nobody else may hear the microphone
+
+        if (host.isSoundRunningAway())
+        {
+            for (int channel = 0; channel < numOutputs; ++channel)
+                if (outputs[channel] != nullptr)
+                    juce::FloatVectorOperations::clear (outputs[channel], numSamples);
+            return;   // the players would race, too
+        }
 
         for (int done = 0; done < numSamples;)
         {
@@ -177,6 +185,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
     int chosenInput = 0;
     std::array<float, body::AudioBridge::maxBlockSamples> silence {};
 
+    const engine::EngineHost& host;
     body::AudioBridge& bridge;
     const body::BodyServer& server;
     body::BeatClock clock;
@@ -232,7 +241,7 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         bodyState.store (body::AiState::resting, std::memory_order_relaxed);
     };
     bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
-    bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument(), voiceOut);
+    bodyAudio = std::make_unique<BodyAudioCallback> (session.getEngineHost(), *audioBridge, *bodyServer, view.getLightInstrument(), voiceOut);
     session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
     view.getLightView().onAskInput = [this]
     {
@@ -4383,7 +4392,7 @@ void AppController::timerCallback()
 //==============================================================================
 void AppController::autosaveIfNeeded()
 {
-    if (autosave == nullptr || document.getCommandBus().isInTransaction() || session.isRecording())
+    if (autosave == nullptr || recoveryAsked || document.getCommandBus().isInTransaction() || session.isRecording())
         return;   // mid-drag: write it at the next check, once the drag is one finished step
 
     if (! document.hasUnsavedChanges())
@@ -4412,6 +4421,8 @@ void AppController::autosaveIfNeeded()
 
 void AppController::discardAutosave()
 {
+    if (recoveryAsked)
+        return;   // AURORA is closed or a project opened before the user has answered
     if (autosave != nullptr)
         autosave->discard();
     autosaveWritten = false;
@@ -4440,6 +4451,7 @@ void AppController::offerRecovery()
     if (autosave == nullptr || ! autosave->hasRecovery())
         return;
 
+    setRecoveryAsked (true);
     const auto original = autosave->getRecoveryOriginalFolder();
     const auto what = original ? "\"" + toFile (*original).getFileName() + "\"" : juce::String ("an unsaved project");
 
@@ -4450,6 +4462,7 @@ void AppController::offerRecovery()
                                           &view,
                                           juce::ModalCallbackFunction::create ([this] (int yes)
     {
+        setRecoveryAsked (false);
         if (yes != 0)
             (void) recoverAutosave();   // reports its own result
         else
@@ -4457,12 +4470,41 @@ void AppController::offerRecovery()
     }));
 }
 
+juce::String AppController::getStatusLine() const  { return view.getStatusMessage(); }
+juce::String AppController::getCommit()            { return AURORA_COMMIT; }
+
 /** The playhead only moves while the sound device asks for sound. If a device
     hangs (a remote-desktop speaker whose connection went away), open it again
     and go on; if that does not help, say so instead of standing still. */
 void AppController::watchSoundDevice()
 {
     const auto now = juce::Time::getMillisecondCounter();
+    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
+    auto& host = session.getEngineHost();
+    if (host.isSoundRunningAway())
+    {
+        // The loudspeaker is gone. The playhead stands still already.
+        const auto at = session.getPositionSeconds();
+        const auto wasPlaying = session.isPlaying();
+        if (session.isRecording())
+            (void) toggleRecording();   // keeps what was recorded so far
+        else if (wasPlaying)
+            session.stop();
+        const bool again = lastRunAwayMs != 0 && now - lastRunAwayMs < 10000;
+        lastRunAwayMs = juce::jmax (1u, now);
+        const bool back = host.reopenSoundDevice();
+        session.setPositionSeconds (at);
+        if (back && ! again)
+        {
+            if (wasPlaying)
+                session.play();
+            view.showStatusMessage (zh ("声音输出断了一下，已经重新打开"));
+        }
+        else
+            view.showStatusMessage (zh ("声音输出断了，可能被别的程序占用。关掉那个程序再按播放，或到 File → Audio Settings 换一个输出"), true);
+        refreshViews();
+        return;
+    }
     const auto position = session.getPositionSeconds();
     if (! session.isPlaying() || session.isRecording() || ! juce::approximatelyEqual (position, watchedPosition))
     {
@@ -4476,7 +4518,6 @@ void AppController::watchSoundDevice()
         return;
     watchedSinceMs = now;
 
-    const auto zh = [] (const char* utf8) { return juce::String::fromUTF8 (utf8); };
     if (soundRestarts >= 1)
     {
         session.stop();
@@ -4485,9 +4526,7 @@ void AppController::watchSoundDevice()
         return;
     }
     ++soundRestarts;
-    auto& devices = session.getEngineHost().getAudioDeviceManager();
-    devices.closeAudioDevice();
-    devices.restartLastAudioDevice();
+    (void) host.reopenSoundDevice();
     if (! session.isPlaying())
         session.play();
     view.showStatusMessage (zh ("声音设备卡住了，已经重新打开"));
@@ -4496,6 +4535,12 @@ void AppController::watchSoundDevice()
 void AppController::updateTransport()
 {
     watchSoundDevice();
+    if (! session.wasCutOff())
+        cutOffs = session.isPlaying() ? cutOffs : 0;
+    else if (++cutOffs <= 60)       // about two seconds: the device is being opened
+        session.play();
+    else
+        session.stop();
     // Stop by itself at the end of the last clip, so playback does not run on in silence.
     if (session.stopIfPastEnd())
         view.showStatusMessage ("Reached the end");

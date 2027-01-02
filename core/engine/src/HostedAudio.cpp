@@ -20,6 +20,7 @@ HostedAudio::HostedAudio (EngineHost& h, double rate, int block, int numInputs)
     params.inputChannels = numInputs;
     params.outputChannels = 2;
 
+    host.setSoundGuard (false);   // rendered as fast as the test likes
     audioIO.initialise (params);
     audioIO.prepareToPlay (rate, block);
     dm.dispatchPendingUpdates();
@@ -31,6 +32,7 @@ HostedAudio::~HostedAudio()
     dm.closeDevices();
     dm.removeHostedAudioDeviceInterface();
     dm.deviceManager.closeAudioDevice();
+    host.setSoundGuard (true);
 }
 
 void HostedAudio::process (juce::AudioBuffer<float>& buffer)

@@ -5,6 +5,7 @@
 #include "MainComponent.h"
 #include "MainWindow.h"
 #include "SmokeTest.h"
+#include "SoundCheck.h"
 #include "Theme.h"
 
 #include "aurora/analysis/ClipAnalysisStore.h"
@@ -102,8 +103,15 @@ public:
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
+        const auto words = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        const bool soundCheckMode = ! smoke && SoundCheck::isRequested (words);
+        if (soundCheckMode)
+            SoundCheck::copySettings();
+
         engine::EngineHost::Options options;
         options.scanPluginsInSeparateProcess = true;
+        if (soundCheckMode)
+            options.applicationName = SoundCheck::applicationName;
         if (smoke)
             options.applicationName = "AURORA Smoke Test";   // own settings: never adds to the user's plug-in list
         engineHost = std::make_unique<engine::EngineHost> (options);
@@ -116,7 +124,7 @@ public:
 
         // Autosave: one slot per user. Only the first running AURORA uses it, so two
         // windows never overwrite each other's snapshot. The smoke test uses its own slot.
-        if (smoke)
+        if (smoke || soundCheckMode)
             autosave = std::make_unique<project::Autosave> (toPath (getSmokeTestFolder().getChildFile ("Autosave.aurora")));
         else if (autosaveLock.enter (0))
             autosave = std::make_unique<project::Autosave> (toPath (juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
@@ -154,6 +162,15 @@ public:
             (void) controller->startBodyLink (getSmokeTestFolder().getChildFile ("body-link.json"));
             startSmokeTest (status, mainComponent);
         }
+        else if (soundCheckMode)
+        {
+            controller->localModelAllowed = false;
+            soundCheck = std::make_unique<SoundCheck> (words, *controller, *engineHost, *editSession, *document, getSmokeTestFolder(), [this] (bool ok)
+            {
+                setApplicationReturnValue (ok ? 0 : 1);
+                quit();
+            });
+        }
         else
         {
             if (const auto r = controller->startBodyLink(); r.failed())
@@ -173,6 +190,7 @@ public:
         if (smokeMode) writeSmokeLogLine ("shutdown: begin");
         writeSmokeLogLine ("shutdown: destroy smoke timer");
         smokeTest.reset();
+        soundCheck.reset();
 
        #if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu (nullptr);
@@ -1833,6 +1851,17 @@ private:
             check (controller->importAudioFile (wav).wasOk(), "unsaved import before New");
             controller->autosaveIfNeeded();
             check (autosave->hasRecovery(), "autosave written again");
+            {
+                // The question "restore?" is still open: nothing may touch the work it is about.
+                const auto kept = toFile (autosave->getSlotFolder()).getChildFile ("edit.tracktionedit").loadFileAsString();
+                controller->setRecoveryAsked (true);
+                check (controller->importAudioFile (wav).wasOk(), "import while the question is open");
+                controller->autosaveIfNeeded();
+                controller->discardAutosave();
+                check (kept.isNotEmpty() && toFile (autosave->getSlotFolder()).getChildFile ("edit.tracktionedit").loadFileAsString() == kept,
+                       "work to be restored stays until the user has answered");
+                controller->setRecoveryAsked (false);
+            }
             controller->startNewProject();   // discards the unsaved change
             check (! autosave->hasRecovery(), "autosave deleted right after New");
             controller->startNewProject();
@@ -2078,6 +2107,7 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<AppController> controller;
     std::unique_ptr<SmokeTest> smokeTest;
+    std::unique_ptr<SoundCheck> soundCheck;
     juce::File smokeTestFolder;
     bool smokeMode = false;
     std::unique_ptr<project::Autosave> autosave;

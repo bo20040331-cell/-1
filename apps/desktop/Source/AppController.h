@@ -387,6 +387,9 @@ public:
 
     /** New project without asking about unsaved changes (File > New asks first). */
     void startNewProject();
+    /** For the sound check's report. */
+    juce::String getStatusLine() const;
+    static juce::String getCommit();
 
     /** Opens a project folder without asking about unsaved changes (File > Open asks
         first). On success playback stops and the Edit is emptied. */
@@ -406,6 +409,8 @@ public:
     /** If the autosave slot holds work from a session that did not end normally,
         asks whether to restore it (yes: open it as unsaved work, no: delete it). */
     void offerRecovery();
+    /** From asking until the answer, the saved work is neither overwritten nor deleted. */
+    void setRecoveryAsked (bool asked) noexcept     { recoveryAsked = asked; }
 
     /** Restores the autosave without asking (offerRecovery's "yes"; smoke test). */
     core::Result recoverAutosave();
@@ -667,7 +672,9 @@ private:
     juce::uint32 lastPluginWindowCheckMs = 0;
     double watchedPosition = -1.0;        ///< watchSoundDevice
     juce::uint32 watchedSinceMs = 0;
-    int soundRestarts = 0;
+    int soundRestarts = 0, cutOffs = 0;
+    bool recoveryAsked = false;
+    juce::uint32 lastRunAwayMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };
