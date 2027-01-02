@@ -39,10 +39,24 @@ public:
     template <typename Tell>
     void process (const float* mono, std::size_t count, Tell&& tell) noexcept
     {
+        process (mono, count, tell, [] (double) noexcept {});
+    }
+
+    /** Calls `struck (seconds)` too: when a string was struck, also a chord that is not told.
+        Known a little later, so the seconds may be before the first sample given here. */
+    template <typename Tell, typename Struck>
+    void process (const float* mono, std::size_t count, Tell&& tell, Struck&& struck) noexcept
+    {
         for (std::size_t i = 0; i < count; ++i)
             if (take (mono[i]))
-                if (const auto h = look(); h.note >= 0)
-                    tell (h, (double) i / rate);
+            {
+                const auto h = look();
+                const auto now = (double) i / rate;
+                if (strokeHops > 0)
+                    struck (now - (double) ((float) ((std::size_t) strokeHops * hop) / slowRate) - 0.008);
+                if (h.note >= 0)
+                    tell (h, now);
+            }
     }
 
     float getLevel() const noexcept                     { return levels[0]; }   ///< RMS
@@ -84,7 +98,9 @@ private:
     std::array<float, 6> crisps {}, levels {};     ///< of the last hops, newest first
     float loudest = 0.0f, peak = 0.0f;
     int note = -1, candidate = -1, agreed = 0, sincePick = 1000, age = 0;
-    bool pickTold = true, own = false;
+    bool pickTold = true, own = false, strokeWaits = false;
+    int sinceStroke = 1000;
+    int strokeHops = 0;                 ///< just told: a stroke, this many hops ago
 
     static constexpr std::size_t ownSize = 4096;    ///< a quarter of a second: through the speakers, the air and two buffers
     std::array<Filter, 3> ownFilters;

@@ -53,6 +53,9 @@ void GuitarEar::reset() noexcept
     note = candidate = -1;
     sincePick = 1000;
     pickTold = true;
+    strokeWaits = false;
+    strokeHops = 0;
+    sinceStroke = 1000;
 }
 
 bool GuitarEar::isLoud() const noexcept
@@ -199,6 +202,19 @@ GuitarEar::Heard GuitarEar::look() noexcept
         peak = level;
     }
     peak = std::max (peak, level);
+    strokeHops = 0;
+    // For the beat it has to be a clear one: the strings of a chord swell and fade against each other, too.
+    ++sinceStroke;
+    if (level > floor && (level > 2.5f * before || (crisp > 2.0f * lately && crisp > 0.012f * level)) && sinceStroke > forAWhile)
+    {
+        sinceStroke = 0;
+        strokeWaits = true;
+    }
+    if (strokeWaits && sinceStroke >= 4)
+    {
+        strokeWaits = false;
+        strokeHops = isOwn() ? 0 : sinceStroke;
+    }
 
     if (level < std::max (floor, 0.2f * peak))
     {
@@ -241,7 +257,14 @@ GuitarEar::Heard GuitarEar::look() noexcept
         }
     }
     if (picked)
+    {
         own = isOwn();
+        if (! own && ! strokeWaits && strokeHops == 0 && sinceStroke > forAWhile)
+        {
+            strokeHops = std::max (3, sincePick < 8 ? sincePick : 3);      // softly, but it is another note
+            sinceStroke = strokeHops;
+        }
+    }
     if (own || note < 0 || agreed == 0 || (double) ((float) age * hopSeconds) > longestNote)
         return {};
     return { note, std::clamp (0.15f + 0.75f * level / (loudest + 1.0e-9f), 0.0f, 1.0f), picked };

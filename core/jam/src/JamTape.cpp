@@ -23,6 +23,56 @@ namespace
     }
 }
 
+namespace
+{
+    /** Players who follow somebody get faster and slower; a take has one tempo. This tells when
+        something would have happened at that one, so that it stays on its beat. */
+    class EvenTime
+    {
+    public:
+        explicit EvenTime (double bpmOfTake) : bpm (bpmOfTake) {}
+
+        void add (const TapeEvent& e)
+        {
+            if (e.step < 0 || ! (e.bpm > 0.0) || ! (bpm > 0.0))
+                return;
+            const auto beat = e.step / 16 * 4.0 + e.intoBar * e.bpm / 60.0;
+            if (points.empty())
+            {
+                points.push_back ({ e.time, e.time, beat, e.bpm });
+                return;
+            }
+            const auto& last = points.back();
+            const auto passed = e.time - last.time, byClock = passed * last.bpm / 60.0, beats = beat - last.beat;
+            if (passed <= 0.0)
+                return;
+            changes = changes || std::abs (e.bpm - bpm) > 1.0e-6;
+            // They were moved to another place in the song, or had stopped: only the clock counts.
+            const bool goesOn = beats > 0.0 && std::abs (beats - byClock) < 0.3 + 0.3 * byClock;
+            points.push_back ({ e.time, last.even + (goesOn ? beats : byClock) * 60.0 / bpm, beat, e.bpm });
+        }
+
+        double operator() (double time) const
+        {
+            if (! changes)
+                return time;
+            auto after = std::upper_bound (points.begin(), points.end(), time, [] (double t, const Point& p) { return t < p.time; });
+            if (after == points.begin())
+                return points.front().even - (points.front().time - time) * points.front().bpm / bpm;
+            const auto& p = *(after - 1);
+            if (after == points.end())
+                return p.even + (time - p.time) * p.bpm / bpm;
+            return p.even + (time - p.time) * (after->even - p.even) / (after->time - p.time);
+        }
+
+    private:
+        struct Point { double time, even, beat, bpm; };
+        std::vector<Point> points;
+        double bpm = 0.0;
+        bool changes = false;
+    };
+}
+
 void JamTape::forget()
 {
     events.clear();
@@ -134,7 +184,19 @@ Take JamTape::make (double from, double to) const
     for (auto& h : hands)
         letGo (h, to, 0.0f);
 
-    double first = to, last = from;
+    EvenTime even (take.bpm);
+    for (const auto& e : events)
+        if (e.time >= from && e.time <= to)
+            even.add (e);
+    for (auto& [who, notes] : played)
+        for (auto& [n, level] : notes)
+        {
+            const auto end = even (n.start + n.length);
+            n.start = even (n.start);
+            n.length = std::max (1.0e-3, end - n.start);
+        }
+
+    double first = even (to), last = even (from);
     for (auto& [who, notes] : played)
         for (const auto& [n, level] : notes)
         {
