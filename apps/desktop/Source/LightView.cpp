@@ -414,6 +414,11 @@ void LightView::showGuitar (const jam::LightInstrument::Shown& shown, double tim
         return;
     if (shown.inputLevel > 0.005f)
         guitarHeardAt = time;
+    if (const auto key = instrument.takeHeardKey())
+    {
+        instrument.setKey (*key);   // or the answers would be out of tune with him
+        showSettings();
+    }
     if (shown.heardNote >= 0 && shown.heardNote != guitarNote)
     {
         guitarWarned = false;
