@@ -37,7 +37,10 @@ class Check(check_voice.Check):
         p, data = self.play_guitar(*a, **k)
         import threading
         t = threading.Thread(target=lambda: (p.stdin.write(data), p.stdin.close())); t.start(); seen = []
-        while p.poll() is None: seen.append(look()); time.sleep(0.03)
+        end = None      # a sound server holds the last second back
+        while end is None or time.time() < end:
+            if end is None and p.poll() is not None: end = time.time() + 1.5
+            seen.append(look()); time.sleep(0.03)
         t.join(); return seen
 
     def run(self):
@@ -60,6 +63,16 @@ class Check(check_voice.Check):
                 self.expect([n for n in seen if n in want] == want and len(seen) <= len(want) + 1, f"played {want}, heard {seen}")
             self.check("switched on, every note arrives under its own name", on)
 
+            def answer():
+                self.expect(here()["playing"], "they did not begin with the first note")
+                self.while_playing(here, [52, 55, 57, 59], 0.4); t = time.time(); who = set()
+                while time.time() < t + 8: who.add(here()["speaker"]); time.sleep(0.05)
+                self.shot("guitar-3b-answered"); self.expect(3 in who, f"the guitarist did not answer: {who}")
+                self.expect(self.loudest(3) > 0.03, "nothing came out of the loudspeaker")
+                self.click(*self.band); self.click(1111, 137); time.sleep(1)     # the menu's first line: stop
+                self.while_playing(here, [52, 55], 0.4); self.expect(not here()["playing"], "stopped players began again by themselves")
+            self.check("they begin with him, and the guitarist answers", answer)
+
             for socket in (0, 1):
                 def second():
                     time.sleep(1.5); seen = names(self.while_playing(lambda: here()["guitar_note"], [52, 59, 52], 0.7, channels=2, socket=socket))
@@ -73,6 +86,7 @@ class Check(check_voice.Check):
             def record():
                 self.click(*self.record); self.while_playing(here, [52, 55, 57, 59, 57, 55], 0.5); time.sleep(0.5); self.click(*self.record); time.sleep(1.5); self.shot("guitar-5-recorded")
                 self.expect(au.tool("get_project")["midi_clips"], "the phrase is lost")
+                names = [(t["name"], t.get("instrument")) for t in au.tool("get_project")["tracks"]]; self.expect("吉他" in str(names) and "Guitar" in str(names) and "人声" not in str(names), f"tracks {names}")
                 text = str(au.tool("get_notes", from_beat=0, to_beat=400)); print("        recorded:", text[:400])
                 self.expect("E3" in text and "G3" in text or "52" in text and "55" in text, "the notes are not the ones played")
             self.check("the phrase comes into the project when it is recorded", record)

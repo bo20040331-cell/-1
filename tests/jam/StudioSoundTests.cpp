@@ -174,7 +174,16 @@ TEST_CASE ("Studio sound: it ends, is never too loud, and nonsense does nothing"
         CHECK (std::all_of (out.begin(), out.end(), [] (float v) { return std::isfinite (v) && std::abs (v) < 8.0f; }));
         CHECK (std::all_of (out.end() - 4800, out.end(), [] (float v) { return std::abs (v) < 0.003f; }));
         // A held note goes on as long as it is held, but for the ones that fade like a string.
-        if (p >= (int) StudioPart::strings)
+        if (p == (int) StudioPart::guitar)
+        {
+            s->noteOn (60, 101, 0.16, 0);
+            out.assign (out.size(), 0.0f);
+            s->render (out.data(), out.size());
+            const auto loud = [] (float v) { return std::abs (v) > 0.02f; };
+            CHECK (std::any_of (out.begin() + rate / 2, out.begin() + rate / 2 + 4800, loud));
+            CHECK (std::none_of (out.end() - 4800, out.end(), loud));
+        }
+        else if (p >= (int) StudioPart::strings)
         {
             s->noteOn (60, 101, 0.16, 0);
             out.assign (out.size(), 0.0f);

@@ -398,11 +398,12 @@ void LightView::setHearsGuitar (bool on)
         on = false;
     }
     else if (on)
-        caption.setText (zh ("在听你的吉他（") + input + zh ("），弹一句试试。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
+        caption.setText (zh ("在听你的吉他（") + input + zh ("）。弹一句，伴奏就跟着起来，你停下来吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
     instrument.setGuitarEar (on);
     guitarHeardAt = now();
     guitarNote = -1;
     guitarWarned = false;
+    guitarStarts = on;
     guitarButton.setToggleState (on, juce::dontSendNotification);
     guitarButton.setButtonText (zh (on ? "听我的吉他：开" : "听我的吉他：关"));
 }
@@ -421,7 +422,9 @@ void LightView::showGuitar (const jam::LightInstrument::Shown& shown, double tim
     }
     if (shown.heardNote >= 0 && shown.heardNote != guitarNote)
     {
-        guitarWarned = false;
+        guitarWarned = true;   // it arrives; a pause is a pause
+        if (std::exchange (guitarStarts, false) && ! shown.playing)
+            instrument.startBand();   // once: who stops them afterwards wants them to stay quiet
         guitarButton.setButtonText (zh ("听到 ") + juce::MidiMessage::getMidiNoteName (shown.heardNote, true, true, 4));
     }
     else if (shown.heardNote < 0 && guitarNote >= 0)
@@ -581,11 +584,12 @@ void LightView::refresh()
     {
         exchanges = shown.exchange.count;
         const auto from = shown.exchange.from, to = shown.exchange.to;
+        const auto nameOf = [this] (int p) { return zh (p == (int) jam::Player::strings && instrument.hasGuitarEar() ? "吉他手" : playerNames[p]); };
         threads.push_back ({ from, to, time });
         if (shown.guest)
             caption.setText (zh ("AI 乐手接你的话。"), juce::dontSendNotification);
         else if (to >= 0)
-            caption.setText (zh ("伴奏的") + zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
+            caption.setText (zh ("伴奏的") + nameOf (to) + (from < 0 ? zh ("接你的话。") : zh ("回") + nameOf (from) + zh ("。")),
                              juce::dontSendNotification);
     }
 

@@ -66,6 +66,7 @@ void StudioSound::noteOn (int pitch, int velocity, double sixteenth, int step) n
         case StudioPart::bass:      play (solo ? K::soloBass : K::bass, six * (solo ? 3.0f : step % 8 != 0 ? 2.0f : 5.0f), true); break;
         case StudioPart::piano:     play (solo ? K::soloPiano : K::piano, six * (solo ? 3.0f : step != 0 ? 4.0f : 8.0f), true); break;
         case StudioPart::strings:   play (solo ? K::soloStrings : K::pad, six * (solo ? 3.0f : 16.0f), true); break;
+        case StudioPart::guitar:    play (K::soloGuitar, six * 8.0f, true); break;
         case StudioPart::human:
         case StudioPart::violin:
         case StudioPart::lowVoice:  break;

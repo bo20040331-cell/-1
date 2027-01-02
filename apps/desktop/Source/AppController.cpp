@@ -1833,7 +1833,7 @@ void AppController::registerBodyTools()
         const auto shown = instrument.getShown();
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
                    { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() },
-                   { "hears_guitar", instrument.hasGuitarEar() }, { "guitar_note", shown.heardNote } };
+                   { "hears_guitar", instrument.hasGuitarEar() }, { "guitar_note", shown.heardNote }, { "speaker", shown.speaker } };
         while (const auto p = instrument.getGuest().takeYours())
         {
             answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "ended_at_beat", p->endStep / 4.0 },
@@ -4012,9 +4012,10 @@ core::Result AppController::keepTake (const jam::Take& take)
             case jam::TakePart::Who::yourHand:
             {
                 struct Voice { const char* name; engine::InstrumentPreset preset; };
-                constexpr std::array<Voice, jam::numVoiceKinds> voices { { { "人声", engine::InstrumentPreset::studioVoice },
-                    { "小提琴", engine::InstrumentPreset::studioViolin }, { "贝斯", engine::InstrumentPreset::studioLowVoice } } };
-                const auto& v = voices[(size_t) juce::jlimit (0, jam::numVoiceKinds - 1, part.index)];
+                constexpr std::array<Voice, jam::numVoiceKinds + 1> voices { { { "人声", engine::InstrumentPreset::studioVoice },
+                    { "小提琴", engine::InstrumentPreset::studioViolin }, { "贝斯", engine::InstrumentPreset::studioLowVoice },
+                    { "吉他", engine::InstrumentPreset::studioGuitar } } };
+                const auto& v = voices[(size_t) juce::jlimit (0, jam::numVoiceKinds, part.index)];
                 name = zh ("你 · ") + zh (v.name);
                 preset = v.preset;
                 break;
@@ -4022,9 +4023,10 @@ core::Result AppController::keepTake (const jam::Take& take)
             case jam::TakePart::Who::player:
             {
                 struct Track { const char* name; engine::InstrumentPreset preset; };
-                constexpr std::array<Track, jam::numPlayers> players { { { "鼓", engine::InstrumentPreset::studioDrums }, { "贝斯", engine::InstrumentPreset::studioBass },
-                    { "钢琴", engine::InstrumentPreset::studioPiano }, { "弦乐", engine::InstrumentPreset::studioStrings } } };
-                const auto& p = players[(size_t) juce::jlimit (0, (int) jam::numPlayers - 1, part.index)];
+                constexpr std::array<Track, jam::numPlayers + 1> players { { { "鼓", engine::InstrumentPreset::studioDrums }, { "贝斯", engine::InstrumentPreset::studioBass },
+                    { "钢琴", engine::InstrumentPreset::studioPiano }, { "弦乐", engine::InstrumentPreset::studioStrings },
+                    { "吉他手", engine::InstrumentPreset::studioGuitar } } };
+                const auto& p = players[(size_t) juce::jlimit (0, (int) jam::numPlayers, part.index)];
                 name = zh (p.name);
                 preset = p.preset;
                 break;
@@ -4056,7 +4058,7 @@ core::Result AppController::keepTake (const jam::Take& take)
         result = document.execute (std::make_unique<engine::SetInstrumentCommand> (session, track, preset));
         if (result.wasOk())
             result = document.execute (std::make_unique<engine::RenameTrackCommand> (session, track, name.toStdString()));
-        if (result.wasOk() && part.who == jam::TakePart::Who::yourHand)
+        if (result.wasOk() && part.who == jam::TakePart::Who::yourHand && part.index != jam::TakePart::yourGuitar)
         {
             // The echo of the studio, as an effect of the track: the user can take it off.
             auto addEcho = std::make_unique<engine::AddEffectCommand> (session, track, engine::EffectKind::delay);

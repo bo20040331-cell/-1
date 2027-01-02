@@ -309,3 +309,34 @@ TEST_CASE ("Guitar: what leaks from the speakers into the microphone is not you"
         CHECK (wrong <= 1);
     }
 }
+
+TEST_CASE ("Guitar: on the tape you and the guitarist have a part of your own, not the voice's nor the strings'", "[jam][guitar]")
+{
+    TapeFeed feed;
+    const auto tell = [&feed] (TapeEvent::Kind kind, int hand, Sound sound, double time)
+    {
+        TapeEvent e;
+        e.kind = kind;
+        e.hand = hand;
+        e.sound = sound;
+        e.time = time;
+        feed.push (e);
+    };
+    tell (TapeEvent::Kind::handOn, 0, { Sound::Kind::kick, 60, 0.1f, 0.5f }, 1.0);
+    tell (TapeEvent::Kind::handOff, 0, { Sound::Kind::kick, 60, 0.1f, 0.5f }, 1.5);
+    tell (TapeEvent::Kind::handOn, TapeEvent::guitarHand, { Sound::Kind::kick, 52, 0.1f, 0.5f }, 2.0);
+    tell (TapeEvent::Kind::handOff, TapeEvent::guitarHand, { Sound::Kind::kick, 52, 0.1f, 0.5f }, 2.5);
+    tell (TapeEvent::Kind::sound, 0, { Sound::Kind::pad, 64, 0.5f, 0.3f }, 3.0);
+    tell (TapeEvent::Kind::sound, 0, { Sound::Kind::soloGuitar, 67, 0.5f, 0.3f }, 3.0);
+    JamTape tape;
+    tape.collect (feed);
+    const auto take = tape.getJustPlayed (5.0);
+    REQUIRE (take.parts.size() == 4);
+    CHECK (take.parts[0].index == (int) VoiceKind::human);
+    CHECK (take.parts[1].index == TakePart::yourGuitar);
+    CHECK (take.parts[1].who == TakePart::Who::yourHand);
+    CHECK (take.parts[1].notes.at (0).pitch == 52);
+    CHECK (take.parts[2].index == (int) Player::strings);
+    CHECK (take.parts[3].index == TakePart::guitarist);
+    CHECK (take.parts[3].who == TakePart::Who::player);
+}

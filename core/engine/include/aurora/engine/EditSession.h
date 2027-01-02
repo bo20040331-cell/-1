@@ -45,9 +45,10 @@ enum class InstrumentPreset
     studioStrings,
     studioVoice,
     studioViolin,
-    studioLowVoice
+    studioLowVoice,
+    studioGuitar
 };
-inline constexpr int numInstrumentPresets = 14;
+inline constexpr int numInstrumentPresets = 15;
 
 /** Display name and stable command value for a built-in instrument preset. */
 const char* instrumentPresetName (InstrumentPreset) noexcept;

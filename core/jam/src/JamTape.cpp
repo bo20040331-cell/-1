@@ -73,7 +73,7 @@ Take JamTape::make (double from, double to) const
 {
     using Notes = std::vector<std::pair<TakePart::Note, float>>;   // with how loud it was
     std::map<std::pair<int, int>, Notes> played;
-    struct Held { bool on = false; int pitch = 0; VoiceKind voice = VoiceKind::human; double since = 0.0; float level = 0.0f; };
+    struct Held { bool on = false; int pitch = 0; int voice = 0; double since = 0.0; float level = 0.0f; };
     std::array<Held, 8> hands;
 
     Take take;
@@ -87,7 +87,7 @@ Take JamTape::make (double from, double to) const
     const auto letGo = [&] (Held& h, double at, float level)
     {
         if (h.on && at - h.since >= shortestNote)
-            keep (TakePart::Who::yourHand, (int) h.voice, h.pitch, h.since, at, std::max (h.level, level));
+            keep (TakePart::Who::yourHand, h.voice, h.pitch, h.since, at, std::max (h.level, level));
         h.on = false;
     };
 
@@ -106,7 +106,7 @@ Take JamTape::make (double from, double to) const
             {
                 auto& h = hands[(std::size_t) e.hand % hands.size()];
                 letGo (h, e.time, 0.0f);
-                h = { true, e.sound.pitch, e.voice, e.time, e.sound.level };
+                h = { true, e.sound.pitch, e.hand == TapeEvent::guitarHand ? TakePart::yourGuitar : (int) e.voice, e.time, e.sound.level };
                 break;
             }
             case TapeEvent::Kind::handOff:
@@ -125,7 +125,7 @@ Take JamTape::make (double from, double to) const
                 if (player == Player::drums && e.time < from)
                     break;                  // the hit is over; only its beginning counts
                 const bool guest = e.sound.guest > 0;
-                keep (guest ? TakePart::Who::guest : TakePart::Who::player, guest ? e.sound.guest : (int) player,
+                keep (guest ? TakePart::Who::guest : TakePart::Who::player, guest ? e.sound.guest : e.sound.kind == Sound::Kind::soloGuitar ? TakePart::guitarist : (int) player,
                       midi.note, e.time, e.time + midi.seconds, e.sound.level, isSolo (e.sound));
                 break;
             }

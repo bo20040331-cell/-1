@@ -27,6 +27,7 @@ struct TapeEvent
     Kind kind = Kind::sound;
     Sound sound;                            ///< of a hand: pitch and level only
     int hand = 0;
+    static constexpr int guitarHand = 2;    ///< after the real hands: the guitar that is plugged in
     VoiceKind voice = VoiceKind::human;
     double time = 0.0;                      ///< seconds on the instrument's own clock
     int step = -1;                          ///< sixteenth notes since the players began; -1: no beat
@@ -72,11 +73,12 @@ private:
 /** One player's notes, ready for a track of his own. */
 struct TakePart
 {
+    static constexpr int yourGuitar = numVoiceKinds, guitarist = (int) numPlayers;
     enum class Who : int { yourHand, player, guest };
     struct Note { int pitch = 60; double start = 0.0, length = 0.1; int velocity = 100; };   ///< seconds from the take's beginning
 
     Who who = Who::yourHand;
-    int index = 0;                          ///< the VoiceKind, the Player, or the guest's number (Phrase::guest)
+    int index = 0;                          ///< the VoiceKind, the Player, yourGuitar, guitarist, or the guest's number (Phrase::guest)
     std::vector<Note> notes;                ///< by start, then pitch; no two with the same pitch overlap
 };
 

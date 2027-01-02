@@ -178,7 +178,8 @@ private:
     std::uint32_t yoursTold = 0;
     struct Held { int note = -1; VoiceKind voice = VoiceKind::human; float loudest = 0.0f; };
     Held guitarHeld;
-    static constexpr int guitarHand = (int) numHands;   ///< on the tape
+    static constexpr int guitarHand = TapeEvent::guitarHand;
+    static_assert (guitarHand == (int) numHands);
     std::array<Held, numHands> held;                    ///< the notes the tape was told of
     Players band;
     GuitarEar guitarEar;

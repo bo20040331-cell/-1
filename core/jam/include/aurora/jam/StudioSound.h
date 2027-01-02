@@ -10,8 +10,8 @@
 namespace aurora::jam
 {
 /** Whose sound it is. */
-enum class StudioPart : int { drums, bass, piano, strings, human, violin, lowVoice };
-inline constexpr int numStudioParts = 7;
+enum class StudioPart : int { drums, bass, piano, strings, human, violin, lowVoice, guitar };
+inline constexpr int numStudioParts = 8;
 
 /** How loud a note was in the studio, as a MIDI velocity, and back. An odd velocity
     is a solo note and an even one accompaniment: they do not sound alike, and nobody
@@ -38,7 +38,7 @@ public:
     void silence() noexcept;
 
 private:
-    bool isHand() const noexcept { return part >= StudioPart::human; }
+    bool isHand() const noexcept { return part >= StudioPart::human && part <= StudioPart::lowVoice; }
 
     StudioPart part = StudioPart::piano;
     double sampleRate = 48000.0;

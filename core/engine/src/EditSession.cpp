@@ -43,6 +43,7 @@ const char* instrumentPresetName (InstrumentPreset preset) noexcept
         case InstrumentPreset::studioVoice: return "Studio Voice";
         case InstrumentPreset::studioViolin: return "Studio Violin";
         case InstrumentPreset::studioLowVoice: return "Studio Low Voice";
+        case InstrumentPreset::studioGuitar: return "Studio Guitar";
     }
     return "Piano";
 }
@@ -65,6 +66,7 @@ std::string_view instrumentPresetId (InstrumentPreset preset) noexcept
         case InstrumentPreset::studioVoice: return "studio_voice";
         case InstrumentPreset::studioViolin: return "studio_violin";
         case InstrumentPreset::studioLowVoice: return "studio_low_voice";
+        case InstrumentPreset::studioGuitar: return "studio_guitar";
     }
     return {};
 }
@@ -1342,7 +1344,8 @@ namespace
             case InstrumentPreset::studioStrings:
             case InstrumentPreset::studioVoice:
             case InstrumentPreset::studioViolin:
-            case InstrumentPreset::studioLowVoice:       return;
+            case InstrumentPreset::studioLowVoice:
+            case InstrumentPreset::studioGuitar:         return;
         }
 
         for (int i = 0; i < synth.oscParams.size(); ++i)

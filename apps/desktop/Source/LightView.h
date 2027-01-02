@@ -142,7 +142,7 @@ private:
     void showGuitar (const jam::LightInstrument::Shown&, double time);
     double guitarHeardAt = 0.0;
     int guitarNote = -1;
-    bool guitarWarned = false;
+    bool guitarWarned = false, guitarStarts = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation;
     juce::String listening;
