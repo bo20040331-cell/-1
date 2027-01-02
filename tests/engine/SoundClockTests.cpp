@@ -144,6 +144,17 @@ struct Desk
             if (! juce::detail::dispatchNextMessageOnSystemQueue (true))
                 juce::Thread::sleep (1);
     }
+    /** As the app does it: the engine drops a play that comes while the device is being opened. */
+    void play()
+    {
+        session.play();
+        for (int i = 0; i < 40; ++i)
+        {
+            wait (25);
+            if (session.wasCutOff())
+                session.play();
+        }
+    }
     double ran (int ms)
     {
         const auto from = session.getPositionSeconds(), t = juce::Time::getMillisecondCounterHiRes();
@@ -169,7 +180,7 @@ TEST_CASE ("Sound clock: without the guard, an output that is gone makes the pro
         d.open (48000.0, ! noChannel);
         d.outputActive = noChannel;
         d.wait (200);
-        d.session.play();
+        d.play();
         CHECK (d.ran (500) > 20.0);
         d.host.setSoundGuard (true);
     }
@@ -187,8 +198,7 @@ TEST_CASE ("Sound clock: three seconds are three seconds, and a lost output stop
         REQUIRE (bus.execute (std::make_unique<engine::ImportAudioClipCommand> (d.session, tests::writeSineWav (temp.folder.getChildFile ("tone.wav"), 12.0))).wasOk());
         d.wait (300);
         d.session.setPositionSeconds (0.0);
-        d.session.play();
-        d.wait (500);
+        d.play();
         WindowsLikeDevice::loudest = 0.0f;
         CHECK (std::abs (d.ran (2000) - 1.0) < 0.05);
         CHECK (WindowsLikeDevice::loudest > 0.2f);
@@ -204,12 +214,11 @@ TEST_CASE ("Sound clock: three seconds are three seconds, and a lost output stop
 
         // The loudspeaker goes: time stands still at once.
         d.session.setPositionSeconds (1.0);
-        d.session.play();
-        d.wait (300);
+        d.play();
         d.outputActive = false;
         d.wait (300);
         CHECK (d.host.isSoundRunningAway());
-        CHECK (d.session.getPositionSeconds() < 2.5);
+        CHECK (d.session.getPositionSeconds() < 3.2);
         const auto stood = d.session.getPositionSeconds();
         d.wait (1000);
         CHECK (d.session.getPositionSeconds() - stood < 0.1);
@@ -220,8 +229,7 @@ TEST_CASE ("Sound clock: three seconds are three seconds, and a lost output stop
         d.wait (300);
         CHECK_FALSE (d.host.isSoundRunningAway());
         if (! d.session.isPlaying())
-            d.session.play();
-        d.wait (100);
+            d.play();
         CHECK (std::abs (d.ran (1000) - 1.0) < 0.05);
     }
 }
