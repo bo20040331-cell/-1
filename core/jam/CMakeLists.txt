@@ -23,6 +23,7 @@ add_library(aurora_jam STATIC
     src/Conductor.cpp)
 add_library(aurora::jam ALIAS aurora_jam)
 target_include_directories(aurora_jam PUBLIC include)
+target_link_libraries(aurora_jam PUBLIC aurora::analysis)
 target_compile_features(aurora_jam PUBLIC cxx_std_20)
 aurora_set_warnings(aurora_jam)
 set_target_properties(aurora_jam PROPERTIES FOLDER "core")

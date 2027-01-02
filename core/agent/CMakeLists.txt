@@ -17,6 +17,7 @@ add_library(aurora_agent STATIC
     include/aurora/agent/BrainTalk.h
     include/aurora/agent/CloudModel.h
     include/aurora/agent/HelpKnowledge.h
+    include/aurora/agent/OperationLog.h
     include/aurora/agent/PartWork.h
     include/aurora/agent/SmallTalk.h
     include/aurora/agent/StayConnected.h
@@ -34,6 +35,7 @@ add_library(aurora_agent STATIC
     src/BrainTalk.cpp
     src/CloudModel.cpp
     src/HelpKnowledge.cpp
+    src/OperationLog.cpp
     src/PartWork.cpp
     src/SmallTalk.cpp
     src/StayConnected.cpp

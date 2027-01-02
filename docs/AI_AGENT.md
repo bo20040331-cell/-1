@@ -304,6 +304,34 @@ Aurora 自己的大腦還沒練好之前，可以先由 GPT 回答和做事。
 - **不綁音樂**：`core/notebook` 不認得專案、音樂或哪一個大腦，也不讀寫檔案。
 - **還不會**：簡體問、繁體記的對不上；找法是看有沒有共同的字詞，不懂意思相近的說法。
 
+## 聽彈奏（大腦的 `listen`）
+
+問 Aurora 自己的大腦之前，AURORA 先把最近彈的聲音送過去，同一個連線口，一行 JSON：
+
+```
+{"token", "op": "listen", "wav": <base64，16 位元單聲道 WAV>}   →   {"heard": "音很密、越彈越大聲"} 或 {"error": "原因"}
+```
+
+- 聲音從哪來：優先用手在即興工作室彈的那一份（`LightInstrument::getYourSound`，不含伴奏、樂手和回音）；沒有的話用工程剛播出來的（`OutputHistory`）。超過 10 分鐘前的不送，同一段不送第二次。
+- 取最後一段，最多 17 秒，中間停太久就算另一段（`analysis::lastPhrase`）。不到 16 秒不送，只記一筆「太短」。
+- 在背景執行緒送，最多等 6 秒。失敗不擋聊天。大腦不認得 `listen` 也照常聊。
+- 聲音只在記憶體，不存檔。**GPT 代答時完全不送**，因為那會上網。
+- 大腦的回答可以多帶 `"trace"`（編號、花多久、用到的 `heard`），AURORA 原樣寫進操作記錄。
+
+## 操作記錄（`OperationLog`）
+
+AI 或 AURORA 自己的規則對工程做的每件事，寫一行 JSON 到設定資料夾的 `Operations.jsonl`（Windows：`%APPDATA%\AURORA`）。View 選單的「操作记录」會打開那個資料夾。只加不刪，只在本機。
+
+| kind | 什麼時候 | 主要欄位 |
+|---|---|---|
+| `command` | 改工程，包含檢查沒過、使用者不要、執行失敗 | `said`, `answer`, `plan`, `check`, `applied`, `ok`, `error`, `before`, `after`, `state_before`, `state_after` |
+| `undo` / `redo` | 上面那些被退回或重做，不管誰按的 | `ref`（那一筆的 id）, `restored` |
+| `button` | 播放、停、存檔、沒東西可退 | `button`, `said`, `ok` |
+| `listen` | 送聲音給大腦 | `source`, `seconds`, `heard`, `ok`, `error` |
+| `chat` / `error` | 聊天、沒回答 | 只有時間和種類，**不寫內容** |
+
+`before`、`after` 只放有變的值，例如 `{"tracks/1/volume_db": -3.0}`。`state_*` 是整個工程（不含播放頭）的指紋：復原之後指紋要跟改之前一樣，不一樣就記成失敗。`brain` 是大腦程式檔的名字和 SHA-256 前 8 碼。使用者自己動手改的不記。
+
 ## Aurora 自己去問 GPT
 
 Aurora 用自己的大腦回答、但不知道的時候，AURORA 替她去問 GPT（`aurora-gpt.json` 那一支，走使用者自己的 ChatGPT 帳號，沒有另外的費用），再把答案交回給她，由她用自己的話說。View 選單「Aurora 不会的可以自己去问 GPT」可以關掉。GPT 正在代答時用不到。
