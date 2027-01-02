@@ -149,6 +149,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         chosenInput = 0;
         drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
         drummer.deviceRestarted();
+        light.setRoundTrip ((device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / juce::jmax (1.0, device->getCurrentSampleRate()));
         light.prepare (device->getCurrentSampleRate());   // the audio is not running yet: this may allocate
     }
     void audioDeviceStopped() override { openInputs.store (0, std::memory_order_relaxed); }
@@ -241,9 +242,9 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         const auto name = session.getEngineHost().getAudioDeviceManager().getAudioDeviceSetup().inputDeviceName;
         return name.isNotEmpty() ? name : device->getName();
     };
-    view.getLightView().onGuitarOver = [this] (const juce::String& input, double seconds, float peak, std::uint32_t notes)
+    view.getLightView().onGuitarOver = [this] (const juce::String& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm)
     {
-        operations.jammed (input.toStdString(), seconds, peak, notes);
+        operations.jammed (input.toStdString(), seconds, peak, notes, bpm);
     };
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
@@ -1837,7 +1838,7 @@ void AppController::registerBodyTools()
         auto& instrument = view.getLightInstrument();
         const auto shown = instrument.getShown();
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
-                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() },
+                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (shown.playing ? shown.bpm : instrument.getBpm()) }, { "phrases", agent::Json::array() },
                    { "hears_guitar", instrument.hasGuitarEar() }, { "guitar_note", shown.heardNote }, { "speaker", shown.speaker } };
         while (const auto p = instrument.getGuest().takeYours())
         {

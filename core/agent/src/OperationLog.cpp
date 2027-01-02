@@ -140,14 +140,14 @@ void OperationLog::pressed (const std::string& button, const core::Result& r)
     (void) write ("button", r.wasOk(), r.getError(), "nothing_to_do", { { "said", turn.said }, { "action", button } });
 }
 
-void OperationLog::jammed (const std::string& input, double seconds, float peak, std::uint32_t notes)
+void OperationLog::jammed (const std::string& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm)
 {
     const auto round = [] (double v, double by) { return std::round (v * by) / by; };
     const bool sound = peak > 0.005f;
     const Turn nobody;
     (void) write ("jam", notes > 0, notes > 0 ? "" : sound ? "Sound came in, but no note was recognised" : "No sound came in", sound ? "no_note_recognised" : "no_sound",
                   { { "action", "guitar" }, { "parameters", { { "input", input }, { "seconds", round (seconds, 10.0) } } },
-                    { "metrics", { { "peak", round (peak, 10000.0) }, { "notes", notes } } } }, &nobody);
+                    { "metrics", { { "peak", round (peak, 10000.0) }, { "notes", notes }, { "players_bpm", bpm ? Json (round (*bpm, 10.0)) : Json() } } } }, &nobody);
 }
 
 namespace

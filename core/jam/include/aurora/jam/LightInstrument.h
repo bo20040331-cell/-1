@@ -79,6 +79,8 @@ public:
     /** The players begin by themselves when you do. After stopBand() they wait until startBand(). */
     void startBand() noexcept                           { bandWish.store (1, std::memory_order_release); }
     void stopBand() noexcept                            { bandWish.store (-1, std::memory_order_release); }
+    /** Takes stopBand() back without starting them: they come in when you play. */
+    void letBandJoin() noexcept                         { bandWish.store (2, std::memory_order_release); }
 
     /** The players listen to what comes in at hearInput(), too: a guitar, one note at a time.
         Off until somebody asks for it. It is never sent to the speakers. */

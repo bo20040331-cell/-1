@@ -48,8 +48,8 @@ public:
 
     /** AURORA let the brain hear something. `heard` may be empty: nothing it was sure of. */
     void listened (const std::string& source, double seconds, const core::Result&, const std::string& heard, std::optional<double> elapsedMs = {});
-    /** The guitar's ear was on for a while. Numbers only; `peak` 0..1. */
-    void jammed (const std::string& input, double seconds, float peak, std::uint32_t notes);
+    /** The guitar's ear was on for a while. Numbers only; `peak` 0..1, `bpm` how fast the players were, if they played. */
+    void jammed (const std::string& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm = {});
     /** Only that there was talk. */
     void talked();
     /** No answer, or one nobody can read. */

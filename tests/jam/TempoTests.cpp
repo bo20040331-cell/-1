@@ -278,3 +278,23 @@ TEST_CASE ("Tempo: on the tape what was on a beat stays on it, though they got f
             }
     CHECK (drums > 50);
 }
+
+TEST_CASE ("Tempo: players that were stopped are let in again, and listen before they begin", "[jam][tempo][studio]")
+{
+    const auto you = play ([] (double) { return 110.0; }, 16.0);
+    const auto sound = strings (you.strokes, 16.0, false);
+    {
+        auto light = studio (92.0);
+        light->stopBand();                          // as the studio does when it opens
+        const auto band = listen (*light, sound, you.beats, 100.0);
+        CHECK_FALSE (light->getShown().playing);
+    }
+    {
+        auto light = studio (92.0);
+        light->stopBand();
+        light->letBandJoin();                       // the guitar's button
+        const auto band = listen (*light, sound, you.beats, 6.0);
+        CHECK (band.began > 1.0);
+        CHECK (std::abs (band.bpm / 110.0 - 1.0) < 0.02);
+    }
+}

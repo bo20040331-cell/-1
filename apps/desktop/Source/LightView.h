@@ -80,8 +80,8 @@ public:
     void setHearsGuitar (bool);
     /** The input the guitar comes in by, in the user's words; empty: none is open. */
     std::function<juce::String()> onAskInput;
-    /** It was listened to for so long: the input, seconds, the loudest sample and the number of notes. */
-    std::function<void (const juce::String& input, double seconds, float peak, std::uint32_t notes)> onGuitarOver;
+    /** It was listened to for so long: the input, seconds, the loudest sample, the number of notes, and how fast the players were last. */
+    std::function<void (const juce::String& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm)> onGuitarOver;
 
     /** What was played should go into tracks. Returns whether it did; if not it is still here. */
     std::function<bool (const jam::Take&)> onTake;
@@ -146,7 +146,8 @@ private:
     double guitarSince = 0.0, guitarNoteAt = 0.0;
     juce::String guitarInput;
     int guitarNote = -1;
-    bool guitarWarned = false, guitarStarts = false;
+    bool guitarWarned = false, bandStopped = false;
+    std::optional<double> guitarBpm;
     juce::TextButton bandButton, moreButton, closeButton;
     bool cameraOn = false;
     juce::TextEditor conversation;

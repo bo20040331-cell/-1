@@ -50,7 +50,11 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     setPresence (AuroraPresence::away);
 
     bandButton.setTooltip (zh ("照规则跟着你弹的伴奏，不是 AI"));
-    bandButton.onClick = [this] { instrument.getShown().playing ? instrument.stopBand() : instrument.startBand(); };
+    bandButton.onClick = [this]
+    {
+        bandStopped = instrument.getShown().playing;
+        bandStopped ? instrument.stopBand() : instrument.startBand();
+    };
     moreButton.setButtonText (zh ("更多"));
     moreButton.setTooltip (zh ("曲风、调、谁一起弹、相机、MIDI"));
     moreButton.onClick = [this] { showMoreMenu(); };
@@ -371,7 +375,9 @@ void LightView::open (bool shouldBeOpen)
 void LightView::setHearsGuitar (bool on)
 {
     if (instrument.hasGuitarEar() && onGuitarOver)
-        onGuitarOver (guitarInput, now() - guitarSince, instrument.getGuitarPeak(), instrument.getGuitarNotes());
+        onGuitarOver (guitarInput, now() - guitarSince, instrument.getGuitarPeak(), instrument.getGuitarNotes(), guitarBpm);
+    if (! on && instrument.hasGuitarEar() && ! instrument.getShown().playing)
+        instrument.stopBand();   // they were only waiting for the guitar
     instrument.setGuitarEar (false);
     guitarInput = on && onAskInput ? onAskInput() : juce::String();
     if (on && guitarInput.isEmpty())
@@ -380,11 +386,15 @@ void LightView::setHearsGuitar (bool on)
         on = false;
     }
     else if (on)
-        caption.setText (zh ("弹一个音，伴奏就跟着起来；你停下来，吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
+        caption.setText (zh ("直接弹。伴奏先听你大约五下，再照你的速度进来；你停下来，吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
     instrument.setGuitarEar (on);
+    instrument.setTempoFromYou (on);
+    if (on)
+        instrument.letBandJoin();
+    bandStopped = false;
     guitarSince = guitarHeardAt = guitarNoteAt = now();
     guitarNote = -1;
-    guitarStarts = on;
+    guitarBpm.reset();
     guitarWarned = false;
     guitarButton.setToggleState (on, juce::dontSendNotification);
     guitarButton.setButtonText (zh (on ? "在听，弹一个音" : "用吉他合奏"));
@@ -400,11 +410,9 @@ void LightView::showGuitar (const jam::LightInstrument::Shown& shown, double tim
     if (const auto key = instrument.takeHeardKey())
         instrument.setKey (*key);   // or the answers would be out of tune with him
     if (shown.heardNote >= 0)
-    {
         guitarNoteAt = time;
-        if (std::exchange (guitarStarts, false) && ! shown.playing)
-            instrument.startBand();   // once: who stops them afterwards wants them to stay quiet
-    }
+    if (shown.playing)
+        guitarBpm = shown.bpm;
     guitarNote = shown.heardNote;
 
     const auto silent = time - guitarHeardAt, noNote = time - guitarNoteAt;
@@ -571,6 +579,8 @@ void LightView::refresh()
     }
     else if (time > whoUntil)
         youLine.setText (shown.playing ? zh ("伴奏在等你弹（AURORA 内建，照规则）") : juce::String(), juce::dontSendNotification);
+    if (instrument.hasGuitarEar() && ! shown.playing && time - guitarNoteAt < 2.0 && instrument.getGuitarNotes() > 0 && ! bandStopped)
+        youLine.setText (zh ("在听你的速度，马上进来"), juce::dontSendNotification);
     if (wasPlaying && ! shown.playing)
         caption.setText (zh ("伴奏停了。没人弹 45 秒会自己休息，你一弹就回来；是你关的，就再按「开始伴奏」。"), juce::dontSendNotification);
     if (shown.playing && ! wasPlaying && caption.getText().startsWith (zh ("伴奏停了")))
@@ -603,7 +613,7 @@ void LightView::refresh()
         if (shown.chord)
             band.add (juce::String (jam::chordName (*shown.chord)));
         band.add (keyName (instrument.getKey()));
-        band.add (zh ("每分钟 ") + juce::String (juce::roundToInt (instrument.getBpm())) + zh (" 拍"));
+        band.add (zh ("每分钟 ") + juce::String (juce::roundToInt (shown.bpm)) + zh (" 拍"));
         if (instrument.isFollowing())
             band.add (zh ("跟着专案"));
     }

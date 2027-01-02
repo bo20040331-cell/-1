@@ -386,7 +386,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     if (const auto wish = bandWish.exchange (0, std::memory_order_acq_rel); wish > 0)
     {
         waitForStart = false;
-        if (! band.isRunning())
+        if (wish == 1 && ! band.isRunning())
             beginBand();
     }
     else if (wish < 0)

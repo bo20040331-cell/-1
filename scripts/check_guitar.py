@@ -64,8 +64,9 @@ class Check(check_voice.Check):
             self.check("switched on, every note arrives under its own name", on)
 
             def answer():
-                self.expect(here()["playing"], "they did not begin with the first note")
-                self.while_playing(here, [52, 55, 57, 59], 0.4); t = time.time(); who = set()
+                seen = self.while_playing(here, [52, 55, 57, 59] * 4, 0.5); self.shot("guitar-3a-with-him"); t = time.time(); who = set()     # 120 a minute
+                self.expect(seen[-1]["playing"], "they did not come in")
+                self.expect(abs(seen[-1]["bpm"] - 120) <= 4, f"they play at {seen[-1]['bpm']}")
                 while time.time() < t + 8: who.add(here()["speaker"]); time.sleep(0.05)
                 self.shot("guitar-3b-answered"); self.expect(3 in who, f"the guitarist did not answer: {who}")
                 self.expect(self.loudest(3) > 0.03, "nothing came out of the loudspeaker")

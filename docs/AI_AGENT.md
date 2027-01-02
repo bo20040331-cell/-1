@@ -330,7 +330,7 @@ AI 或 AURORA 自己的規則對工程做的每件事，寫一行 JSON 到設定
 | `undo` / `redo` | 上面那些被退回或重做，不管誰按的 | `restored`；`parent_run_id` 是那一筆 | `not_restored` |
 | `button` | 播放、停、存檔、沒東西可退 | `said` | `nothing_to_do` |
 | `listen` | 送聲音給大腦 | `heard`；來源和秒數在 `parameters` | `too_short`, `not_heard` |
-| `jam` | 「用吉他合奏」關掉時 | `metrics`：最大音量、認出幾個音，沒有聲音內容 | `no_sound`, `no_note_recognised` |
+| `jam` | 「用吉他合奏」關掉時 | `metrics`：最大音量、認出幾個音、樂手的速度，沒有聲音內容 | `no_sound`, `no_note_recognised` |
 | `chat` / `error` | 聊天、沒回答 | **不寫內容** | `no_answer` |
 
 `before`、`after` 只放有變的值，例如 `{"tracks/1/volume_db": -3.0}`。`state_*` 是整個工程（不含播放頭）的指紋：復原之後指紋要跟改之前一樣，不一樣就記成失敗。`model_version` 是大腦程式檔的名字和 SHA-256 前 8 碼。使用者自己動手改的不記。

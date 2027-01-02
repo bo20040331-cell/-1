@@ -207,7 +207,7 @@ TEST_CASE ("Record: every line has every name, and what nobody knows is null", "
     d.log.listened ("hands", 9.0, core::Result::fail ("Too short"), {});
     d.log.jammed ("SSL 2", 12.34, 0.0f, 0);
     d.log.jammed ("SSL 2", 12.34, 0.31f, 0);
-    d.log.jammed ("SSL 2", 12.34, 0.31f, 7);
+    d.log.jammed ("SSL 2", 12.34, 0.31f, 7, 101.26);
     REQUIRE (d.lines.size() == 8);
     for (const auto& l : d.lines)
     {
@@ -233,4 +233,6 @@ TEST_CASE ("Record: every line has every name, and what nobody knows is null", "
     CHECK (d.lines[5]["failure_type"] == "no_sound");
     CHECK (d.lines[6]["failure_type"] == "no_note_recognised");
     CHECK (d.lines[7]["metrics"]["notes"] == 7);
+    CHECK (d.lines[7]["metrics"]["players_bpm"] == 101.3);
+    CHECK (d.lines[6]["metrics"]["players_bpm"].is_null());
 }
