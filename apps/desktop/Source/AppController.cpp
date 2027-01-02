@@ -4392,7 +4392,7 @@ void AppController::timerCallback()
 //==============================================================================
 void AppController::autosaveIfNeeded()
 {
-    if (autosave == nullptr || document.getCommandBus().isInTransaction() || session.isRecording())
+    if (autosave == nullptr || recoveryAsked || document.getCommandBus().isInTransaction() || session.isRecording())
         return;   // mid-drag: write it at the next check, once the drag is one finished step
 
     if (! document.hasUnsavedChanges())
@@ -4421,6 +4421,8 @@ void AppController::autosaveIfNeeded()
 
 void AppController::discardAutosave()
 {
+    if (recoveryAsked)
+        return;   // AURORA is closed or a project opened before the user has answered
     if (autosave != nullptr)
         autosave->discard();
     autosaveWritten = false;
@@ -4449,6 +4451,7 @@ void AppController::offerRecovery()
     if (autosave == nullptr || ! autosave->hasRecovery())
         return;
 
+    setRecoveryAsked (true);
     const auto original = autosave->getRecoveryOriginalFolder();
     const auto what = original ? "\"" + toFile (*original).getFileName() + "\"" : juce::String ("an unsaved project");
 
@@ -4459,6 +4462,7 @@ void AppController::offerRecovery()
                                           &view,
                                           juce::ModalCallbackFunction::create ([this] (int yes)
     {
+        setRecoveryAsked (false);
         if (yes != 0)
             (void) recoverAutosave();   // reports its own result
         else

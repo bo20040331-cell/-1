@@ -1851,6 +1851,17 @@ private:
             check (controller->importAudioFile (wav).wasOk(), "unsaved import before New");
             controller->autosaveIfNeeded();
             check (autosave->hasRecovery(), "autosave written again");
+            {
+                // The question "restore?" is still open: nothing may touch the work it is about.
+                const auto kept = toFile (autosave->getSlotFolder()).getChildFile ("edit.tracktionedit").loadFileAsString();
+                controller->setRecoveryAsked (true);
+                check (controller->importAudioFile (wav).wasOk(), "import while the question is open");
+                controller->autosaveIfNeeded();
+                controller->discardAutosave();
+                check (kept.isNotEmpty() && toFile (autosave->getSlotFolder()).getChildFile ("edit.tracktionedit").loadFileAsString() == kept,
+                       "work to be restored stays until the user has answered");
+                controller->setRecoveryAsked (false);
+            }
             controller->startNewProject();   // discards the unsaved change
             check (! autosave->hasRecovery(), "autosave deleted right after New");
             controller->startNewProject();

@@ -281,7 +281,7 @@ def main():
     if missing: sys.exit("needs " + ", ".join(missing))
     screen = subprocess.Popen(["Xvfb", a.display, "-screen", "0", "1600x900x24"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(1)
     try: return Check(a).run()
-    finally: screen.kill()
+    finally: screen.terminate(); screen.wait()
 
 
 if __name__ == "__main__":

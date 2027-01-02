@@ -64,6 +64,7 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 畫面一聽到第一個音就叫伴奏開始，伴奏沒先聽速度 | `TempoTests.cpp`：停過的樂手放回來也要先聽；`scripts/check_guitar.py` 看每分鐘幾拍 |
 | 聲音輸出失效時，播放時間狂跑、沒有聲音 | `SoundClockTests.cpp`：照 JUCE 的 Windows 裝置那樣等，先重現、再確認時間會停住、重開後正常 |
 | 剛換聲音裝置就按播放，沒有反應也沒有說 | `SoundClockTests.cpp`；`AURORA --sound-check=報告.json` |
+| 問「要不要救回」還沒回答，新的自動存檔就蓋掉舊的，或關掉程式就刪掉 | `--smoke-test`：「work to be restored stays」 |
 
 ## 還沒解決的弱點
 
