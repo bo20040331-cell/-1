@@ -119,6 +119,8 @@ LightInstrument::Shown LightInstrument::getShown() const noexcept
     s.playing = shownPlaying.load (std::memory_order_relaxed);
     s.step = shownStep.load (std::memory_order_relaxed);
     s.speaker = shownSpeaker.load (std::memory_order_relaxed);
+    s.heardNote = shownHeard.load (std::memory_order_relaxed);
+    s.inputLevel = shownInput.load (std::memory_order_relaxed);
     s.guest = shownGuest.load (std::memory_order_relaxed);
     s.spokenNote = shownNote.load (std::memory_order_relaxed);
     s.loudness = shownLoudness.load (std::memory_order_relaxed);
@@ -134,6 +136,92 @@ void LightInstrument::prepare (double rate)
     sampleRate = std::isfinite (rate) && rate > 1000.0 ? rate : 48000.0;
     echo.prepare (sampleRate);
     yourSound.prepare (sampleRate);
+    guitarEar.prepare (sampleRate);
+}
+
+std::optional<Key> LightInstrument::takeHeardKey() noexcept
+{
+    const auto k = heardKey.exchange (-1, std::memory_order_acq_rel);
+    return k < 0 ? std::nullopt : std::optional<Key> (Key { k / 2, k % 2 == 1 });
+}
+
+void LightInstrument::beginBand() noexcept
+{
+    band.start();
+    untilStep = 0.03 * sampleRate;
+}
+
+/** Your guitar's note on the tape, like a hand's. */
+void LightInstrument::endGuitarNote (double when) noexcept
+{
+    if (guitarHeld.note < 0)
+        return;
+    TapeEvent e;
+    e.kind = TapeEvent::Kind::handOff;
+    e.hand = guitarHand;
+    e.time = when;
+    e.sound.pitch = guitarHeld.note;
+    e.sound.level = guitarHeld.loudest;
+    e.voice = guitarHeld.voice;
+    tapeFeed.push (e);
+    guitarHeld = {};
+}
+
+void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
+{
+    const bool wanted = hasGuitarEar() && open.load (std::memory_order_acquire) && mono != nullptr;
+    if (wanted != listening)
+    {
+        listening = wanted;
+        endGuitarNote (lastGuitar);
+        guitarEar.reset();
+        keyEar.reset();
+        keyTold.reset();
+        lastLoud = -100.0;
+        shownHeard.store (-1, std::memory_order_relaxed);
+        shownInput.store (0.0f, std::memory_order_relaxed);
+    }
+    if (! wanted)
+        return;
+
+    guitarEar.process (mono, count, [&] (GuitarEar::Heard h, double at) noexcept
+    {
+        const auto now = seconds + at;
+        if (! band.isRunning() && ! waitForStart && h.picked)
+            beginBand();
+        band.hear (h.note, h.loudness, now, h.picked);
+        keyEar.hear (h.note, h.picked, now - lastGuitar);
+        if (h.picked)
+        {
+            endGuitarNote (std::min (now, lastGuitar + 0.02));
+            guitarHeld = { h.note, getVoice(), h.loudness };
+            TapeEvent e;
+            e.kind = TapeEvent::Kind::handOn;
+            e.hand = guitarHand;
+            e.time = now;
+            e.sound.pitch = h.note;
+            e.sound.level = h.loudness;
+            e.voice = guitarHeld.voice;
+            tapeFeed.push (e);
+        }
+        guitarHeld.loudest = std::max (guitarHeld.loudest, h.loudness);
+        lastGuitar = now;
+    });
+    if (const auto k = keyEar.get(); k && ! (keyTold && *keyTold == *k))
+    {
+        keyTold = k;
+        heardKey.store (k->tonic * 2 + (k->minor ? 1 : 0), std::memory_order_release);
+    }
+
+    // What the brain may hear, too: kept until render() mixes it in. Not the cable's noise between two phrases.
+    const auto end = seconds + (double) count / sampleRate;
+    if (guitarEar.isLoud())
+        lastLoud = end;
+    inputCount = std::min (count, input.size());
+    inputAt = 0;
+    for (std::size_t i = 0; i < inputCount; ++i)
+        input[i] = end - lastLoud < 1.0 && std::isfinite (mono[i]) ? std::clamp (mono[i], -1.0f, 1.0f) : 0.0f;
+    shownInput.store (std::min (1.0f, guitarEar.getLevel() * 3.0f), std::memory_order_relaxed);
 }
 
 void LightInstrument::render (float* mono, std::size_t count) noexcept
@@ -223,15 +311,15 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         band.setSong (newSong);
     band.setMood (mood.load (std::memory_order_relaxed));
     band.setManner (getManner());
+    band.setGuitar (hasGuitarEar());
     for (std::size_t i = 0; i < numPlayers; ++i)
         band.setPresent ((Player) i, players[i].load (std::memory_order_relaxed));
 
-    const auto begin = [this] { band.start(); untilStep = 0.03 * sampleRate; };
     if (const auto wish = bandWish.exchange (0, std::memory_order_acq_rel); wish > 0)
     {
         waitForStart = false;
         if (! band.isRunning())
-            begin();
+            beginBand();
     }
     else if (wish < 0)
     {
@@ -267,7 +355,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     if (note >= 0)
     {
         if (! band.isRunning() && ! waitForStart)
-            begin();
+            beginBand();
         band.hear (note, loudest, seconds);
     }
 
@@ -315,7 +403,15 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     seconds += (double) count / sampleRate;
     shownClock.store (seconds, std::memory_order_release);
 
-    yourSound.push (mine.data(), mine.data(), count);   // before the echo
+    // Before the echo; your guitar goes here, never to the speakers.
+    yours.fill (0.0f);
+    for (std::size_t i = 0; i < count; ++i)
+        yours[i] = mine[i] + (inputAt < inputCount ? input[inputAt++] : 0.0f);
+    yourSound.push (yours.data(), yours.data(), count);
+    if (guitarHeld.note >= 0 && seconds - lastGuitar > 0.08)
+        endGuitarNote (lastGuitar);
+    if (listening)
+        shownHeard.store (guitarHeld.note, std::memory_order_relaxed);
     echo.render (mine.data(), theirs.data(), count);
     const auto step = 1.0f / (0.03f * rate);
     float square = 0.0f;
@@ -325,7 +421,10 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         const auto v = gate * std::tanh (0.9f * (mine[i] + 0.8f * theirs[i]));   // never louder than full
         square += v * v;
         mono[i] += v;
+        yours[i] = v;
     }
+    if (listening)
+        guitarEar.hearOwn (yours.data(), count);
 
     loudness += (std::sqrt (square / (float) count) - loudness) * 0.15f;
     shownLoudness.store (std::min (1.0f, loudness * 3.0f), std::memory_order_relaxed);

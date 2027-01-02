@@ -264,6 +264,28 @@ float PlayerSounds::sample (Note& n, float rate) noexcept
             n.active = t < end;
             return n.filter.next (in).low * std::min ({ 1.0f, t / (n.shape * 0.3f), (end - t) / (n.shape * 0.27f) });
         }
+        case K::soloGuitar:
+        {
+            // A plucked string: its overtones one by one, the high ones gone first.
+            constexpr std::array<float, 10> strength { 1.0f, 0.85f, 0.62f, 0.42f, 0.24f, 0.10f, 0.07f, 0.09f, 0.08f, 0.05f };
+            const auto end = n.length + 0.12f, x = twoPi * n.phases[0];
+            n.phases[0] += n.hz * dt;
+            n.phases[0] -= std::floor (n.phases[0]);
+            const auto turn = 2.0f * std::cos (x), dull = std::exp (-t * (0.9f + n.hz * 0.004f));
+            auto now = std::sin (x), before = 0.0f, still = std::exp (-t * (0.5f + n.hz * 0.0015f)), out = 0.0f;
+            for (std::size_t k = 0; k < strength.size() && n.hz * (float) (k + 1) < 0.45f * rate; ++k)
+            {
+                out += strength[k] * still * now;
+                still *= dull;
+                const auto next = turn * now - before;
+                before = now;
+                now = next;
+            }
+            if (t < 0.012f)
+                out += 0.35f * whiteNoise (n.noise) * (1.0f - t / 0.012f);      // the pick
+            n.active = t < end;
+            return 0.55f * out * attack (0.0015f) * std::min (1.0f, (end - t) / 0.07f);
+        }
         case K::soloStrings:
         {
             const auto end = n.length + 0.35f;

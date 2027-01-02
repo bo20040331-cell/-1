@@ -4,6 +4,7 @@ add_library(aurora_jam STATIC
     include/aurora/jam/Harmony.h
     include/aurora/jam/Players.h
     include/aurora/jam/Synth.h
+    include/aurora/jam/GuitarEar.h
     include/aurora/jam/LightInstrument.h
     include/aurora/jam/MidiTap.h
     include/aurora/jam/GuestLink.h
@@ -14,6 +15,7 @@ add_library(aurora_jam STATIC
     src/Harmony.cpp
     src/Players.cpp
     src/Synth.cpp
+    src/GuitarEar.cpp
     src/LightInstrument.cpp
     src/MidiTap.cpp
     src/GuestLink.cpp

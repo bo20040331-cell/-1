@@ -57,6 +57,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 送給大腦的手彈聲音永遠是空的：忘了告訴它取樣率 | `JamTests.cpp`：彈四秒要留下三秒以上，伴奏不能混進去 |
 | 前一句的提案被記到下一句頭上 | `OperationLogTests.cpp`；自我檢查數每一種的筆數 |
 | 操作有沒有真的還原只看「沒報錯」 | 操作記錄比整個工程的指紋；`scripts/check_listen.py` |
+| 彈完停幾秒，畫面卻說「還沒聽到吉他」 | `scripts/check_guitar.py`，看 `guitar-3b-answered` 那張圖 |
+| 吉他錄進編曲變成人聲 | `GuitarTests.cpp` 看分軌；`scripts/check_guitar.py` 看音軌的聲音 |
 | 大腦要醒十幾秒，剛打開對話看不出來 | 標題旁寫「正在醒来」和「醒着」，看 `brain-1-open` 那張圖 |
 
 ## 還沒解決的弱點

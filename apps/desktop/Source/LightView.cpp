@@ -93,6 +93,12 @@ LightView::LightView (jam::LightInstrument& i) : instrument (i)
     keepButton.onClick = [this] { keepJustPlayed(); };
     keepButton.setWantsKeyboardFocus (true);
     addChildComponent (keepButton);
+    guitarButton.setTooltip (zh ("让 Aurora 和伴奏听你接在电脑上的吉他，跟着你弹。声音只在这台电脑里"));
+    guitarButton.setColour (juce::TextButton::buttonOnColourId, theme::wine);
+    guitarButton.onClick = [this] { setHearsGuitar (! instrument.hasGuitarEar()); };
+    guitarButton.setButtonText (zh ("听我的吉他：关"));
+    guitarButton.setWantsKeyboardFocus (true);
+    addAndMakeVisible (guitarButton);
     for (auto* b : { &recordButton, &lowerButton, &keyButton, &higherButton, &voiceButton, &bandButton, &cameraButton, &closeButton })
     {
         b->setWantsKeyboardFocus (true);
@@ -367,6 +373,7 @@ void LightView::open (bool shouldBeOpen)
     tape.leave();          // closed by something else than the user: it can still be kept
     tape.beginNewStretch();
     showRecording();
+    setHearsGuitar (false);
     instrument.setOpen (shouldBeOpen);
     instrument.stopBand();   // the accompaniment only comes when asked
     setVisible (shouldBeOpen);
@@ -380,6 +387,54 @@ void LightView::open (bool shouldBeOpen)
     }
     else
         stopTimer();
+}
+
+void LightView::setHearsGuitar (bool on)
+{
+    const auto input = on && onAskInput ? onAskInput() : juce::String();
+    if (on && input.isEmpty())
+    {
+        caption.setText (zh ("没有打开的声音输入。到 File > Audio Settings 选你的吉他接口，再按一次。"), juce::dontSendNotification);
+        on = false;
+    }
+    else if (on)
+        caption.setText (zh ("在听你的吉他（") + input + zh ("）。弹一句，伴奏就跟着起来，你停下来吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
+    instrument.setGuitarEar (on);
+    guitarHeardAt = now();
+    guitarNote = -1;
+    guitarWarned = false;
+    guitarStarts = on;
+    guitarButton.setToggleState (on, juce::dontSendNotification);
+    guitarButton.setButtonText (zh (on ? "听我的吉他：开" : "听我的吉他：关"));
+}
+
+/** So that the user sees whether the guitar arrives. */
+void LightView::showGuitar (const jam::LightInstrument::Shown& shown, double time)
+{
+    if (! instrument.hasGuitarEar())
+        return;
+    if (shown.inputLevel > 0.005f)
+        guitarHeardAt = time;
+    if (const auto key = instrument.takeHeardKey())
+    {
+        instrument.setKey (*key);   // or the answers would be out of tune with him
+        showSettings();
+    }
+    if (shown.heardNote >= 0 && shown.heardNote != guitarNote)
+    {
+        guitarWarned = true;   // it arrives; a pause is a pause
+        if (std::exchange (guitarStarts, false) && ! shown.playing)
+            instrument.startBand();   // once: who stops them afterwards wants them to stay quiet
+        guitarButton.setButtonText (zh ("听到 ") + juce::MidiMessage::getMidiNoteName (shown.heardNote, true, true, 4));
+    }
+    else if (shown.heardNote < 0 && guitarNote >= 0)
+        guitarButton.setButtonText (zh ("听我的吉他：开"));
+    guitarNote = shown.heardNote;
+    if (! guitarWarned && time - guitarHeardAt > 8.0)
+    {
+        guitarWarned = true;
+        caption.setText (zh ("还没听到吉他。看看线有没有插好、接口的音量，还有 File > Audio Settings 选的输入。"), juce::dontSendNotification);
+    }
 }
 
 bool LightView::isSkyAt (juce::Point<float> p) const
@@ -483,6 +538,7 @@ void LightView::refresh()
     const auto shown = instrument.getShown();
     tape.collect (instrument.getTapeFeed());
     showRecording();
+    showGuitar (shown, time);
 
     const bool hadLight = ! ribbon.empty() || ! threads.empty();
     while (! ribbon.empty() && time - ribbon.front().time > ribbonSeconds)
@@ -528,11 +584,12 @@ void LightView::refresh()
     {
         exchanges = shown.exchange.count;
         const auto from = shown.exchange.from, to = shown.exchange.to;
+        const auto nameOf = [this] (int p) { return zh (p == (int) jam::Player::strings && instrument.hasGuitarEar() ? "吉他手" : playerNames[p]); };
         threads.push_back ({ from, to, time });
         if (shown.guest)
             caption.setText (zh ("AI 乐手接你的话。"), juce::dontSendNotification);
         else if (to >= 0)
-            caption.setText (zh ("伴奏的") + zh (playerNames[to]) + (from < 0 ? zh ("接你的话。") : zh ("回") + zh (playerNames[from]) + zh ("。")),
+            caption.setText (zh ("伴奏的") + nameOf (to) + (from < 0 ? zh ("接你的话。") : zh ("回") + nameOf (from) + zh ("。")),
                              juce::dontSendNotification);
     }
 
@@ -629,7 +686,7 @@ void LightView::resized()
         return;
     auto row = getLocalBounds().removeFromTop (60).reduced (16, 10);
     // Everything has its place down to the smallest window; there it only gets narrower.
-    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1092.0f);
+    const auto fit = juce::jmin (1.0f, (float) row.getWidth() / 1230.0f);
     const auto place = [&row, fit] (juce::Component& c, int width, int gapAfter)
     {
         c.setBounds (row.removeFromRight (juce::roundToInt ((float) width * fit)));
@@ -645,7 +702,8 @@ void LightView::resized()
     place (keyButton, 96, 4);
     place (lowerButton, 44, 16);
     place (recordButton, 110, 8);
-    place (keepButton, 130, 0);
+    place (keepButton, 130, 8);
+    place (guitarButton, 130, 0);
 
     caption.setBounds (20, h - 42, w - 40, 26);
     sky = getLocalBounds().withTrimmedTop (64).withTrimmedBottom (48);

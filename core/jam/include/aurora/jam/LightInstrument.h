@@ -3,6 +3,7 @@
 
 #include "aurora/analysis/Listen.h"
 #include "aurora/jam/GuestLink.h"
+#include "aurora/jam/GuitarEar.h"
 #include "aurora/jam/JamTape.h"
 #include "aurora/jam/MidiTap.h"
 #include "aurora/jam/Players.h"
@@ -78,12 +79,21 @@ public:
     void startBand() noexcept                           { bandWish.store (1, std::memory_order_release); }
     void stopBand() noexcept                            { bandWish.store (-1, std::memory_order_release); }
 
+    /** The players listen to what comes in at hearInput(), too: a guitar, one note at a time.
+        Off until somebody asks for it. It is never sent to the speakers. */
+    void setGuitarEar (bool on) noexcept                { guitarOn.store (on, std::memory_order_relaxed); }
+    bool hasGuitarEar() const noexcept                  { return guitarOn.load (std::memory_order_relaxed); }
+    /** The key your guitar is in, when it turns out to be another one than before: give it to setKey(). */
+    std::optional<Key> takeHeardKey() noexcept;
+
     /** What is going on, for the screen. */
     struct Shown
     {
         bool playing = false;
         int step = 0;                                   ///< sixteenth notes since they began
         int speaker = nobody, spokenNote = 0;
+        int heardNote = -1;                             ///< what your guitar plays now, MIDI, or -1
+        float inputLevel = 0.0f;                        ///< of what comes in there, 0..1
         std::optional<ChordOf> chord;                   ///< under this bar, when it is known
         bool guest = false;                             ///< the speaker is the player from outside
         Players::Exchange exchange;
@@ -113,6 +123,10 @@ public:
     /** Allocates: before the audio starts, never on the audio thread. */
     void prepare (double sampleRate);
 
+    /** Audio thread, once before each render() and with as many samples, at most 2048: your
+        guitar. Does nothing while the instrument or setGuitarEar() is off; not called: silence. */
+    void hearInput (const float* mono, std::size_t count) noexcept;
+
     /** Audio thread: adds the instrument to `mono`. Untouched while closed and faded out. */
     void render (float* mono, std::size_t count) noexcept;
 
@@ -120,6 +134,8 @@ private:
     static constexpr std::size_t blockSize = 128;
     void renderBlock (float*, std::size_t) noexcept;
     void keepTime() noexcept;
+    void beginBand() noexcept;
+    void endGuitarNote (double when) noexcept;
     void sendSong();
     void tellTape (std::size_t hand, float loud, int note, VoiceKind) noexcept;
 
@@ -129,7 +145,7 @@ private:
     std::atomic<bool> open { false };
     std::atomic<int> manner { (int) Manner::mixed };
     std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
-    std::atomic<bool> minor { false };
+    std::atomic<bool> minor { false }, guitarOn { false };
     std::atomic<double> bpm { 92.0 };
     // The message thread's copy, and the way to the audio thread.
     Song song, projectSong;
@@ -150,6 +166,8 @@ private:
     std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };
     std::atomic<std::uint64_t> shownExchange { 0 };     ///< count, from and to together, so that they belong together
     std::atomic<float> shownLoudness { 0.0f };
+    std::atomic<float> shownInput { 0.0f };
+    std::atomic<int> shownHeard { -1 }, heardKey { -1 };
 
     // Audio thread.
     Clock projectClock;
@@ -159,11 +177,21 @@ private:
     bool waitForStart = false;
     std::uint32_t yoursTold = 0;
     struct Held { int note = -1; VoiceKind voice = VoiceKind::human; float loudest = 0.0f; };
+    Held guitarHeld;
+    static constexpr int guitarHand = TapeEvent::guitarHand;
+    static_assert (guitarHand == (int) numHands);
     std::array<Held, numHands> held;                    ///< the notes the tape was told of
     Players band;
+    GuitarEar guitarEar;
+    KeyEar keyEar;
+    std::optional<Key> keyTold;
+    bool listening = false;
+    double lastGuitar = 0.0, lastLoud = -100.0;
+    std::array<float, 2048> input {};
+    std::size_t inputCount = 0, inputAt = 0;
     PlayerSounds sounds;
     std::array<SingingVoice, numHands> voices;
     Echo echo;
-    std::array<float, blockSize> mine {}, theirs {};
+    std::array<float, blockSize> mine {}, theirs {}, yours {};
 };
 } // namespace aurora::jam
