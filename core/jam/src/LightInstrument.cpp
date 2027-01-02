@@ -193,6 +193,7 @@ void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
         keyEar.hear (h.note, h.picked, now - lastGuitar);
         if (h.picked)
         {
+            guitarNotes.fetch_add (1, std::memory_order_relaxed);
             endGuitarNote (std::min (now, lastGuitar + 0.02));
             guitarHeld = { h.note, getVoice(), h.loudness };
             TapeEvent e;
@@ -219,6 +220,11 @@ void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
         lastLoud = end;
     inputCount = std::min (count, input.size());
     inputAt = 0;
+    auto top = guitarPeak.load (std::memory_order_relaxed);
+    for (std::size_t i = 0; i < inputCount; ++i)
+        if (std::isfinite (mono[i]))
+            top = std::max (top, std::min (1.0f, std::abs (mono[i])));
+    guitarPeak.store (top, std::memory_order_relaxed);
     for (std::size_t i = 0; i < inputCount; ++i)
         input[i] = end - lastLoud < 1.0 && std::isfinite (mono[i]) ? std::clamp (mono[i], -1.0f, 1.0f) : 0.0f;
     shownInput.store (std::min (1.0f, guitarEar.getLevel() * 3.0f), std::memory_order_relaxed);

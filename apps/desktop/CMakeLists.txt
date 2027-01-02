@@ -72,6 +72,12 @@ target_sources(AuroraDesktop PRIVATE
 
 # JUCE/Tracktion definitions (JUCE_WEB_BROWSER=0 etc.) come from aurora::engine,
 # which also compiles the JUCE and Tracktion modules once for the whole app.
+# Which source this is, for the record of operations. Taken when CMake configures;
+# on CI it is the commit in the artifact's name.
+execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE AURORA_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set_source_files_properties(Source/AppController.cpp PROPERTIES COMPILE_DEFINITIONS AURORA_COMMIT="${AURORA_COMMIT}")
+
 target_compile_definitions(AuroraDesktop PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:AuroraDesktop,JUCE_VERSION>")

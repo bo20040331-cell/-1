@@ -241,6 +241,10 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
         const auto name = session.getEngineHost().getAudioDeviceManager().getAudioDeviceSetup().inputDeviceName;
         return name.isNotEmpty() ? name : device->getName();
     };
+    view.getLightView().onGuitarOver = [this] (const juce::String& input, double seconds, float peak, std::uint32_t notes)
+    {
+        operations.jammed (input.toStdString(), seconds, peak, notes);
+    };
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
     view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
@@ -1318,6 +1322,7 @@ core::Result AppController::applyAiChange()
     auto& bus = document.getCommandBus();
     const auto positionBefore = bus.getHistoryPosition();
     const auto stateBefore = operations.isOpen() ? readForRecord() : agent::Json();
+    operations.begins();
     if (const auto goal = std::exchange (aiGoal, std::nullopt); goal && ! mcpAnswer && plan.toJson() == aiGoalPlan)
     {
         const auto listen = [this] (int track, double fromBeat, double toBeat) -> double
@@ -2304,7 +2309,8 @@ void AppController::keepOperations (const juce::File& file)
                      [] { return juce::Time::getCurrentTime().toISO8601 (true).toStdString(); },
                      juce::Uuid().toString().substring (0, 8).toStdString(),
                      core::getBuildInfo().version.toString() + " of "
-                         + juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime().toISO8601 (true).toStdString());
+                         + juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime().toISO8601 (true).toStdString(),
+                     AURORA_COMMIT);
     (void) operationsFile.getParentDirectory().createDirectory();
 }
 
@@ -2357,13 +2363,14 @@ void AppController::letBrainListen (const agent::brain::Hello& hello, std::share
     aiWorker.addJob ([this, alive = std::weak_ptr<bool> (aliveToken), phrase, cancel, source, seconds, rate = sound.sampleRate, port = hello.port, token = hello.token]
     {
         std::string answer, heard;
+        const auto began = juce::Time::getMillisecondCounterHiRes();
         auto r = agent::brain::ask (port, agent::brain::listenRequest (token, *phrase, rate), 6000, cancel.get(), answer);
         if (r.wasOk())
             r = agent::brain::readHeard (answer, heard);
-        juce::MessageManager::callAsync ([this, alive, source, seconds, r, heard]
+        juce::MessageManager::callAsync ([this, alive, source, seconds, r, heard, took = juce::Time::getMillisecondCounterHiRes() - began]
         {
             if (! alive.expired())
-                operations.listened (source, seconds, r, heard);
+                operations.listened (source, seconds, r, heard, took);
         });
     });
 }

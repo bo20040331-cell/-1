@@ -370,47 +370,55 @@ void LightView::open (bool shouldBeOpen)
 
 void LightView::setHearsGuitar (bool on)
 {
-    const auto input = on && onAskInput ? onAskInput() : juce::String();
-    if (on && input.isEmpty())
+    if (instrument.hasGuitarEar() && onGuitarOver)
+        onGuitarOver (guitarInput, now() - guitarSince, instrument.getGuitarPeak(), instrument.getGuitarNotes());
+    instrument.setGuitarEar (false);
+    guitarInput = on && onAskInput ? onAskInput() : juce::String();
+    if (on && guitarInput.isEmpty())
     {
         caption.setText (zh ("没有打开的声音输入。到 File > Audio Settings 选你的吉他接口，再按一次。"), juce::dontSendNotification);
         on = false;
     }
     else if (on)
-        caption.setText (zh ("在听你的吉他（") + input + zh ("）。弹一句，伴奏就跟着起来，你停下来吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
+        caption.setText (zh ("弹一个音，伴奏就跟着起来；你停下来，吉他手会接。用麦克风收的话，请戴耳机。"), juce::dontSendNotification);
     instrument.setGuitarEar (on);
-    guitarHeardAt = now();
+    guitarSince = guitarHeardAt = guitarNoteAt = now();
     guitarNote = -1;
-    guitarWarned = false;
     guitarStarts = on;
+    guitarWarned = false;
     guitarButton.setToggleState (on, juce::dontSendNotification);
-    guitarButton.setButtonText (zh (on ? "合奏中（再按就停）" : "用吉他合奏"));
+    guitarButton.setButtonText (zh (on ? "在听，弹一个音" : "用吉他合奏"));
 }
 
-/** So that the user sees whether the guitar arrives. */
+/** What arrives, on the button itself: so that the user sees where it gets stuck. */
 void LightView::showGuitar (const jam::LightInstrument::Shown& shown, double time)
 {
     if (! instrument.hasGuitarEar())
         return;
-    if (shown.inputLevel > 0.005f)
+    if (shown.inputLevel > 0.01f)
         guitarHeardAt = time;
     if (const auto key = instrument.takeHeardKey())
         instrument.setKey (*key);   // or the answers would be out of tune with him
-    if (shown.heardNote >= 0 && shown.heardNote != guitarNote)
+    if (shown.heardNote >= 0)
     {
-        guitarWarned = true;   // it arrives; a pause is a pause
+        guitarNoteAt = time;
         if (std::exchange (guitarStarts, false) && ! shown.playing)
             instrument.startBand();   // once: who stops them afterwards wants them to stay quiet
-        guitarButton.setButtonText (zh ("合奏中：听到 ") + juce::MidiMessage::getMidiNoteName (shown.heardNote, true, true, 4));
     }
-    else if (shown.heardNote < 0 && guitarNote >= 0)
-        guitarButton.setButtonText (zh ("合奏中（再按就停）"));
     guitarNote = shown.heardNote;
-    if (! guitarWarned && time - guitarHeardAt > 8.0)
-    {
-        guitarWarned = true;
-        caption.setText (zh ("还没听到吉他。看看线有没有插好、接口的音量，还有 File > Audio Settings 选的输入。"), juce::dontSendNotification);
-    }
+
+    const auto silent = time - guitarHeardAt, noNote = time - guitarNoteAt;
+    if (guitarNote >= 0)
+        guitarButton.setButtonText (zh ("听到 ") + juce::MidiMessage::getMidiNoteName (guitarNote, true, true, 4));
+    else if (silent > 5.0)
+        guitarButton.setButtonText (zh (instrument.getGuitarPeak() > 0.005f ? "在听，你没在弹" : "没有声音进来"));
+    else if (silent < 0.5 && noNote > 3.0)
+        guitarButton.setButtonText (zh ("有声音，认不出音"));
+    else if (noNote > 1.0 && instrument.getGuitarNotes() > 0)
+        guitarButton.setButtonText (zh ("在听你弹"));
+    const bool nothing = instrument.getGuitarPeak() <= 0.005f && silent > 8.0;
+    if (nothing && ! std::exchange (guitarWarned, nothing))
+        caption.setText (zh ("没有声音从「") + guitarInput + zh ("」进来。看线插在哪个孔、增益有没有转开，或到 File > Audio Settings 换输入。"), juce::dontSendNotification);
 }
 
 bool LightView::isSkyAt (juce::Point<float> p) const

@@ -81,7 +81,18 @@ public:
 
     /** The players listen to what comes in at hearInput(), too: a guitar, one note at a time.
         Off until somebody asks for it. It is never sent to the speakers. */
-    void setGuitarEar (bool on) noexcept                { guitarOn.store (on, std::memory_order_relaxed); }
+    void setGuitarEar (bool on) noexcept                
+    {
+        if (on && ! hasGuitarEar())
+        {
+            guitarPeak.store (0.0f, std::memory_order_relaxed);
+            guitarNotes.store (0, std::memory_order_relaxed);
+        }
+        guitarOn.store (on, std::memory_order_relaxed);
+    }
+    /** Since it was turned on: the loudest sample that came in, and how many notes were told. */
+    float getGuitarPeak() const noexcept                { return guitarPeak.load (std::memory_order_relaxed); }
+    std::uint32_t getGuitarNotes() const noexcept       { return guitarNotes.load (std::memory_order_relaxed); }
     bool hasGuitarEar() const noexcept                  { return guitarOn.load (std::memory_order_relaxed); }
     /** The key your guitar is in, when it turns out to be another one than before: give it to setKey(). */
     std::optional<Key> takeHeardKey() noexcept;
@@ -166,7 +177,8 @@ private:
     std::atomic<int> shownStep { 0 }, shownSpeaker { nobody }, shownNote { 0 };
     std::atomic<std::uint64_t> shownExchange { 0 };     ///< count, from and to together, so that they belong together
     std::atomic<float> shownLoudness { 0.0f };
-    std::atomic<float> shownInput { 0.0f };
+    std::atomic<float> shownInput { 0.0f }, guitarPeak { 0.0f };
+    std::atomic<std::uint32_t> guitarNotes { 0 };
     std::atomic<int> shownHeard { -1 }, heardKey { -1 };
 
     // Audio thread.

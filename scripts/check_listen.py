@@ -82,7 +82,7 @@ class Check(check_voice.Check):
 
             def short():
                 self.play(5); self.say("剛剛那段聽起來怎樣"); self.expect(not listened(), "five seconds were sent")
-                last = [r for r in self.record() if r["kind"] == "listen"][-1]; self.expect(not last["ok"] and 3 < last["seconds"] < 9, f"{last}")
+                last = [r for r in self.record() if r["log_type"] == "listen"][-1]; self.expect(not last["success"] and 3 < last["parameters"]["seconds"] < 9, f"{last}")
             self.check("too short to judge: not sent, and written down as such", short)
 
             def hears():
@@ -90,42 +90,42 @@ class Check(check_voice.Check):
                 got = self.heard("brain"); self.expect(len(listened()) == 1, f"{len(listened())} sent")
                 w = listened()[0]["wav"]; self.expect(w["channels"] == 1 and 16 <= w["seconds"] <= 17.1 and w["peak"] > 0.02, f"{w}")
                 self.expect(got[-2].get("op") == "listen" and got[-1]["said"] == "剛剛那段聽起來怎樣", "the words came before the sound")
-                last = [r for r in self.record() if r["kind"] == "listen"][-1]; self.expect(last["ok"] and last["heard"] == "音很密、越彈越大聲" and last["source"] == "project", f"{last}")
+                last = [r for r in self.record() if r["log_type"] == "listen"][-1]; self.expect(last["success"] and last["heard"] == "音很密、越彈越大聲" and last["parameters"]["source"] == "project", f"{last}")
                 self.say("再說一次那段怎樣"); self.expect(len(listened()) == 1, "the same sound was sent again")
             self.check("it hears what was played, before the question about it, and once", hears)
 
             def deaf():
                 (self.home / "deaf").touch(); self.play(18); self.say("這段呢"); self.expect(self.heard("brain")[-1]["said"] == "這段呢", "no ears, no talk")
-                last = [r for r in self.record() if r["kind"] == "listen"][-1]; self.expect(not last["ok"] and last["error"] == "沒有耳朵", f"{last}"); (self.home / "deaf").unlink()
+                last = [r for r in self.record() if r["log_type"] == "listen"][-1]; self.expect(not last["success"] and last["error"] == "沒有耳朵", f"{last}"); (self.home / "deaf").unlink()
             self.check("a brain whose ears fail still talks, and the failure is written down", deaf)
 
             def does():
                 self.say("鋼琴小聲 3 dB"); self.click(*self.apply); time.sleep(1); self.shot("listen-2-applied"); self.expect(volume() == -3, f"{volume()}")
                 did = self.record()[-1]
-                self.expect(did["kind"] == "command" and did["ok"] and did["by"] == "brain" and did["said"] == "鋼琴小聲 3 dB" and did["heard"] and did["trace"]["id"], f"{did}")
+                self.expect(did["log_type"] == "command" and did["success"] and did["agent"] == "brain" and did["said"] == "鋼琴小聲 3 dB" and did["heard"] and did["trace"]["id"], f"{did}")
                 self.expect(did["before"] == {"tracks/1/volume_db": 0.0} and did["after"] == {"tracks/1/volume_db": -3.0}, f"{did['before']} {did['after']}")
-                self.expect("check_listen.py " in did["brain"], f"which brain: {did.get('brain')}")
-                self.say("復原"); self.expect(volume() == 0, "undo"); back = [r for r in self.record() if r["kind"] == "undo"][-1]
-                self.expect(back["ref"] == did["id"] and back["restored"] and back["state_after"] == did["state_before"], f"{back}")
-                self.say("重做"); self.expect(volume() == -3 and [r for r in self.record() if r["kind"] == "redo"][-1]["ref"] == did["id"], "redo")
+                self.expect("check_listen.py " in did["model_version"], f"which brain: {did.get('model_version')}")
+                self.say("復原"); self.expect(volume() == 0, "undo"); back = [r for r in self.record() if r["log_type"] == "undo"][-1]
+                self.expect(back["parent_run_id"] == did["run_id"] and back["restored"] and back["state_after"] == did["state_before"], f"{back}")
+                self.say("重做"); self.expect(volume() == -3 and [r for r in self.record() if r["log_type"] == "redo"][-1]["parent_run_id"] == did["run_id"], "redo")
             self.check("what it does is written down with both values, and so is taking it back", does)
 
             def fails():
                 n = len(self.record()); self.say("刪掉第九軌"); self.say("幫我訂披薩"); self.say("鋼琴小聲 3 dB"); self.say("算了")
-                new = [r for r in self.record()[n:] if r["kind"] == "command"]; self.shot("listen-3-failures")
-                self.expect([r["said"] for r in new] == ["刪掉第九軌", "幫我訂披薩", "鋼琴小聲 3 dB"] and not any(r["ok"] for r in new) and all(r["error"] for r in new), f"{new}")
+                new = [r for r in self.record()[n:] if r["log_type"] == "command"]; self.shot("listen-3-failures")
+                self.expect([r["said"] for r in new] == ["刪掉第九軌", "幫我訂披薩", "鋼琴小聲 3 dB"] and not any(r["success"] for r in new) and all(r["error"] for r in new), f"{new}")
                 self.expect(new[2]["check"] == "passed" and not new[2]["applied"], f"{new[2]}")
             self.check("what fails, what it declines and what was not wanted stay in the record", fails)
 
             def outsider():
-                au.tool("set_tempo", bpm=101); last = self.record()[-1]; self.expect(last["ok"] and last["after"] == {"tempo_bpm": 101.0} or "tempo_bpm" in last["after"], f"{last}")
-                self.expect(last["by"] not in ("brain", "aurora") and "heard" not in last, f"{last}")
+                au.tool("set_tempo", bpm=101); last = self.record()[-1]; self.expect(last["success"] and last["after"] == {"tempo_bpm": 101.0} or "tempo_bpm" in last["after"], f"{last}")
+                self.expect(last["agent"] not in ("brain", "aurora") and "heard" not in last, f"{last}")
             self.check("an AI program's change says whose it was", outsider)
 
             def private():
                 text = (self.folder / "Operations.jsonl").read_text()
-                self.expect(any(r["kind"] == "chat" for r in self.record()), "talk is not counted"); self.expect("你好嗎" not in text and "聽起來怎樣" not in text and "wav" not in text, "talk or sound is in it")
-                self.expect(len({r["id"] for r in self.record()}) == len(self.record()), "an id came twice")
+                self.expect(any(r["log_type"] == "chat" for r in self.record()), "talk is not counted"); self.expect("你好嗎" not in text and "聽起來怎樣" not in text and "wav" not in text, "talk or sound is in it")
+                self.expect(len({r["run_id"] for r in self.record()}) == len(self.record()), "an id came twice")
             self.check("talk is counted without its words, and no sound is kept", private)
 
             def online():

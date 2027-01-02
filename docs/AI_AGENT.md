@@ -322,15 +322,18 @@ Aurora 自己的大腦還沒練好之前，可以先由 GPT 回答和做事。
 
 AI 或 AURORA 自己的規則對工程做的每件事，寫一行 JSON 到設定資料夾的 `Operations.jsonl`（Windows：`%APPDATA%\AURORA`）。View 選單的「操作记录」會打開那個資料夾。只加不刪，只在本機。
 
-| kind | 什麼時候 | 主要欄位 |
-|---|---|---|
-| `command` | 改工程，包含檢查沒過、使用者不要、執行失敗 | `said`, `answer`, `plan`, `check`, `applied`, `ok`, `error`, `before`, `after`, `state_before`, `state_after` |
-| `undo` / `redo` | 上面那些被退回或重做，不管誰按的 | `ref`（那一筆的 id）, `restored` |
-| `button` | 播放、停、存檔、沒東西可退 | `button`, `said`, `ok` |
-| `listen` | 送聲音給大腦 | `source`, `seconds`, `heard`, `ok`, `error` |
-| `chat` / `error` | 聊天、沒回答 | 只有時間和種類，**不寫內容** |
+欄位照 2026-12-30 會議的名字（`schema_version` 2）。每一行都有：`schema_version`, `log_type`, `run_id`, `parent_run_id`, `timestamp`, `agent`, `model_version`, `DAW_version`, `commit`, `interface`（`AURORA` 或 `MCP`）, `action`, `parameters`, `elapsed_ms`, `success`, `error`, `failure_type`。考試和評分才有的欄位（`test_id`, `test_material_id`, `segment`, `task`, `expected_result`, `artifact_refs`, `scores`, `metrics`, `reviewer`, `fix_suggestion`, `retest_run_id`, `review_status`）平常是 `null`，不猜。舊的行不改；修正就加一行，用 `parent_run_id` 連回去。
 
-`before`、`after` 只放有變的值，例如 `{"tracks/1/volume_db": -3.0}`。`state_*` 是整個工程（不含播放頭）的指紋：復原之後指紋要跟改之前一樣，不一樣就記成失敗。`brain` 是大腦程式檔的名字和 SHA-256 前 8 碼。使用者自己動手改的不記。
+| log_type | 什麼時候 | 另外有 | failure_type |
+|---|---|---|---|
+| `command` | 改工程，包含沒過、不要、失敗 | `said`, `answer`, `check`, `applied`, `before`, `after`, `state_before`, `state_after` | `check_failed`, `declined`, `not_carried_out`, `execution_failed` |
+| `undo` / `redo` | 上面那些被退回或重做，不管誰按的 | `restored`；`parent_run_id` 是那一筆 | `not_restored` |
+| `button` | 播放、停、存檔、沒東西可退 | `said` | `nothing_to_do` |
+| `listen` | 送聲音給大腦 | `heard`；來源和秒數在 `parameters` | `too_short`, `not_heard` |
+| `jam` | 「用吉他合奏」關掉時 | `metrics`：最大音量、認出幾個音，沒有聲音內容 | `no_sound`, `no_note_recognised` |
+| `chat` / `error` | 聊天、沒回答 | **不寫內容** | `no_answer` |
+
+`before`、`after` 只放有變的值，例如 `{"tracks/1/volume_db": -3.0}`。`state_*` 是整個工程（不含播放頭）的指紋：復原之後指紋要跟改之前一樣，不一樣就記成失敗。`model_version` 是大腦程式檔的名字和 SHA-256 前 8 碼。使用者自己動手改的不記。
 
 ## Aurora 自己去問 GPT
 

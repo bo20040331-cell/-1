@@ -8,7 +8,7 @@ whether the improvisation studio hears it, and only when asked to.
 Linux only; needs PulseAudio besides what check_aurora.py needs. The guitar is a
 few decaying overtones: it proves nothing about a real one, nor about
 Windows, nor about the delay of a real sound card."""
-import argparse, math, shutil, struct, subprocess, sys, time
+import argparse, json, math, shutil, struct, subprocess, sys, time
 from pathlib import Path
 import check_voice
 
@@ -94,7 +94,10 @@ class Check(check_voice.Check):
             def leave():
                 self.click(*self.jam); time.sleep(1); self.click(*self.guitar); time.sleep(0.3); self.click(*self.close); time.sleep(1); self.click(*self.jam); time.sleep(1)
                 self.expect(not here()["hears_guitar"], "it still listens after the studio was closed"); self.click(*self.close)
-            self.check("closing the studio ends the listening", leave)
+                log = [json.loads(l) for l in (self.home / ".config/AURORA/Operations.jsonl").read_text().splitlines()]; jams = [l for l in log if l["log_type"] == "jam"]
+                self.expect(len(jams) == 2 and jams[0]["success"] and jams[0]["metrics"]["notes"] >= 17 and 0.2 < jams[0]["metrics"]["peak"] < 1, f"{jams}")
+                self.expect(not jams[1]["success"] and jams[1]["failure_type"] == "no_sound", f"{jams[1]}")
+            self.check("closing the studio ends the listening, and how it went is written down", leave)
         finally:
             self.app.terminate()
             try: self.app.wait(10)
