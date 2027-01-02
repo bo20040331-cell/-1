@@ -125,6 +125,8 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
             const auto position = clock.advance ((std::size_t) count, rate);
             bridge.renderPreview (preview.data(), (std::size_t) count, rate, position.beat, position.bpm, position.playing);
             drummer.render (preview.data(), (std::size_t) count, streamPosition, rate);
+            if (numInputs > 0 && light.hasGuitarEar())
+                light.hearInput (pickInput (inputs, numInputs, done, count), (std::size_t) count);
             light.render (preview.data(), (std::size_t) count);
             if (const auto spoken = voiceOut.pop (words.data(), (std::size_t) count); spoken > 0)
                 juce::FloatVectorOperations::add (preview.data(), words.data(), (int) spoken);
@@ -142,11 +144,37 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         if (device == nullptr)
             return;
         sampleRate.store (device->getCurrentSampleRate(), std::memory_order_relaxed);
+        openInputs.store (device->getActiveInputChannels().countNumberOfSetBits(), std::memory_order_relaxed);
+        loudness.fill (0.0f);
+        chosenInput = 0;
         drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
         drummer.deviceRestarted();
         light.prepare (device->getCurrentSampleRate());   // the audio is not running yet: this may allocate
     }
-    void audioDeviceStopped() override {}
+    void audioDeviceStopped() override { openInputs.store (0, std::memory_order_relaxed); }
+
+    /** The guitar is in one socket, and nobody wants to say which: the clearly loudest one. */
+    const float* pickInput (const float* const* inputs, int numInputs, int from, int count) noexcept
+    {
+        const auto n = juce::jmin (numInputs, (int) loudness.size());
+        for (int c = 0; c < n; ++c)
+        {
+            auto& l = loudness[(size_t) c];
+            const auto peak = inputs[c] == nullptr ? 0.0f : juce::jmax (-juce::FloatVectorOperations::findMinimum (inputs[c] + from, count),
+                                                                        juce::FloatVectorOperations::findMaximum (inputs[c] + from, count));
+            l = std::isfinite (peak) ? juce::jmax (l * std::exp (-(float) count / 48000.0f), peak) : 0.0f;   // remembers about a second
+        }
+        for (int c = 0; c < n; ++c)
+            if (loudness[(size_t) c] > 0.01f && loudness[(size_t) c] > 3.0f * loudness[(size_t) juce::jmin (chosenInput, n - 1)])
+                chosenInput = c;
+        const auto* chosen = inputs[juce::jmin (chosenInput, n - 1)];
+        return chosen != nullptr ? chosen + from : silence.data();
+    }
+
+    std::atomic<int> openInputs { 0 };
+    std::array<float, 32> loudness {};
+    int chosenInput = 0;
+    std::array<float, body::AudioBridge::maxBlockSamples> silence {};
 
     body::AudioBridge& bridge;
     const body::BodyServer& server;
@@ -205,6 +233,14 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
     bodyServer = std::make_unique<body::BodyServer> (std::move (bodyCallbacks));
     bodyAudio = std::make_unique<BodyAudioCallback> (*audioBridge, *bodyServer, view.getLightInstrument(), voiceOut);
     session.getEngineHost().getAudioDeviceManager().addAudioCallback (bodyAudio.get());
+    view.getLightView().onAskInput = [this]
+    {
+        auto* device = session.getEngineHost().getAudioDeviceManager().getCurrentAudioDevice();
+        if (device == nullptr || bodyAudio->openInputs.load (std::memory_order_relaxed) == 0)
+            return juce::String();
+        const auto name = session.getEngineHost().getAudioDeviceManager().getAudioDeviceSetup().inputDeviceName;
+        return name.isNotEmpty() ? name : device->getName();
+    };
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
     view.setPlaytestAutoApproveBannerVisible (playtestAutoApprove);
@@ -1796,7 +1832,8 @@ void AppController::registerBodyTools()
         auto& instrument = view.getLightInstrument();
         const auto shown = instrument.getShown();
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
-                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() } };
+                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() },
+                   { "hears_guitar", instrument.hasGuitarEar() }, { "guitar_note", shown.heardNote } };
         while (const auto p = instrument.getGuest().takeYours())
         {
             answer["phrases"].push_back ({ { "count", p->count }, { "notes", jam::phraseToText (p->phrase) }, { "ended_at_beat", p->endStep / 4.0 },

@@ -72,6 +72,13 @@ public:
     juce::Button& getBandButton() noexcept      { return bandButton; }
     juce::Button& getRecordButton() noexcept    { return recordButton; }
     juce::Button& getKeepButton() noexcept      { return keepButton; }
+    juce::Button& getGuitarButton() noexcept    { return guitarButton; }
+
+    /** Whether the players may hear the guitar that is plugged in. Only the user turns it
+        on; closing the studio turns it off. */
+    void setHearsGuitar (bool);
+    /** The input the guitar comes in by, in the user's words; empty: none is open. */
+    std::function<juce::String()> onAskInput;
 
     /** What was played should go into tracks. Returns whether it did; if not it is still here. */
     std::function<bool (const jam::Take&)> onTake;
@@ -131,7 +138,11 @@ private:
     juce::Label caption, tempo, brainLine, youLine;
     AuroraPresence presence = AuroraPresence::away;
     bool reducedMotion = false;
-    juce::TextButton recordButton, keepButton;
+    juce::TextButton recordButton, keepButton, guitarButton;
+    void showGuitar (const jam::LightInstrument::Shown&, double time);
+    double guitarHeardAt = 0.0;
+    int guitarNote = -1;
+    bool guitarWarned = false;
     juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
     juce::TextEditor conversation;
     juce::String listening;
