@@ -336,6 +336,9 @@ public:
     void play();
     void stop();
     bool isPlaying() const;
+    /** play() was asked for and stop() was not, yet it does not play: the sound device
+        was opened anew just then, and the engine dropped it. Ask again. */
+    bool wasCutOff() const;
     double getPositionSeconds() const;
     void setPositionSeconds (double);
 

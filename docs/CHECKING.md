@@ -62,6 +62,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 大腦要醒十幾秒，剛打開對話看不出來 | 標題旁寫「正在醒来」和「醒着」，看 `brain-1-open` 那張圖 |
 | 即興室按 Home，整個即興室被關掉 | `scripts/check_jam.py`：樂手跟著工程那一項 |
 | 畫面一聽到第一個音就叫伴奏開始，伴奏沒先聽速度 | `TempoTests.cpp`：停過的樂手放回來也要先聽；`scripts/check_guitar.py` 看每分鐘幾拍 |
+| 聲音輸出失效時，播放時間狂跑、沒有聲音 | `SoundClockTests.cpp`：照 JUCE 的 Windows 裝置那樣等，先重現、再確認時間會停住、重開後正常 |
+| 剛換聲音裝置就按播放，沒有反應也沒有說 | `SoundClockTests.cpp`；`AURORA --sound-check=報告.json` |
 
 ## 還沒解決的弱點
 

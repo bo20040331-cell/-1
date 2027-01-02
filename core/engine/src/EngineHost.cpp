@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "EngineHostImpl.h"
+#include "SoundPace.h"
 #include "StudioInstrument.h"
 
 #include <tracktion_engine/tracktion_engine.h>
@@ -126,14 +127,25 @@ namespace
     class OutputTap final : public juce::AudioProcessor
     {
     public:
-        explicit OutputTap (analysis::OutputHistory& h) : history (h) {}
+        OutputTap (analysis::OutputHistory& h, std::atomic<bool>& g, std::atomic<bool>& a, tracktion::DeviceManager& d)
+            : history (h), guard (g), away (a), devices (d) {}
 
         const juce::String getName() const override                { return "AURORA output history"; }
-        void prepareToPlay (double rate, int) override             { history.prepare (rate); }
+        void prepareToPlay (double rate, int) override             
+        {
+            history.prepare (rate);
+            sampleRate = rate;
+            pace.reset();
+            setAway (false);
+        }
         void releaseResources() override                           {}
         void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
         {
-            if (b.getNumChannels() > 0 && b.getNumSamples() > 0)
+            if (sampleRate > 0.0 && guard.load (std::memory_order_relaxed))
+                setAway (pace.blockDone (b.getNumSamples() / sampleRate, juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks())));
+            else if (away.load (std::memory_order_relaxed))
+                setAway (false);
+            if (b.getNumChannels() > 0 && b.getNumSamples() > 0 && ! away.load (std::memory_order_relaxed))
                 history.push (b.getReadPointer (0), b.getReadPointer (b.getNumChannels() > 1 ? 1 : 0), (std::size_t) b.getNumSamples());
         }
         using juce::AudioProcessor::processBlock;
@@ -151,13 +163,27 @@ namespace
         void setStateInformation (const void*, int) override       {}
 
     private:
+        /** With no CPU allowed at all, Tracktion sends silence and leaves the playhead where it is.
+            (It asserts a limit above 0 in debug builds; any such limit lets a block through now and then.) */
+        void setAway (bool is) noexcept
+        {
+            if (away.exchange (is, std::memory_order_relaxed) != is)
+                devices.setCpuLimitBeforeMuting (is ? -1.0 : 0.98);
+        }
+
         analysis::OutputHistory& history;
+        std::atomic<bool>& guard;
+        std::atomic<bool>& away;
+        tracktion::DeviceManager& devices;
+        double sampleRate = 0.0;
+        SoundPace pace;
     };
 }
 
 struct EngineHost::Impl
 {
     analysis::OutputHistory history;   // before the engine: its audio thread writes here
+    std::atomic<bool> soundGuard { true }, soundAway { false };
     std::unique_ptr<tracktion::Engine> engine;
     std::atomic<bool> scanCancelled { false };
 };
@@ -179,7 +205,7 @@ EngineHost::EngineHost (Options options)
                                                         std::make_unique<AuroraUIBehaviour>(),
                                                         std::make_unique<AuroraEngineBehaviour> (options.scanPluginsInSeparateProcess));
     impl->engine->getPluginManager().createBuiltInType<StudioInstrument>();
-    impl->engine->getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<OutputTap> (impl->history));
+    impl->engine->getDeviceManager().setGlobalOutputAudioProcessor (std::make_unique<OutputTap> (impl->history, impl->soundGuard, impl->soundAway, impl->engine->getDeviceManager()));
 }
 
 EngineHost::~EngineHost() = default;
@@ -190,6 +216,28 @@ juce::AudioDeviceManager& EngineHost::getAudioDeviceManager() noexcept
 }
 
 analysis::OutputHistory& EngineHost::getOutputHistory() noexcept { return impl->history; }
+
+bool EngineHost::isSoundRunningAway() const noexcept    { return impl->soundAway.load (std::memory_order_relaxed); }
+void EngineHost::setSoundGuard (bool on) noexcept       { impl->soundGuard.store (on, std::memory_order_relaxed); }
+
+bool EngineHost::reopenSoundDevice()
+{
+    auto& devices = getAudioDeviceManager();
+    devices.closeAudioDevice();
+    devices.restartLastAudioDevice();
+    auto* device = devices.getCurrentAudioDevice();
+    if (device != nullptr && device->getActiveOutputChannels().isZero() && device->getOutputChannelNames().size() > 0)
+    {
+        // Opened for listening only: nothing would pace it.
+        auto setup = devices.getAudioDeviceSetup();
+        setup.useDefaultOutputChannels = false;
+        setup.outputChannels.clear();
+        setup.outputChannels.setRange (0, juce::jmin (2, device->getOutputChannelNames().size()), true);
+        (void) devices.setAudioDeviceSetup (setup, true);
+        device = devices.getCurrentAudioDevice();
+    }
+    return device != nullptr && device->isOpen() && ! device->getActiveOutputChannels().isZero();
+}
 
 juce::String EngineHost::describeAudioDevice() const
 {

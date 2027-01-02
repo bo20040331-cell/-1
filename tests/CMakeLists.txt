@@ -68,6 +68,7 @@ if(AURORA_BUILD_APP)
         engine/EditSessionTests.cpp
         engine/ExportAndVolumeTests.cpp
         engine/RecordingTests.cpp
+        engine/SoundClockTests.cpp
         engine/TrackTests.cpp
         engine/ClipEditTests.cpp
         engine/MidiTests.cpp

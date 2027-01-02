@@ -138,6 +138,7 @@ struct EditItemSnapshot::Data
 //==============================================================================
 struct EditSession::Impl
 {
+    bool playWanted = false;    ///< by play(), until stop()
     explicit Impl (te::Engine& e) : engine (e) {}
 
     te::Engine& engine;
@@ -442,6 +443,7 @@ EditSession::~EditSession()
     if (impl->edit != nullptr)
     {
         (void) stopRecording();
+        impl->playWanted = false;
         impl->edit->getTransport().stop (false, true);
     }
 }
@@ -449,6 +451,7 @@ EditSession::~EditSession()
 void EditSession::reset()
 {
     (void) stopRecording();   // a running recording is thrown away with the Edit
+    impl->playWanted = false;
     impl->edit->getTransport().stop (false, true);
     impl->removeMeters();
     impl->edit.reset();
@@ -652,6 +655,7 @@ Result EditSession::loadContent (const std::filesystem::path& folderPath, int fo
 
     // Only now, with the new Edit ready, stop and replace the old one.
     (void) stopRecording();
+    impl->playWanted = false;
     impl->edit->getTransport().stop (false, true);
     impl->removeMeters();
     impl->edit = std::move (loaded);
@@ -683,10 +687,14 @@ void EditSession::play()
     auto& transport = impl->edit->getTransport();
     transport.ensureContextAllocated();
     transport.play (false);
+    impl->playWanted = true;
 }
+
+bool EditSession::wasCutOff() const                 { return impl->playWanted && ! isPlaying() && ! isRecording(); }
 
 void EditSession::stop()
 {
+    impl->playWanted = false;
     impl->edit->getTransport().stop (false, false);
 }
 
@@ -2770,6 +2778,7 @@ Result EditSession::startRecording (int inputIndex, TrackId targetTrack)
 
     auto& edit = *impl->edit;
     auto& transport = edit.getTransport();
+    impl->playWanted = false;
     // Tracktion's stop() may move the transport back to its start marker.
     // Recording must begin at the playhead the user currently sees, including
     // when starting another take after pausing a recording.

@@ -25,6 +25,7 @@ add_library(aurora_engine STATIC
     src/StudioInstrument.h
     src/StudioInstrument.cpp
     src/SafeFileReplace.h
+    src/SoundPace.h
     src/EngineHost.cpp
     src/EditSession.cpp
     src/AudioClipCommands.cpp

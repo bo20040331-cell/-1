@@ -73,3 +73,11 @@ jobs:
             build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/onnxruntime.dll
             build/windows-msvc/apps/desktop/AuroraDesktop_artefacts/Release/licenses/
           retention-days: 14
+
+      - name: Upload the address map (for crash dumps)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: AURORA-map-${{ github.sha }}
+          path: build/windows-msvc/apps/desktop/AURORA.map
+          retention-days: 14

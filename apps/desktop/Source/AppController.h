@@ -387,6 +387,9 @@ public:
 
     /** New project without asking about unsaved changes (File > New asks first). */
     void startNewProject();
+    /** For the sound check's report. */
+    juce::String getStatusLine() const;
+    static juce::String getCommit();
 
     /** Opens a project folder without asking about unsaved changes (File > Open asks
         first). On success playback stops and the Edit is emptied. */
@@ -667,7 +670,8 @@ private:
     juce::uint32 lastPluginWindowCheckMs = 0;
     double watchedPosition = -1.0;        ///< watchSoundDevice
     juce::uint32 watchedSinceMs = 0;
-    int soundRestarts = 0;
+    int soundRestarts = 0, cutOffs = 0;
+    juce::uint32 lastRunAwayMs = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AppController)
 };
