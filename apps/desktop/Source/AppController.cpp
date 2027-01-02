@@ -5136,7 +5136,7 @@ bool AppController::perform (const InvocationInfo& info)
             view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了：AI 要改东西会先问你。连线没有断。"));
         return true;
     }
-    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
+    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop && info.commandID != goToStart)
         view.showLightView (false);   // nor behind the light instrument
 
     // Nothing happens behind the start screen: a shortcut that is not about

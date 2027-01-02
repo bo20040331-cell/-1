@@ -25,7 +25,7 @@ def pluck(note, seconds, loud=0.4):
 
 
 class Check(check_voice.Check):
-    jam, guitar, record, band, close = (257, 146), (271, 103), (537, 103), (1116, 103), (1382, 103)
+    jam, guitar, record, band, close = (257, 146), (261, 103), (409, 103), (1180, 103), (1382, 103)
 
     def play_guitar(self, notes, seconds=0.5, channels=1, socket=0):
         """Into the microphone socket; in one of two when channels is 2."""
@@ -69,7 +69,7 @@ class Check(check_voice.Check):
                 while time.time() < t + 8: who.add(here()["speaker"]); time.sleep(0.05)
                 self.shot("guitar-3b-answered"); self.expect(3 in who, f"the guitarist did not answer: {who}")
                 self.expect(self.loudest(3) > 0.03, "nothing came out of the loudspeaker")
-                self.click(*self.band); self.click(1111, 137); time.sleep(1)     # the menu's first line: stop
+                self.click(*self.band); time.sleep(1)     # stop
                 self.while_playing(here, [52, 55], 0.4); self.expect(not here()["playing"], "stopped players began again by themselves")
             self.check("they begin with him, and the guitarist answers", answer)
 

@@ -13,9 +13,9 @@ import check_voice
 
 
 class Check(check_voice.Check):
-    jam, record, keep, band, close, fx = (257, 146), (537, 103), (409, 103), (1116, 103), (1382, 103), (188, 676)
+    jam, record, keep, band, more, close, fx = (257, 146), (409, 103), (542, 103), (1180, 103), (1290, 103), (1382, 103), (188, 676)
 
-    def play(self): self.click(*self.band); self.click(1111, 137)      # the menu's first line: begin, or stop
+    def play(self): self.click(*self.band)      # begin, or stop
 
     def run(self):
         if self.a.plugin: shutil.copytree(self.a.plugin, self.home / ".vst3" / self.a.plugin.name)
@@ -51,9 +51,9 @@ class Check(check_voice.Check):
             def follow():
                 here = lambda: au.tool("hear_light_instrument")
                 self.click(*self.jam); time.sleep(1); self.play(); time.sleep(2); self.expect(not here()["follows_project"], "it follows a project that does not play")
-                self.x("key", "Home"); self.click(*self.band); self.click(1111, 162); time.sleep(4); self.shot("jam-6b-follows")   # the menu's second line: the project too
+                self.x("key", "Home"); self.click(*self.more); self.click(1290, 203); time.sleep(4); self.shot("jam-6b-follows")   # in the menu: the project too
                 self.expect(here()["follows_project"], "the players do not follow the project")
-                self.click(*self.band); self.shot("jam-6c-menu"); self.click(1111, 162); time.sleep(1); self.expect(not here()["follows_project"], "it still follows")
+                self.click(*self.more); self.shot("jam-6c-menu"); self.click(1290, 203); time.sleep(1); self.expect(not here()["follows_project"], "it still follows")
                 self.play(); self.click(*self.close); time.sleep(1)
             self.check("while the project plays, the players keep its bars and chords", follow)
 

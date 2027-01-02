@@ -40,10 +40,10 @@ public:
     bool isSkyAt (juce::Point<float>) const;
 
     void setCameraOn (bool);
-    /** Lets the players go out as MIDI too; the button appears once this is set. */
+    /** Lets the players go out as MIDI too; it is in the menu once this is set. */
     void setMidiOutput (MidiBandOutput*, jam::MidiTap*);
-    juce::Button& getMidiButton() noexcept      { return midiButton; }
-    void showMessage (const juce::String& m)    { if (isOpen()) caption.setText (m, juce::dontSendNotification); }
+    /** What the status bar says; that it plays one can hear. */
+    void showMessage (const juce::String& m)    { if (isOpen() && m != "Playing" && m != "Stopped") caption.setText (m, juce::dontSendNotification); }
     void setReducedMotion (bool);
     /** The same AIs as on the start screen; those not connected are left out. */
     void setAgents (const std::vector<AgentInfo>&);
@@ -69,6 +69,7 @@ public:
     const std::vector<std::unique_ptr<PlanetButton>>& getPlanets() const noexcept { return planets; }
     ParticleOrb& getOrb() noexcept              { return orb; }
     juce::Button& getCloseButton() noexcept     { return closeButton; }
+    juce::Button& getMoreButton() noexcept      { return moreButton; }
     juce::Button& getBandButton() noexcept      { return bandButton; }
     juce::Button& getRecordButton() noexcept    { return recordButton; }
     juce::Button& getKeepButton() noexcept      { return keepButton; }
@@ -116,12 +117,11 @@ private:
     struct Hand { jam::PitchGuide guide; juce::Point<float> at, shown; jam::PitchGuide::Result note; float loud = 0.0f; bool shining = false; };
 
     void timerCallback() override;
-    void showSettings();
     void showRecording();
     void send (const jam::Take&);
     void close();
     void showMidiMenu();
-    void showBandMenu();
+    void showMoreMenu();
     void placePlanets();
     void addDot (int source, juce::Point<float>, float loud, juce::Colour);
     float heightOf (float y) const;
@@ -140,10 +140,11 @@ private:
     bool reducedMotion = false;
     juce::TextButton recordButton, keepButton, guitarButton;
     void showGuitar (const jam::LightInstrument::Shown&, double time);
-    double guitarHeardAt = 0.0;
+    double guitarHeardAt = 0.0, whoUntil = 0.0;
     int guitarNote = -1;
     bool guitarWarned = false, guitarStarts = false;
-    juce::TextButton lowerButton { "-" }, keyButton, higherButton { "+" }, voiceButton, bandButton, cameraButton, midiButton, closeButton;
+    juce::TextButton bandButton, moreButton, closeButton;
+    bool cameraOn = false;
     juce::TextEditor conversation;
     juce::String listening;
     bool projectPlays = false;
