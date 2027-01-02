@@ -110,3 +110,12 @@ Windows 沒有內建網路 MIDI，要先裝一個網路 MIDI 驅動（例如免�
 
 - `tests/jam/MidiTapTests.cpp`：音色對應、佇列順序與滿載、只送勾選的團員、「不出聲」時 AURORA 內建聲音真的變成靜音。
 - 桌面程式在 Linux 雲端可以編譯；雲端沒有 MIDI 裝置，所以**實際送出 MIDI、以及和 iPad GarageBand 連線，都還沒有測過**，要在使用者的 Windows 和 iPad 上試。
+
+## 聽你的吉他，用吉他聲接你的句子
+
+- 入口：`LightInstrument::hearInput()`（聲音執行緒，在 `render()` 前，同樣的取樣點數，最多 2048）。`setGuitarEar(true)` 才聽，預設關。輸入的聲音不送進喇叭，不存檔。
+- `GuitarEar` 認單音（E2 到 E6，McLeod 的 NSDF），大約慢 45 到 70 毫秒。換音、重撥同一個音都算新的音；刷和弦大多不算。一個音響超過 1.2 秒就當你彈完了。
+- `KeyEar` 從最近約三十個音猜調。畫面那邊用 `takeHeardKey()` 拿到就交給 `setKey()`，和弦和樂手才一起換。
+- 開著的時候，拿弦樂的那位改彈吉他（`Sound::Kind::soloGuitar`），你停下來由他先接。句子還是 `Players` 的規則改出來的，不是練出來的。
+- 你彈的音會進錄音帶，也會進 `getYourSound()` 給大腦聽。
+- 只用公式做的假吉他聲測過（`tests/jam/GuitarTests.cpp`），還沒有人真的拿吉他彈進去。已知限制：用麥克風又開喇叭時，它可能聽到自己；請用樂器孔或耳機。錄進編曲後，吉他那位用的是弦樂的聲音。

@@ -42,7 +42,7 @@ struct Phrase
 /** Something to sound now. */
 struct Sound
 {
-    enum class Kind : int { kick, snare, hat, bass, piano, pad, soloBass, soloPiano, soloStrings };
+    enum class Kind : int { kick, snare, hat, bass, piano, pad, soloBass, soloPiano, soloStrings, soloGuitar };
     Kind kind = Kind::kick;
     int pitch = 0;
     float seconds = 0.1f, level = 0.0f;
@@ -107,9 +107,12 @@ public:
     void stop() noexcept;
     bool isRunning() const noexcept                     { return running; }
 
+    /** You play a guitar: the one at the strings takes one too, and answers you first. */
+    void setGuitar (bool g) noexcept                    { guitar = g; }
+
     /** What you play at this moment; call it regularly while a note of yours sounds.
-        @param loudness 0..1 */
-    void hear (int note, float loudness, double now) noexcept;
+        @param loudness 0..1; @param begins a new note, even if it is the same one again */
+    void hear (int note, float loudness, double now, bool begins = false) noexcept;
 
     /** The next sixteenth note. @return what sounds on it */
     SoundList step (double now) noexcept;
@@ -166,13 +169,14 @@ private:
     void letGuestSpeak() noexcept;
     void nextSection() noexcept;
     Phrase longer (const Phrase&, const Phrase&, Player who) noexcept;
+    Sound::Kind soloKindOf (int player) const noexcept;
     float chance() noexcept;
     int oneOf (int n) noexcept                          { return (int) (chance() * (float) n) % n; }
 
     Key key;
     std::array<bool, numPlayers> present { true, true, true, true };
     double bpm = 92.0;
-    bool running = false;
+    bool running = false, guitar = false;
     int position = 0;
 
     // Their ears.

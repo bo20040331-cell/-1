@@ -18,6 +18,7 @@ Player playerOf (Sound::Kind k) noexcept
         case Sound::Kind::piano:
         case Sound::Kind::soloPiano:    return Player::piano;
         case Sound::Kind::pad:
+        case Sound::Kind::soloGuitar:
         case Sound::Kind::soloStrings:  return Player::strings;
     }
     return Player::piano;
