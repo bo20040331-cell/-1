@@ -366,6 +366,8 @@ TEST_CASE ("Brain: what she does not know she asks somebody else, and only talks
 
     CHECK (brain::wantsHelp (unsure, "黑洞是怎么来的", soFar) == "黑洞是怎么来的");
     CHECK (brain::wantsHelp (asks ("黑洞怎么形成"), "黑洞是怎么来的", soFar) == "黑洞怎么形成");
+    for (const char* words : { "欸，我對這個不太了解耶，我只懂音樂啦。😅", "這個我不熟欸。" })   // what her real brain says
+        CHECK (brain::wantsHelp (Json { { "action", "chat" }, { "reply", words } }.dump(), "諾貝爾物理獎 2025 年給了誰", soFar).has_value());
     CHECK_FALSE (brain::wantsHelp (Json { { "action", "chat" }, { "reply", "是恒星塌缩来的。" } }.dump(), "黑洞是怎么来的", soFar));
     CHECK_FALSE (brain::wantsHelp (Json { { "action", "undo" } }.dump(), "黑洞是怎么来的", soFar));
     CHECK_FALSE (brain::wantsHelp ("not json", "黑洞是怎么来的", soFar));

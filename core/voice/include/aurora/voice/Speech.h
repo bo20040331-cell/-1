@@ -69,6 +69,10 @@ private:
     bool speaking = false, done = false;
 };
 
+/** What a musician meant where the ear writes everyday words: "C七F七" is "C7F7", and "大家庭"
+    as the whole sentence is "大家停". Everything else stays as it was heard. */
+std::string asMusician (const std::string& heard);
+
 /** Another sample rate, without the high tones folding back. Not for the audio thread. */
 std::vector<float> resample (const std::vector<float>&, double from, double to);
 

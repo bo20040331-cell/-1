@@ -177,7 +177,7 @@ void VoiceChat::sentenceIsOver()
                     program.sleep();   // one that hangs is ended; it starts afresh next time
                     return stop (zh ("耳朵没有反应，再按一次麦克风试试"));
                 }
-                const auto said = got.contains ("said") && got.at ("said").is_string() ? juce::String::fromUTF8 (got.at ("said").get<std::string>().c_str()).trim() : juce::String();
+                const auto said = got.contains ("said") && got.at ("said").is_string() ? juce::String::fromUTF8 (voice::asMusician (got.at ("said").get<std::string>()).c_str()).trim() : juce::String();
                 if (said.isEmpty())
                 {
                     listen();
