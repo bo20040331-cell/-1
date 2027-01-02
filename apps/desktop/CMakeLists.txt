@@ -70,6 +70,10 @@ target_sources(AuroraDesktop PRIVATE
     Source/SmokeTest.h
     Source/SmokeTest.cpp)
 
+if(MSVC)
+    target_link_options(AuroraDesktop PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/AURORA.map")
+endif()
+
 # JUCE/Tracktion definitions (JUCE_WEB_BROWSER=0 etc.) come from aurora::engine,
 # which also compiles the JUCE and Tracktion modules once for the whole app.
 target_compile_definitions(AuroraDesktop PRIVATE
