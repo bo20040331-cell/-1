@@ -276,3 +276,36 @@ TEST_CASE ("Guitar: its own sound is in tune, fades and ends", "[jam][guitar]")
         CHECK (loudest < 1.0f);
     }
 }
+
+TEST_CASE ("Guitar: what leaks from the speakers into the microphone is not you", "[jam][guitar]")
+{
+    for (const auto leak : { 0.1f, 0.3f })
+    {
+        auto light = std::make_unique<LightInstrument>();
+        light->prepare (48000.0);
+        light->setOpen (true);
+        light->setGuitarEar (true);
+        std::vector<Pluck> p;
+        const std::vector<int> mine { 64, 67, 69, 72, 69, 67 };
+        for (std::size_t i = 0; i < mine.size(); ++i)
+            p.push_back ({ mine[i], 0.2 + 0.32 * (double) i, 0.3 });
+        auto sound = guitar (p, 20.0, 48000.0);
+        int wrong = 0, answers = 0;
+        for (std::size_t i = 0; i + 256 <= sound.size(); i += 256)
+        {
+            std::array<float, 256> out {};
+            light->hearInput (sound.data() + i, 256);
+            light->render (out.data(), out.size());
+            for (std::size_t k = 0; k < 256 && i + k + 960 < sound.size(); ++k)
+                sound[i + k + 960] += leak * out[k];             // 20 ms later
+            while (const auto e = light->getTapeFeed().pop())
+            {
+                wrong += e->kind == TapeEvent::Kind::handOn && e->time > 2.3;
+                answers += e->kind == TapeEvent::Kind::sound && e->sound.kind == Sound::Kind::soloGuitar;
+            }
+        }
+        INFO ("leak " << leak);
+        CHECK (answers > 3);
+        CHECK (wrong <= 1);
+    }
+}

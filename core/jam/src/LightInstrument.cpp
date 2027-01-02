@@ -421,7 +421,10 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         const auto v = gate * std::tanh (0.9f * (mine[i] + 0.8f * theirs[i]));   // never louder than full
         square += v * v;
         mono[i] += v;
+        yours[i] = v;
     }
+    if (listening)
+        guitarEar.hearOwn (yours.data(), count);
 
     loudness += (std::sqrt (square / (float) count) - loudness) * 0.15f;
     shownLoudness.store (std::min (1.0f, loudness * 3.0f), std::memory_order_relaxed);

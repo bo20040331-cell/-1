@@ -30,6 +30,10 @@ public:
     void prepare (double sampleRate) noexcept;
     void reset() noexcept;
 
+    /** What the speakers play meanwhile, as many samples as go into process(): if a
+        microphone picks that up, it is not you. */
+    void hearOwn (const float* mono, std::size_t count) noexcept;
+
     /** Calls `tell (Heard, seconds)` about every 8 ms while a note sounds;
         seconds count from the first sample given here. */
     template <typename Tell>
@@ -66,6 +70,7 @@ private:
     Heard look() noexcept;
     struct Pitch { float midi = 0.0f, clarity = 0.0f; };
     Pitch findPitch() noexcept;
+    bool isOwn() const noexcept;
 
     double rate = 48000.0;
     float slowRate = 16000.0f;
@@ -79,7 +84,13 @@ private:
     std::array<float, 6> crisps {}, levels {};     ///< of the last hops, newest first
     float loudest = 0.0f, peak = 0.0f;
     int note = -1, candidate = -1, agreed = 0, sincePick = 1000, age = 0;
-    bool pickTold = true;
+    bool pickTold = true, own = false;
+
+    static constexpr std::size_t ownSize = 4096;    ///< a quarter of a second: through the speakers, the air and two buffers
+    std::array<Filter, 3> ownFilters;
+    std::array<float, ownSize> ownRing {};
+    std::size_t ownAt = 0;
+    int ownSkipped = 0;
 };
 
 /** Which key the notes of late belong to. Audio thread; no allocation. */

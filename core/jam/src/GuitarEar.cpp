@@ -38,6 +38,11 @@ void GuitarEar::reset() noexcept
     };
     filters = { make (2200.0f, 0.541f, false), make (2200.0f, 1.307f, false), make (70.0f, 0.707f, true) };
     crispFilters = { make (4000.0f, 0.541f, true), make (4000.0f, 1.307f, true) };
+    ownFilters = filters;
+    ownRing.fill (0.0f);
+    ownAt = 0;
+    ownSkipped = 0;
+    own = false;
     crispSum = 0.0f;
     crisps.fill (0.0f);
     ring.fill (0.0f);
@@ -73,6 +78,49 @@ bool GuitarEar::take (float x) noexcept
         return false;
     sinceLook = 0;
     return true;
+}
+
+void GuitarEar::hearOwn (const float* mono, std::size_t count) noexcept
+{
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        auto x = std::isfinite (mono[i]) ? std::clamp (mono[i], -4.0f, 4.0f) : 0.0f;
+        for (auto& f : ownFilters)
+            x = f.next (x);
+        if (++ownSkipped < every)
+            continue;
+        ownSkipped = 0;
+        ownRing[ownAt] = x;
+        ownAt = (ownAt + 1) % ownSize;
+    }
+}
+
+/** Is what comes in the same as what went out a little earlier? Every second sample will do. */
+bool GuitarEar::isOwn() const noexcept
+{
+    constexpr std::size_t length = 352, lags = 1600;
+    std::array<float, length> in {};
+    std::array<float, length + lags> out {};
+    auto loudIn = 0.0f, loudOut = 0.0f;
+    for (std::size_t i = 0; i < length; ++i)        // newest last
+    {
+        in[length - 1 - i] = ring[(at + 2 * size - 1 - 2 * i) % size];
+        loudIn += in[length - 1 - i] * in[length - 1 - i];
+    }
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[out.size() - 1 - i] = ownRing[(ownAt + ownSize - 1 - 2 * i) % ownSize];
+    for (std::size_t i = 0; i < length; ++i)
+        loudOut += out[i] * out[i];
+    for (std::size_t lag = 0; lag < lags; ++lag)
+    {
+        auto sum = 0.0f;
+        for (std::size_t i = 0; i < length; ++i)
+            sum += in[i] * out[lag + i];
+        if (loudOut > 1.0e-5f && sum * sum > 0.5f * loudIn * loudOut)
+            return true;                            // a speaker may turn it upside down
+        loudOut = std::max (0.0f, loudOut + out[lag + length] * out[lag + length] - out[lag] * out[lag]);
+    }
+    return false;
 }
 
 /** The normalised square difference of McLeod and Wyvill: the first lag at which
@@ -192,7 +240,9 @@ GuitarEar::Heard GuitarEar::look() noexcept
             age = 0;
         }
     }
-    if (note < 0 || agreed == 0 || (double) ((float) age * hopSeconds) > longestNote)
+    if (picked)
+        own = isOwn();
+    if (own || note < 0 || agreed == 0 || (double) ((float) age * hopSeconds) > longestNote)
         return {};
     return { note, std::clamp (0.15f + 0.75f * level / (loudest + 1.0e-9f), 0.0f, 1.0f), picked };
 }
