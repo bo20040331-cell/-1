@@ -258,6 +258,11 @@ TEST_CASE ("Guitar: off means deaf, and the band stays as it was", "[jam][guitar
     light.setOpen (false);
     light.hearInput (sound.data(), sound.size());
     CHECK (light.getShown().heardNote == -1);
+    CHECK (light.getGuitarNotes() == 2);                        // while it listened, and not before
+    CHECK (light.getGuitarPeak() > 0.05f);
+    light.setGuitarEar (false);
+    light.setGuitarEar (true);
+    CHECK (light.getGuitarNotes() == 0);
 }
 
 TEST_CASE ("Guitar: its own sound is in tune, fades and ends", "[jam][guitar]")

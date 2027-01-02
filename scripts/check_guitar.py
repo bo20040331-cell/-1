@@ -8,7 +8,7 @@ whether the improvisation studio hears it, and only when asked to.
 Linux only; needs PulseAudio besides what check_aurora.py needs. The guitar is a
 few decaying overtones: it proves nothing about a real one, nor about
 Windows, nor about the delay of a real sound card."""
-import argparse, math, shutil, struct, subprocess, sys, time
+import argparse, json, math, shutil, struct, subprocess, sys, time
 from pathlib import Path
 import check_voice
 
@@ -25,7 +25,7 @@ def pluck(note, seconds, loud=0.4):
 
 
 class Check(check_voice.Check):
-    jam, guitar, record, band, close = (257, 146), (271, 103), (537, 103), (1116, 103), (1382, 103)
+    jam, guitar, record, band, close = (257, 146), (261, 103), (409, 103), (1180, 103), (1382, 103)
 
     def play_guitar(self, notes, seconds=0.5, channels=1, socket=0):
         """Into the microphone socket; in one of two when channels is 2."""
@@ -64,12 +64,13 @@ class Check(check_voice.Check):
             self.check("switched on, every note arrives under its own name", on)
 
             def answer():
-                self.expect(here()["playing"], "they did not begin with the first note")
-                self.while_playing(here, [52, 55, 57, 59], 0.4); t = time.time(); who = set()
+                seen = self.while_playing(here, [52, 55, 57, 59] * 4, 0.5); self.shot("guitar-3a-with-him"); t = time.time(); who = set()     # 120 a minute
+                self.expect(seen[-1]["playing"], "they did not come in")
+                self.expect(abs(seen[-1]["bpm"] - 120) <= 4, f"they play at {seen[-1]['bpm']}")
                 while time.time() < t + 8: who.add(here()["speaker"]); time.sleep(0.05)
                 self.shot("guitar-3b-answered"); self.expect(3 in who, f"the guitarist did not answer: {who}")
                 self.expect(self.loudest(3) > 0.03, "nothing came out of the loudspeaker")
-                self.click(*self.band); self.click(1111, 137); time.sleep(1)     # the menu's first line: stop
+                self.click(*self.band); time.sleep(1)     # stop
                 self.while_playing(here, [52, 55], 0.4); self.expect(not here()["playing"], "stopped players began again by themselves")
             self.check("they begin with him, and the guitarist answers", answer)
 
@@ -94,7 +95,10 @@ class Check(check_voice.Check):
             def leave():
                 self.click(*self.jam); time.sleep(1); self.click(*self.guitar); time.sleep(0.3); self.click(*self.close); time.sleep(1); self.click(*self.jam); time.sleep(1)
                 self.expect(not here()["hears_guitar"], "it still listens after the studio was closed"); self.click(*self.close)
-            self.check("closing the studio ends the listening", leave)
+                log = [json.loads(l) for l in (self.home / ".config/AURORA/Operations.jsonl").read_text().splitlines()]; jams = [l for l in log if l["log_type"] == "jam"]
+                self.expect(len(jams) == 2 and jams[0]["success"] and jams[0]["metrics"]["notes"] >= 17 and 0.2 < jams[0]["metrics"]["peak"] < 1, f"{jams}")
+                self.expect(not jams[1]["success"] and jams[1]["failure_type"] == "no_sound", f"{jams[1]}")
+            self.check("closing the studio ends the listening, and how it went is written down", leave)
         finally:
             self.app.terminate()
             try: self.app.wait(10)

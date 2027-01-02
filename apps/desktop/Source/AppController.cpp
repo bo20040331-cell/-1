@@ -149,6 +149,7 @@ struct AppController::BodyAudioCallback final : juce::AudioIODeviceCallback
         chosenInput = 0;
         drummer.setLatency (device->getInputLatencyInSamples() + device->getOutputLatencyInSamples());
         drummer.deviceRestarted();
+        light.setRoundTrip ((device->getInputLatencyInSamples() + device->getOutputLatencyInSamples()) / juce::jmax (1.0, device->getCurrentSampleRate()));
         light.prepare (device->getCurrentSampleRate());   // the audio is not running yet: this may allocate
     }
     void audioDeviceStopped() override { openInputs.store (0, std::memory_order_relaxed); }
@@ -240,6 +241,10 @@ AppController::AppController (project::ProjectDocument& doc, engine::EditSession
             return juce::String();
         const auto name = session.getEngineHost().getAudioDeviceManager().getAudioDeviceSetup().inputDeviceName;
         return name.isNotEmpty() ? name : device->getName();
+    };
+    view.getLightView().onGuitarOver = [this] (const juce::String& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm)
+    {
+        operations.jammed (input.toStdString(), seconds, peak, notes, bpm);
     };
     bodyMicSender = std::make_unique<BodyMicSender> (*audioBridge, *bodyServer, *bodyAudio);
 
@@ -1318,6 +1323,7 @@ core::Result AppController::applyAiChange()
     auto& bus = document.getCommandBus();
     const auto positionBefore = bus.getHistoryPosition();
     const auto stateBefore = operations.isOpen() ? readForRecord() : agent::Json();
+    operations.begins();
     if (const auto goal = std::exchange (aiGoal, std::nullopt); goal && ! mcpAnswer && plan.toJson() == aiGoalPlan)
     {
         const auto listen = [this] (int track, double fromBeat, double toBeat) -> double
@@ -1832,7 +1838,7 @@ void AppController::registerBodyTools()
         auto& instrument = view.getLightInstrument();
         const auto shown = instrument.getShown();
         answer = { { "invited", instrument.getGuest().isInvited() }, { "open", instrument.isOpen() }, { "playing", shown.playing },
-                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (instrument.getBpm()) }, { "phrases", agent::Json::array() },
+                   { "now_beat", shown.step / 4.0 }, { "follows_project", instrument.isFollowing() }, { "bpm", juce::roundToInt (shown.playing ? shown.bpm : instrument.getBpm()) }, { "phrases", agent::Json::array() },
                    { "hears_guitar", instrument.hasGuitarEar() }, { "guitar_note", shown.heardNote }, { "speaker", shown.speaker } };
         while (const auto p = instrument.getGuest().takeYours())
         {
@@ -2304,7 +2310,8 @@ void AppController::keepOperations (const juce::File& file)
                      [] { return juce::Time::getCurrentTime().toISO8601 (true).toStdString(); },
                      juce::Uuid().toString().substring (0, 8).toStdString(),
                      core::getBuildInfo().version.toString() + " of "
-                         + juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime().toISO8601 (true).toStdString());
+                         + juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime().toISO8601 (true).toStdString(),
+                     AURORA_COMMIT);
     (void) operationsFile.getParentDirectory().createDirectory();
 }
 
@@ -2357,13 +2364,14 @@ void AppController::letBrainListen (const agent::brain::Hello& hello, std::share
     aiWorker.addJob ([this, alive = std::weak_ptr<bool> (aliveToken), phrase, cancel, source, seconds, rate = sound.sampleRate, port = hello.port, token = hello.token]
     {
         std::string answer, heard;
+        const auto began = juce::Time::getMillisecondCounterHiRes();
         auto r = agent::brain::ask (port, agent::brain::listenRequest (token, *phrase, rate), 6000, cancel.get(), answer);
         if (r.wasOk())
             r = agent::brain::readHeard (answer, heard);
-        juce::MessageManager::callAsync ([this, alive, source, seconds, r, heard]
+        juce::MessageManager::callAsync ([this, alive, source, seconds, r, heard, took = juce::Time::getMillisecondCounterHiRes() - began]
         {
             if (! alive.expired())
-                operations.listened (source, seconds, r, heard);
+                operations.listened (source, seconds, r, heard, took);
         });
     });
 }
@@ -5136,7 +5144,7 @@ bool AppController::perform (const InvocationInfo& info)
             view.showStatusMessage (juce::String::fromUTF8 (on ? "Claude 现在可以直接动手了。每一步都能按 Ctrl+Z 撤销。" : "收回来了：AI 要改东西会先问你。连线没有断。"));
         return true;
     }
-    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop)
+    if (info.commandID != handControl && info.commandID != audioSettings && info.commandID != playStop && info.commandID != goToStart)
         view.showLightView (false);   // nor behind the light instrument
 
     // Nothing happens behind the start screen: a shortcut that is not about

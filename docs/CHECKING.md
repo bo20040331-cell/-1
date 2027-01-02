@@ -60,6 +60,8 @@ python3 scripts/check_aurora.py --app <AURORA> --bridge <aurora-mcp> --pictures 
 | 彈完停幾秒，畫面卻說「還沒聽到吉他」 | `scripts/check_guitar.py`，看 `guitar-3b-answered` 那張圖 |
 | 吉他錄進編曲變成人聲 | `GuitarTests.cpp` 看分軌；`scripts/check_guitar.py` 看音軌的聲音 |
 | 大腦要醒十幾秒，剛打開對話看不出來 | 標題旁寫「正在醒来」和「醒着」，看 `brain-1-open` 那張圖 |
+| 即興室按 Home，整個即興室被關掉 | `scripts/check_jam.py`：樂手跟著工程那一項 |
+| 畫面一聽到第一個音就叫伴奏開始，伴奏沒先聽速度 | `TempoTests.cpp`：停過的樂手放回來也要先聽；`scripts/check_guitar.py` 看每分鐘幾拍 |
 
 ## 還沒解決的弱點
 

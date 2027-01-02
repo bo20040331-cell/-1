@@ -4,6 +4,7 @@
 #include "aurora/agent/Agent.h"
 #include "aurora/agent/ToolRegistry.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -17,9 +18,14 @@ namespace aurora::agent
     project, one line of JSON each: what worked, what failed, what was not wanted,
     and what was taken back (docs/AI_AGENT.md, "操作記錄").
 
-        {"v": 1, "id", "time", "app", "brain", "kind": "command" | "button" | "listen" | "chat" | "error"
-                                                        | "undo" | "redo",
-         "by", "trace", "heard", "said", "answer", "check", "ok", "error", "before", "after", "ref"}
+        {"schema_version": 2, "log_type": "command" | "button" | "listen" | "chat" | "error" | "undo" | "redo" | "jam",
+         "run_id", "parent_run_id", "timestamp", "agent", "model_version", "DAW_version", "commit", "interface",
+         "action", "parameters", "elapsed_ms", "success", "error", "failure_type",
+         and what belongs to the kind: "trace", "heard", "said", "answer", "check", "before", "after"}
+
+    Every line has every one of the first three rows, and the names a test or a reviewer
+    fills in later (test_id, scores, ...), null where there is nothing to say. Nothing is
+    guessed, and no line is ever changed: a correction is a new one with parent_run_id.
 
     Talk is only counted, never written: a "chat" or "error" line has no words in it.
     The lines stay on this computer. Plain C++; message thread only. */
@@ -30,7 +36,7 @@ public:
     using Clock = std::function<std::string()>;
 
     /** @param idPrefix different for every start of AURORA, so that no id comes twice */
-    void open (Writer, Clock, std::string idPrefix, std::string app);
+    void open (Writer, Clock, std::string idPrefix, std::string app, std::string commit = {});
     bool isOpen() const noexcept                 { return writer != nullptr; }
     /** Which brain answers: its files' checksum. */
     void setBrain (std::string b)                { brain = std::move (b); }
@@ -41,7 +47,9 @@ public:
     void endTurn()                               { turn = {}; }
 
     /** AURORA let the brain hear something. `heard` may be empty: nothing it was sure of. */
-    void listened (const std::string& source, double seconds, const core::Result&, const std::string& heard);
+    void listened (const std::string& source, double seconds, const core::Result&, const std::string& heard, std::optional<double> elapsedMs = {});
+    /** The guitar's ear was on for a while. Numbers only; `peak` 0..1, `bpm` how fast the players were, if they played. */
+    void jammed (const std::string& input, double seconds, float peak, std::uint32_t notes, std::optional<double> bpm = {});
     /** Only that there was talk. */
     void talked();
     /** No answer, or one nobody can read. */
@@ -55,6 +63,8 @@ public:
     void proposed (const Json& plan);
     /** It was not carried out. Nothing happens when none waits. */
     void left (const std::string& why);
+    /** It is being carried out from now on, for elapsed_ms. */
+    void begins()                                { begun = std::chrono::steady_clock::now(); }
     /** It ran. `before` and `after` are readings of the project (see reading()). */
     void ran (const ExecutionReport&, const Json& before, const Json& after,
               commands::CommandBus::HistoryPosition positionBefore, commands::CommandBus::HistoryPosition positionAfter);
@@ -74,11 +84,12 @@ public:
 private:
     struct Turn { std::string by, said; Json answer, trace; std::string heard; };
     struct Done { std::string id, stateBefore, stateAfter; };
-    std::string write (const char* kind, bool ok, const std::string& error, Json more = Json::object(), const Turn* = nullptr);
+    std::string write (const char* kind, bool ok, const std::string& error, const char* failureType, Json more = Json::object(), const Turn* = nullptr);
 
     Writer writer;
     Clock clock;
-    std::string prefix, app, brain;
+    std::string prefix, app, commit, brain;
+    std::optional<std::chrono::steady_clock::time_point> begun;
     std::uint64_t count = 0;
     Turn turn;
     struct Waiting { Turn turn; Json plan; };

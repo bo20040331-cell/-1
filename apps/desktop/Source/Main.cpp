@@ -1376,8 +1376,8 @@ private:
                     for (const auto& l : lines)
                     {
                         const auto j = juce::JSON::parse (l);
-                        const auto kind = j["kind"].toString();
-                        const bool ok = j["ok"];
+                        const auto kind = j["log_type"].toString();
+                        const bool ok = j["success"];
                         done += kind == "command" && ok;
                         failed += (kind == "command" || kind == "error") && ! ok;
                         back += (kind == "undo" || kind == "redo") && ok;
