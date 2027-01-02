@@ -120,6 +120,7 @@ LightInstrument::Shown LightInstrument::getShown() const noexcept
     s.step = shownStep.load (std::memory_order_relaxed);
     s.speaker = shownSpeaker.load (std::memory_order_relaxed);
     s.heardNote = shownHeard.load (std::memory_order_relaxed);
+    s.bpm = shownBpm.load (std::memory_order_relaxed);
     s.inputLevel = shownInput.load (std::memory_order_relaxed);
     s.guest = shownGuest.load (std::memory_order_relaxed);
     s.spokenNote = shownNote.load (std::memory_order_relaxed);
@@ -149,6 +150,54 @@ void LightInstrument::beginBand() noexcept
 {
     band.start();
     untilStep = 0.03 * sampleRate;
+    beatAt = seconds + 0.03;
+    owed = 0.0;
+}
+
+bool LightInstrument::isLed() const noexcept
+{
+    return listening && hasTempoFromYou() && ! projectClock.runs;
+}
+
+/** They have heard you alone. On your next beat they come in, where your bar is by then. */
+void LightInstrument::beginWithYou() noexcept
+{
+    const auto count = tempoEar.getCount();
+    if (count == 0 || band.isRunning() || waitForStart)
+        return;
+    const auto now = seconds;
+    const bool enough = now - tempoEar.getFirst() > 5.0 || now - tempoEar.getLast() > 1.2;
+    const auto b = struckNew || enough ? tempoEar.find (yourBpm > 0.0 ? yourBpm : askedBpm, swings (band.getSong().style), enough) : std::nullopt;
+    struckNew = false;
+    if (b)
+    {
+        yourBpm = b->bpm;
+        band.setBpm (yourBpm);
+        const auto beat = 60.0 / yourBpm;
+        const auto firstBeat = b->at + std::round ((tempoEar.getFirst() - b->at) / beat) * beat;
+        const auto n = std::max (0.0, std::ceil ((seconds + 0.01 - firstBeat) / beat));
+        beginBand();
+        band.goTo (4 * ((int) n % 4));
+        beatAt = firstBeat + n * beat;
+        untilStep = (beatAt - seconds) * sampleRate;
+    }
+    else if (enough)
+        beginBand();                            // only a few notes: at the tempo that was asked for
+}
+
+/** A new stroke: are they still with you? */
+void LightInstrument::followYou() noexcept
+{
+    struckNew = false;
+    const auto to = tempoEar.lead ({ band.getBpm(), beatAt + owed }, swings (band.getSong().style));
+    if (std::abs (to.bpm / band.getBpm() - 1.0) > 1.0e-9)
+    {
+        // What is left of this step gets longer or shorter, too.
+        untilStep *= band.getBpm() / to.bpm;
+        yourBpm = to.bpm;
+        band.setBpm (to.bpm);
+    }
+    owed = to.at - beatAt;
 }
 
 /** Your guitar's note on the tape, like a hand's. */
@@ -177,6 +226,8 @@ void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
         guitarEar.reset();
         keyEar.reset();
         keyTold.reset();
+        tempoEar.reset();
+        yourBpm = owed = 0.0;
         lastLoud = -100.0;
         shownHeard.store (-1, std::memory_order_relaxed);
         shownInput.store (0.0f, std::memory_order_relaxed);
@@ -187,7 +238,7 @@ void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
     guitarEar.process (mono, count, [&] (GuitarEar::Heard h, double at) noexcept
     {
         const auto now = seconds + at;
-        if (! band.isRunning() && ! waitForStart && h.picked)
+        if (! band.isRunning() && ! waitForStart && h.picked && ! isLed())
             beginBand();
         band.hear (h.note, h.loudness, now, h.picked);
         keyEar.hear (h.note, h.picked, now - lastGuitar);
@@ -206,6 +257,11 @@ void LightInstrument::hearInput (const float* mono, std::size_t count) noexcept
         }
         guitarHeld.loudest = std::max (guitarHeld.loudest, h.loudness);
         lastGuitar = now;
+    },
+    [&] (double at) noexcept
+    {
+        tempoEar.strike (seconds + at - roundTrip.load (std::memory_order_relaxed));
+        struckNew = true;
     });
     if (const auto k = keyEar.get(); k && ! (keyTold && *keyTold == *k))
     {
@@ -306,7 +362,13 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     theirs.fill (0.0f);
 
     band.setKey (getKey());
-    band.setBpm (bpm.load (std::memory_order_relaxed));
+    if (const auto asked = bpm.load (std::memory_order_relaxed); ! (asked == askedBpm))
+    {
+        askedBpm = asked;                       // somebody set it by hand: that counts, until you lead away from it
+        yourBpm = owed = 0.0;
+        tempoEar.reset();
+    }
+    band.setBpm (isLed() && yourBpm > 0.0 ? yourBpm : askedBpm);
     if (songFeed.get (newSong))
         band.setSong (newSong);
     band.setMood (mood.load (std::memory_order_relaxed));
@@ -363,6 +425,12 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
         band.hearGuest (*answer);
 
     keepTime();
+    if (! isLed())
+        owed = 0.0;
+    else if (! band.isRunning())
+        beginWithYou();
+    else if (struckNew)
+        followYou();
 
     // The players: every step on its very sample.
     std::size_t done = 0;
@@ -392,7 +460,13 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
                     if (! (sent && out->replaces()))
                         sounds.play (s, rate);
                 }
-                untilStep += length * sampleRate;
+                // What they are behind or ahead goes into the steps bit by bit: nobody hears them hurry.
+                const auto moved = std::clamp (owed, -0.12 * length, 0.12 * length);
+                owed -= moved;
+                if (at % 4 == 0)
+                    beatAt = now;
+                beatAt += moved;
+                untilStep += (length + moved) * sampleRate;
             }
             until = std::min (until, (std::size_t) std::max (1.0, untilStep));
             untilStep -= (double) until;
@@ -429,6 +503,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     loudness += (std::sqrt (square / (float) count) - loudness) * 0.15f;
     shownLoudness.store (std::min (1.0f, loudness * 3.0f), std::memory_order_relaxed);
     shownPlaying.store (band.isRunning(), std::memory_order_relaxed);
+    shownBpm.store (band.getBpm(), std::memory_order_relaxed);
     const auto under = band.getChord();
     shownChord.store (under ? under->root * 16 + (int) under->kind : -1, std::memory_order_relaxed);
     shownStep.store (band.getStep(), std::memory_order_relaxed);

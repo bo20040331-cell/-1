@@ -8,6 +8,7 @@
 #include "aurora/jam/MidiTap.h"
 #include "aurora/jam/Players.h"
 #include "aurora/jam/Synth.h"
+#include "aurora/jam/TempoEar.h"
 
 #include <array>
 #include <atomic>
@@ -83,6 +84,13 @@ public:
         Off until somebody asks for it. It is never sent to the speakers. */
     void setGuitarEar (bool on) noexcept                { guitarOn.store (on, std::memory_order_relaxed); }
     bool hasGuitarEar() const noexcept                  { return guitarOn.load (std::memory_order_relaxed); }
+    /** The players take their tempo from your guitar: they listen for a few strokes, come in on
+        your beat, and follow when you get faster or slower. Not while a project plays along. */
+    void setTempoFromYou (bool on) noexcept             { tempoFromYou.store (on, std::memory_order_relaxed); }
+    bool hasTempoFromYou() const noexcept               { return tempoFromYou.load (std::memory_order_relaxed); }
+    /** How long a sound takes out of the speakers and back in through the input, in seconds
+        (the device's output and input latency with its buffers): without it they drag a little. */
+    void setRoundTrip (double s) noexcept               { roundTrip.store (s >= 0.0 && s < 0.5 ? s : 0.0, std::memory_order_relaxed); }
     /** The key your guitar is in, when it turns out to be another one than before: give it to setKey(). */
     std::optional<Key> takeHeardKey() noexcept;
 
@@ -93,6 +101,7 @@ public:
         int step = 0;                                   ///< sixteenth notes since they began
         int speaker = nobody, spokenNote = 0;
         int heardNote = -1;                             ///< what your guitar plays now, MIDI, or -1
+        double bpm = 0.0;                               ///< what the players play at; yours, when they follow you
         float inputLevel = 0.0f;                        ///< of what comes in there, 0..1
         std::optional<ChordOf> chord;                   ///< under this bar, when it is known
         bool guest = false;                             ///< the speaker is the player from outside
@@ -135,6 +144,9 @@ private:
     void renderBlock (float*, std::size_t) noexcept;
     void keepTime() noexcept;
     void beginBand() noexcept;
+    void beginWithYou() noexcept;
+    void followYou() noexcept;
+    bool isLed() const noexcept;
     void endGuitarNote (double when) noexcept;
     void sendSong();
     void tellTape (std::size_t hand, float loud, int note, VoiceKind) noexcept;
@@ -145,7 +157,8 @@ private:
     std::atomic<bool> open { false };
     std::atomic<int> manner { (int) Manner::mixed };
     std::atomic<int> tonic { 0 }, voice { 0 }, bandWish { 0 };
-    std::atomic<bool> minor { false }, guitarOn { false };
+    std::atomic<bool> minor { false }, guitarOn { false }, tempoFromYou { false };
+    std::atomic<double> roundTrip { 0.0 }, shownBpm { 92.0 };
     std::atomic<double> bpm { 92.0 };
     // The message thread's copy, and the way to the audio thread.
     Song song, projectSong;
@@ -184,6 +197,10 @@ private:
     Players band;
     GuitarEar guitarEar;
     KeyEar keyEar;
+    TempoEar tempoEar;
+    double askedBpm = 92.0, yourBpm = 0.0;              ///< 0: nobody has led yet
+    double beatAt = 0.0, owed = 0.0;                    ///< their last beat; how much later they should be
+    bool struckNew = false;
     std::optional<Key> keyTold;
     bool listening = false;
     double lastGuitar = 0.0, lastLoud = -100.0;
