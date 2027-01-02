@@ -18,6 +18,7 @@ namespace
     bool isSolo (const Sound& s) noexcept
     {
         return s.kind == Sound::Kind::soloBass || s.kind == Sound::Kind::soloPiano || s.kind == Sound::Kind::soloStrings
+            || s.kind == Sound::Kind::soloGuitar
             || (s.kind == Sound::Kind::snare && s.seconds <= 0.12f);
     }
 }

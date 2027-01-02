@@ -101,7 +101,7 @@ void Players::stop() noexcept
 }
 
 //==============================================================================
-void Players::hear (int note, float loudness, double now) noexcept
+void Players::hear (int note, float loudness, double now, bool begins) noexcept
 {
     if (! std::isfinite (now) || note < 0 || note > 127)
         return;
@@ -109,7 +109,7 @@ void Players::hear (int note, float loudness, double now) noexcept
     if (! singing && gap > 1.1)
         heardCount = 0;   // a new phrase
 
-    if (heardCount == 0 || ! singing || heard[heardCount - 1].pitch != note)
+    if (heardCount == 0 || ! singing || begins || heard[heardCount - 1].pitch != note)
     {
         if (heardCount == heard.size())
         {
@@ -258,7 +258,8 @@ Phrase Players::reply (const Phrase& phrase, Player who) noexcept
         }
     }
 
-    const auto low = who == Player::bass ? 36 : 64, high = who == Player::bass ? 55 : who == Player::piano ? 88 : 91;
+    const bool onGuitar = guitar && who == Player::strings;
+    const auto low = who == Player::bass ? 36 : onGuitar ? 52 : 64, high = who == Player::bass ? 55 : onGuitar ? 79 : who == Player::piano ? 88 : 91;
     float middle = 0.0f;
     for (const auto& n : out.view())
         middle += (float) n.pitch / (float) out.count;
@@ -292,7 +293,7 @@ void Players::speak (int to, const Phrase& phrase) noexcept
     if (count == 0 || phrase.empty())
         return;
 
-    const auto who = can[(std::size_t) turn++ % count];
+    const auto who = guitar && to == you && isPresent (Player::strings) ? Player::strings : can[(std::size_t) turn++ % count];
     line = reply (phrase, who);
     if (together || soloist != nobody)
         line = longer (line, phrase, who);
@@ -324,6 +325,12 @@ Phrase Players::longer (const Phrase& first, const Phrase& heardPhrase, Player w
     for (const auto& n : more.view())
         out.add ({ n.pitch, n.at + shift, n.length });
     return out;
+}
+
+Sound::Kind Players::soloKindOf (int player) const noexcept
+{
+    using K = Sound::Kind;
+    return player == (int) Player::bass ? K::soloBass : player == (int) Player::piano ? K::soloPiano : guitar ? K::soloGuitar : K::soloStrings;
 }
 
 /** Another player goes along with the one who speaks: his rhythm, half a bar
@@ -638,7 +645,7 @@ SoundList Players::step (double now) noexcept
             if (n.at == at)
             {
                 spokenNote = fitted (n.pitch);
-                out.add ({ speaker == (int) Player::bass ? K::soloBass : speaker == (int) Player::piano ? K::soloPiano : K::soloStrings,
+                out.add ({ guestSpeaking && speaker == (int) Player::strings ? K::soloStrings : soloKindOf (speaker),
                            spokenNote, six * (float) n.length, singing ? 0.2f : 0.44f, guestSpeaking ? line.guest : 0 });
             }
         if (at >= spokenEnd)
@@ -649,7 +656,7 @@ SoundList Players::step (double now) noexcept
         const auto at = position - secondFrom;
         for (const auto& n : secondLine.view())
             if (n.at == at)
-                out.add ({ second == (int) Player::bass ? K::soloBass : second == (int) Player::piano ? K::soloPiano : K::soloStrings,
+                out.add ({ soloKindOf (second),
                            fitted (n.pitch), six * (float) n.length, singing ? 0.12f : 0.26f });
         if (at >= secondEnd)
             seconding = false;
