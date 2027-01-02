@@ -101,3 +101,42 @@ TEST_CASE ("Output history: reading while the audio runs", "[analysis][listen]")
     stop = true;
     audio.join();
 }
+
+TEST_CASE ("The last phrase: no silence after it, nothing from before a long pause", "[analysis][listen]")
+{
+    const auto join = [] (std::initializer_list<std::vector<float>> parts)
+    {
+        StereoAudio a;
+        a.sampleRate = 48000.0;
+        for (const auto& p : parts) a.left.insert (a.left.end(), p.begin(), p.end());
+        a.right = a.left;
+        return a;
+    };
+    const std::vector<float> second (48000, 0.0f), three (3 * 48000, 0.0f);
+    const auto tone = sine (440.0, 0.5, 2.0);
+    const auto seconds = [] (const std::vector<float>& v) { return static_cast<double> (v.size()) / 48000.0; };
+
+    CHECK (lastPhrase (join ({}), 2.0, 17.0).empty());
+    CHECK (lastPhrase (join ({ three }), 2.0, 17.0).empty());
+    CHECK (std::abs (seconds (lastPhrase (join ({ tone, three }), 2.0, 17.0)) - 2.0) < 0.01);
+    CHECK (std::abs (seconds (lastPhrase (join ({ tone, second, tone, three }), 2.0, 17.0)) - 5.0) < 0.01);   // a breath
+    CHECK (std::abs (seconds (lastPhrase (join ({ tone, three, tone, second }), 2.0, 17.0)) - 2.0) < 0.01);   // something else
+    CHECK (std::abs (seconds (lastPhrase (join ({ sine (440.0, 0.5, 30.0) }), 2.0, 17.0)) - 17.0) < 0.01);
+}
+
+TEST_CASE ("Output history of one side, with longer pauses, counts what sounded", "[analysis][listen]")
+{
+    OutputHistory h (true, 6.0);
+    h.prepare (96000.0);
+    const auto tone = sine (440.0, 0.5, 1.0, 96000.0);
+    const std::vector<float> silent (96000, 0.0f);
+    for (int i = 0; i < 20; ++i) h.push (tone.data(), tone.data(), tone.size());
+    CHECK (h.read (17.0).left.size() == 17u * 96000u);   // also at a high rate
+    CHECK (h.read (17.0).right == h.read (17.0).left);
+    const auto heard = h.getHeardSamples();
+    for (int i = 0; i < 9; ++i) h.push (silent.data(), silent.data(), silent.size());
+    CHECK (h.getHeardSamples() == heard);
+    const auto after = h.read (7.0).left;
+    CHECK (after[96000 / 2 + 50] != 0.0f);   // six of the nine silent seconds were kept
+    CHECK (after[96000 * 3 / 2] == 0.0f);
+}

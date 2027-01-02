@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+#include "aurora/analysis/Listen.h"
 #include "aurora/jam/GuestLink.h"
 #include "aurora/jam/JamTape.h"
 #include "aurora/jam/MidiTap.h"
@@ -99,6 +100,12 @@ public:
     /** The clock of the tape's events, in seconds. It stands still while the instrument is closed. */
     double getClock() const noexcept                    { return shownClock.load (std::memory_order_acquire); }
 
+    /** What the hands alone sounded like lately, without the players and the echo. In memory
+        only: for a brain on this computer that can hear. Silent stretches of up to
+        `pauseSeconds` belong to what is being played. */
+    const analysis::OutputHistory& getYourSound() const noexcept { return yourSound; }
+    static constexpr double pauseSeconds = 5.0;
+
     /** Sends the players' sounds out as MIDI too (see MidiTap). Set before the
         audio starts or while it runs; nullptr stops it. The tap must outlive its use. */
     void setMidiTap (MidiTap* t) noexcept               { tap.store (t, std::memory_order_release); }
@@ -136,6 +143,7 @@ private:
     GuestLink guest;
     TapeFeed tapeFeed;
     std::atomic<double> shownClock { 0.0 };
+    analysis::OutputHistory yourSound { true, pauseSeconds + 1.0 };
     std::atomic<MidiTap*> tap { nullptr };
 
     std::atomic<bool> shownPlaying { false }, shownGuest { false };

@@ -31,6 +31,9 @@ public:
     bool isThere() const noexcept      { return ! setup.programs.empty(); }
     const agent::brain::Setup& getSetup() const noexcept { return setup; }
 
+    /** Its script files and how each one's SHA-256 begins: which version answered. Read once per start. */
+    juce::String describeProgram() const noexcept { return print; }
+
     bool isAwake() const;
     /** Starts it unless it is awake or waking. */
     void wake();
@@ -47,7 +50,7 @@ private:
     void finish (const agent::brain::Hello&);
     void fail (const char* why);   ///< after the name
 
-    juce::String name, fileName;
+    juce::String name, fileName, print;
     juce::File folder, helloFile;
     agent::brain::Setup setup;
     agent::brain::Hello hello;

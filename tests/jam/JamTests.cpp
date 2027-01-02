@@ -551,3 +551,31 @@ TEST_CASE ("Guest: phrases as text, there and back, and nonsense is refused", "[
         CHECK_FALSE (error.empty());
     }
 }
+
+TEST_CASE ("Jam: what your hands played is kept by itself, without the players", "[jam][listen]")
+{
+    LightInstrument light;
+    light.prepare (48000.0);
+    light.setOpen (true);
+    light.startBand();   // the players play on while the hands rest
+    std::vector<float> out (48000);
+    const auto seconds = [&] (int n) { for (int i = 0; i < n; ++i) { std::fill (out.begin(), out.end(), 0.0f); light.render (out.data(), out.size()); } };
+    seconds (3);
+    CHECK (light.getShown().playing);
+    CHECK (light.getYourSound().getHeardSamples() == 0);
+
+    light.sing (0, { 60.0f, 60 }, 0.5f, 0.8f);
+    seconds (4);
+    light.sing (0, { 60.0f, 60 }, 0.5f, 0.0f);
+    seconds (8);
+    const auto phrase = aurora::analysis::lastPhrase (light.getYourSound().read (30.0), LightInstrument::pauseSeconds, 17.0);
+    CHECK (phrase.size() > 3 * 48000);
+    CHECK (phrase.size() < 7 * 48000);
+
+    light.setOpen (false);
+    seconds (1);
+    const auto before = light.getYourSound().getHeardSamples();
+    light.sing (0, { 60.0f, 60 }, 0.5f, 0.8f);
+    seconds (2);
+    CHECK (light.getYourSound().getHeardSamples() == before);   // closed: nothing is heard
+}

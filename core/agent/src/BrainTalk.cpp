@@ -560,6 +560,46 @@ std::optional<std::string> wantsHelp (const std::string& answerLine, const std::
     return {};
 }
 
+std::string listenRequest (const std::string& token, std::span<const float> mono, double sampleRate)
+{
+    std::string wav;
+    const auto bytes = mono.size() * 2;
+    wav.reserve (44 + bytes);
+    const auto number = [&wav] (std::uint32_t v, int size) { for (int i = 0; i < size; ++i) wav += static_cast<char> ((v >> (8 * i)) & 0xFF); };
+    const auto rate = static_cast<std::uint32_t> (std::lround (sampleRate));
+    wav += "RIFF"; number (static_cast<std::uint32_t> (36 + bytes), 4);
+    wav += "WAVEfmt "; number (16, 4); number (1, 2); number (1, 2); number (rate, 4); number (rate * 2, 4); number (2, 2); number (16, 2);
+    wav += "data"; number (static_cast<std::uint32_t> (bytes), 4);
+    for (const auto v : mono)
+        number (static_cast<std::uint32_t> (static_cast<std::uint16_t> (static_cast<std::int16_t> (std::lround (std::isfinite (v) ? std::clamp (v, -1.0f, 1.0f) * 32767.0f : 0.0f)))), 2);
+
+    constexpr const char* letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string text;
+    text.reserve ((wav.size() + 2) / 3 * 4);
+    for (std::size_t i = 0; i < wav.size(); i += 3)
+    {
+        const auto at = [&] (std::size_t k) { return k < wav.size() ? static_cast<std::uint32_t> (static_cast<unsigned char> (wav[k])) : 0u; };
+        const auto three = at (i) << 16 | at (i + 1) << 8 | at (i + 2);
+        text += letters[three >> 18];
+        text += letters[(three >> 12) & 63];
+        text += i + 1 < wav.size() ? letters[(three >> 6) & 63] : '=';
+        text += i + 2 < wav.size() ? letters[three & 63] : '=';
+    }
+    return Json { { "token", token }, { "op", "listen" }, { "wav", std::move (text) } }.dump();
+}
+
+core::Result readHeard (const std::string& answerLine, std::string& heard)
+{
+    heard.clear();
+    const auto j = Json::parse (answerLine, nullptr, false);
+    if (j.is_object() && j.contains ("error") && j.at ("error").is_string())
+        return core::Result::fail (j.at ("error").get<std::string>());
+    if (! j.is_object() || ! j.contains ("heard") || ! j.at ("heard").is_string())
+        return core::Result::fail ("This brain cannot listen");
+    heard = j.at ("heard").get<std::string>();
+    return core::Result::ok();
+}
+
 bool needsToday (const std::string& said)
 {
     return ! SmallTalk::isAboutWork (said) && SmallTalk::classify (said) == TalkKind::none

@@ -1349,6 +1349,8 @@ private:
                     // The talking brain (no program here: its answers are given by hand).
                     const auto hear = [&] (const char* answer, const char* words) { return controller->hearBrain (answer, juce::String::fromUTF8 (words)); };
                     const auto before = document->getCommandBus().getNumUndoSteps();
+                    const auto record = juce::File::createTempFile (".jsonl");
+                    controller->keepOperations (record);
                     check (controller->addTrack().wasOk() && hear (R"({"action":"chat","reply":"辛苦了"})", "今天好累").wasOk() && ! panel.hasPreview()
                              && panel.getLastAnswer() == juce::String::fromUTF8 ("辛苦了"), "the brain talks");
                     check (hear (R"({"action":"set_track_volume","params":{"track":1,"db":-8}})", "第一軌 -8").wasOk() && panel.hasPreview()
@@ -1368,6 +1370,24 @@ private:
                     for (int i = 0; i < 2; ++i)
                         (void) controller->previewAiRequest ("undo");
                     check (document->getCommandBus().getNumUndoSteps() == before && editSession->getNumAudioTracks() == 0, "as it was before the talk");
+                    juce::StringArray lines;
+                    lines.addLines (record.loadFileAsString().trim());
+                    int done = 0, failed = 0, back = 0, talk = 0;
+                    for (const auto& l : lines)
+                    {
+                        const auto j = juce::JSON::parse (l);
+                        const auto kind = j["kind"].toString();
+                        const bool ok = j["ok"];
+                        done += kind == "command" && ok;
+                        failed += (kind == "command" || kind == "error") && ! ok;
+                        back += (kind == "undo" || kind == "redo") && ok;
+                        talk += kind == "chat";
+                    }
+                    check (done == 1 && failed == 6 && back == 3 && talk == 1, "everything is written down, also what failed: "
+                               + juce::String (done) + " " + juce::String (failed) + " " + juce::String (back) + " " + juce::String (talk));
+                    controller->keepOperations ({});
+                    if (done != 1 || failed != 6) juce::Logger::writeToLog (record.loadFileAsString());
+                    (void) record.deleteFile();
                 }
 
                 check (controller->previewAiRequest ("write me a song").failed() && ! panel.hasPreview()

@@ -3,6 +3,7 @@
 
 #include "aurora/agent/BrainTalk.h"
 
+#include <limits>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace aurora;
@@ -410,4 +411,24 @@ TEST_CASE ("Brain: what she does not know she asks somebody else, and only talks
     soFar.resize (brain::mostHelp, got);
     CHECK_FALSE (brain::wantsHelp (asks ("还有呢"), "黑洞是怎么来的", soFar));
     CHECK (Json::parse (brain::withHelp (R"({"token":"t"})", soFar, true))["helper"] == false);
+}
+
+TEST_CASE ("Brain: she can listen to what was played", "[agent][brain]")
+{
+    const std::vector<float> sound { 0.0f, 1.0f, -1.0f, 2.0f, std::numeric_limits<float>::quiet_NaN() };
+    const auto line = Json::parse (brain::listenRequest ("key", sound, 44100.0));
+    CHECK (line["op"] == "listen");
+    CHECK (line["token"] == "key");
+    CHECK (line.size() == 3);
+    // Python: base64 of the same file written by its wave module.
+    CHECK (line["wav"] == "UklGRi4AAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQoAAAAAAP9/AYD/fwAA");
+
+    std::string heard = "old";
+    CHECK (brain::readHeard (R"({"heard":"音很密"})", heard).wasOk());
+    CHECK (heard == "音很密");
+    CHECK (brain::readHeard (R"({"heard":""})", heard).wasOk());
+    CHECK (heard.empty());
+    CHECK (brain::readHeard (R"({"error":"没有耳朵"})", heard).getError() == "没有耳朵");
+    for (const char* other : { "", "[]", "not json", R"({"action":"chat","reply":"嗯"})", R"({"heard":3})" })
+        CHECK (brain::readHeard (other, heard).failed());
 }

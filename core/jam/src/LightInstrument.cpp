@@ -133,6 +133,7 @@ void LightInstrument::prepare (double rate)
 {
     sampleRate = std::isfinite (rate) && rate > 1000.0 ? rate : 48000.0;
     echo.prepare (sampleRate);
+    yourSound.prepare (sampleRate);
 }
 
 void LightInstrument::render (float* mono, std::size_t count) noexcept
@@ -314,6 +315,7 @@ void LightInstrument::renderBlock (float* mono, std::size_t count) noexcept
     seconds += (double) count / sampleRate;
     shownClock.store (seconds, std::memory_order_release);
 
+    yourSound.push (mine.data(), mine.data(), count);   // before the echo
     echo.render (mine.data(), theirs.data(), count);
     const auto step = 1.0f / (0.03f * rate);
     float square = 0.0f;

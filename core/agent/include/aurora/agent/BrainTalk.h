@@ -6,6 +6,7 @@
 #include "aurora/agent/ToolRegistry.h"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,15 @@ struct Helped
     know. Nothing for orders she cannot do, for a user in distress, or after `mostHelp` questions. */
 std::optional<std::string> wantsHelp (const std::string& answerLine, const std::string& said, const std::vector<Helped>& soFar);
 inline constexpr std::size_t mostHelp = 3;
+
+/** Lets a brain that can hear listen to what was played: {"token", "op": "listen", "wav"}, the
+    sound as a 16-bit mono WAV in base64. Only for a brain on this computer, never for a stand-in. */
+std::string listenRequest (const std::string& token, std::span<const float> mono, double sampleRate);
+/** Its answer {"heard": "..."}; empty words: nothing it is sure of. Fails for {"error"}, and
+    for a brain that does not know how to listen. */
+core::Result readHeard (const std::string& answerLine, std::string& heard);
+/** So much is needed before it says anything, and no more than this is sent. */
+inline constexpr double shortestListen = 16.0, longestListen = 17.0;
 
 /** A question whose answer changes from day to day (weather, news, prices): no model on this
     computer can know it, and it may not notice, so somebody who is online is asked at once. */

@@ -1,10 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "BrainCaller.h"
 
+#include "aurora/agent/Sha256.h"
+
 #include <utility>
 
 namespace aurora::desktop
 {
+
+namespace
+{
+    /** "service.py 86280b91, core.py a566219f": the script it is started with, and those beside it. */
+    juce::String printOf (const std::vector<std::string>& arguments, const juce::File& folder)
+    {
+        for (const auto& a : arguments)
+        {
+            const auto name = juce::String::fromUTF8 (a.c_str());
+            if (! name.endsWithIgnoreCase (".py"))
+                continue;
+            const auto script = folder.getChildFile (name);
+            auto files = script.getParentDirectory().findChildFiles (juce::File::findFiles, false, "*.py");
+            files.sort();
+            juce::StringArray all;
+            for (const auto& f : files)
+                if (all.size() < 20 && f.getSize() < 1 << 20)
+                    if (juce::MemoryBlock data; f.loadFileAsData (data))
+                        all.add (f.getFileName() + " " + juce::String (agent::Sha256::ofText ({ static_cast<const char*> (data.getData()), data.getSize() }).substr (0, 8)));
+            return all.joinIntoString (", ");
+        }
+        return {};
+    }
+}
 
 juce::File BrainCaller::findSetup() const
 {
@@ -42,6 +68,7 @@ void BrainCaller::wake()
     {
         auto arguments = setup.arguments;
         arguments.insert (arguments.end(), { "--hello", helloFile.getFullPathName().toStdString() });
+        print = printOf (setup.arguments, folder);
         program = ChildProgram::start (file, arguments, folder, folder.getChildFile (fileName.upToLastOccurrenceOf (".", false, false) + juce::String::fromUTF8 ("-紀錄.txt")));
     }
     startedMs = juce::Time::getMillisecondCounter();

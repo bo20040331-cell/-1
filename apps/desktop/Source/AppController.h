@@ -13,6 +13,7 @@
 #include "aurora/notebook/Notebook.h"
 #include "aurora/theory/SongChords.h"
 #include "aurora/agent/Agent.h"
+#include "aurora/agent/OperationLog.h"
 #include "aurora/agent/PartWork.h"
 #include "aurora/agent/CloudModel.h"
 #include "aurora/agent/McpServer.h"
@@ -106,6 +107,7 @@ public:
     static constexpr int webLookupMenuId = 0x3201;
     static constexpr int notebookMenuId = 0x3210;
     static constexpr int askHelperMenuId = 0x3211;
+    static constexpr int operationsMenuId = 0x3212;
     /** View menu: whether Aurora talks with her new brain (BrainTalk.h) or as before. */
     static constexpr int newBrainMenuId = 0x3202;
     /** View menu: whether another AI answers for Aurora until her own brain is ready. */
@@ -259,6 +261,10 @@ public:
     core::Result applyAiChange();
     void cancelAiChange();
     core::Result undoAiChange();
+
+    /** From now on everything an AI or AURORA's own rules do in the project is written
+        into this file, a line each, for good (agent::OperationLog). Never leaves the computer. */
+    void keepOperations (const juce::File&);
 
     /** M6c: lets MCP clients (through aurora-mcp) reach this AURORA. Their changes
         appear in the assistant panel and wait for Apply. `remember` stores the
@@ -582,6 +588,18 @@ private:
         std::shared_ptr<std::atomic<bool>> cancel;
     };
     void sendToBrain (Errand);
+
+    // What she can hear of what was played, and the record of what was done.
+    agent::OperationLog operations;
+    juce::File operationsFile;
+    commands::CommandBus::ListenerId historyListener = 0;
+    agent::Json readForRecord() const;
+    struct Ear { std::uint64_t samples = 0; juce::uint32 lastMs = 0; };   ///< how much was heard, and when last
+    Ear handsEar, projectEar;
+    void noticeSound();                          ///< ten times a second and more: what was played last
+    juce::String lastListened;                   ///< the same sound is not sent twice to the same brain
+    /** Sends what was just played to Aurora's own brain, before the words about it. */
+    void letBrainListen (const agent::brain::Hello&, std::shared_ptr<std::atomic<bool>> cancel);
     void askHelper (Errand, const std::string& question);
     void hearHelped (const Errand&, const std::string& answerLine);
     bool mayAskHelper() const { return helperAllowed && ! isStandingIn() && standIn.isThere() && standIn.getSetup().online; }
